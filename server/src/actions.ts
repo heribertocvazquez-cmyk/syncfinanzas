@@ -4263,14 +4263,16 @@ export const Actions = {
       return { ok: true, hasActive: !!t, expiresAt: t ? t.expiresAt.toISOString() : null };
     },
   }),
-  // ---- Código del hogar: pedir entrar a un hogar entre cuentas ----
+  // ---- Código del hogar: entrar directo a un hogar entre cuentas ----
   // Segunda vía para entrar a un hogar (la primera es la invitación por
   // correo del administrador). El administrador ve/copia/regenera el código
-  // de su hogar; quien lo tiene lo escribe en su app y solicita entrar; el
-  // administrador aprueba o rechaza con respondJoinRequest (la misma
-  // maquinaria de solicitudes: fila en invitations sin token). Antes de la
-  // aprobación, el solicitante no ve nada del hogar. Sin SQL nuevo: el
-  // código vive en invitation_tokens (kind "household_code", solo su hash).
+  // de su hogar; quien lo tiene lo escribe en su app y entra DIRECTO, sin
+  // aprobación del administrador (decisión 2026-11-28: el código ES el
+  // candado del join; multi-hogar permitido por esta vía). Sin SQL nuevo:
+  // el código vive en invitation_tokens (kind "household_code", solo su hash).
+  // Las solicitudes pendientes creadas por código antes de esa fecha siguen
+  // resolviéndose con respondJoinRequest, o se convierten en membresía al
+  // usar el código de nuevo.
   createHouseholdCode: defineAction({
     description: "Creates (or regenerates) the household code: a short 6-character code the admin shares with whoever should join the household. Only the household admin can do it. The previous code is invalidated when regenerating. The code is returned only at creation/regeneration time: it is never stored in plain text, so it cannot be shown again later.",
     request: z.object({ householdId: z.number(), regenerate: z.boolean().optional() }),
@@ -4309,8 +4311,8 @@ export const Actions = {
     },
   }),
   requestHouseholdJoinByCode: defineAction({
-    description: "Requests to join a household with its household code. Creates a pending join request (an invitations row WITHOUT a token). The requester sees nothing of the household until an admin approves it.",
-    request: z.object({ code: z.string().min(6).max(12), firstName: z.string().min(1), lastName: z.string().optional() }),
+    description: "Joins a household directly with its household code. Since 2026-11-28 (decisión de Heriberto) the code IS the lock: whoever has a valid code joins at once, with no admin approval, and the joiner may already belong to another household (multi-household allowed via this path). Creates the member profile and the membership in the destination household; a pending join request for the same email is resolved into the membership (reused: true). Invalid/expired codes and existing members are rejected with the formal messages. The response id is the member profile id.",
+    request: z.object({ code: z.string(), firstName: z.string().min(1), lastName: z.string().optional() }),
     response: z.object({ ok: z.literal(true), id: z.number(), reused: z.boolean(), householdName: z.string().nullable() }),
     async handler(ctx, args): Promise<{ ok: true; id: number; reused: boolean; householdName: string | null }> {
       await rateLimit(`requestHouseholdJoinByCode:${ctx.user.id}`, 10, 60_000);
@@ -4327,25 +4329,50 @@ export const Actions = {
       const members = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, t.householdId));
       if (members.some(m => m.userId === ctx.user.id)) throw new Error("Ya es integrante de este hogar.");
       const profs = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, t.householdId));
-      if (profs.some(pr => (pr.email || "").toLowerCase() === ctx.user.email.toLowerCase())) throw new Error("Ya es integrante de este hogar.");
+      // Un perfil con este correo y cuenta ASIGNADA ya es integrante (el
+      // chequeo de membresía de arriba lo cubre casi siempre; este freno es
+      // para el perfil sin membresía). Un perfil HUÉRFANO (userId null, p.
+      // ej. de invitado solo de tanda) NO es integrante: se reutiliza abajo
+      // y se le crea la membresía.
+      const emailProfile = profs.find(pr => (pr.email || "").toLowerCase() === ctx.user.email.toLowerCase());
+      if (emailProfile && emailProfile.userId) throw new Error("Ya es integrante de este hogar.");
       const email = ctx.user.email.trim().toLowerCase();
-      const name = [args.firstName.trim(), (args.lastName || "").trim()].filter(Boolean).join(" ");
+      const firstName = args.firstName.trim();
+      const lastName = (args.lastName || "").trim() || null;
+      // Solicitudes pendientes viejas (creadas por código antes del
+      // 2026-11-28, cuando el flujo pedía aprobación del administrador):
+      // el join directo las resuelve en membresía (reused: true) y revoca
+      // sus enlaces si el administrador ya las había convertido en
+      // invitación normal. No se crea ninguna solicitud nueva por código.
       const existing = await db.select().from(schema.invitations).where(eq(schema.invitations.householdId, t.householdId));
-      const pending = existing.find(i => i.email.toLowerCase() === email && i.status === "pending");
-      if (pending) {
-        const toks = await db.select().from(schema.invitationTokens).where(eq(schema.invitationTokens.invitationId, pending.id)).limit(1);
-        if (toks[0]) throw new Error("Usted ya tiene una invitación pendiente para este hogar. Acéptela para entrar.");
-        return { ok: true, id: pending.id, reused: true, householdName };
+      const mine = existing.filter(i => i.email.toLowerCase() === email && i.status === "pending");
+      const reused = mine.length > 0;
+      const already = profs.find(pr => (pr.email || "").toLowerCase() === email);
+      let profileId = already?.id;
+      if (!already) {
+        const [r] = await db.insert(schema.profiles).values({ householdId: t.householdId, userId: ctx.user.id, name: firstName, lastName, role: "member", email, kind: "adult", monthlyIncome: 0, fixedCommitments: 0 }).returning({ id: schema.profiles.id });
+        profileId = r?.id;
       }
-      const [r] = await db.insert(schema.invitations).values({ householdId: t.householdId, email, invitedName: name || null, status: "pending" }).returning({ id: schema.invitations.id });
-      await logActivity(ctx, t.householdId, "Solicitud para entrar al hogar", `${name || email} · ${email}`);
+      for (const inv of mine) {
+        await db.update(schema.invitations).set({ status: "accepted" }).where(eq(schema.invitations.id, inv.id));
+        await markTokensForInvitation(db, inv.id, null, "accepted");
+      }
+      if (profileId) {
+        await db.update(schema.profiles).set({ userId: ctx.user.id }).where(eq(schema.profiles.id, profileId));
+        const existingMember = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, t.householdId));
+        if (!existingMember.some(m => m.userId === ctx.user.id)) {
+          await db.insert(schema.householdMembers).values({ householdId: t.householdId, userId: ctx.user.id, profileId, role: "member" });
+        }
+      }
+      await logActivity(ctx, t.householdId, "Se unió al hogar con el código", `${firstName} · ${email}`);
+      await notifyHousehold(ctx, t.householdId, { type: "nuevo_integrante", title: "Nuevo integrante en el hogar", body: `${firstName} se unió al hogar.`, target: "hogar" }, ctx.user.id);
       ctx.invalidateQueries();
-      return { ok: true, id: r?.id ?? 0, reused: false, householdName };
+      return { ok: true, id: profileId ?? 0, reused, householdName };
     },
   }),
   getJoinRequestStatusByCode: defineAction({
-    description: "Returns the requester's join-request status for a household code: none (no request yet), pending, approved (admin approved; the requester still has to accept the invitation), rejected, or member.",
-    request: z.object({ code: z.string().min(6).max(12) }),
+    description: "Returns the requester's join-request status for a household code: none (no request yet), pending, approved (admin approved; the requester still has to accept the invitation), rejected, or member. Since 2026-11-28 joining by code is direct, so new joins report member right away; pending/approved only occur for join requests created before that date.",
+    request: z.object({ code: z.string() }),
     response: z.object({ ok: z.literal(true), status: z.enum(["none", "pending", "approved", "rejected", "member"]), householdName: z.string().nullable() }),
     async handler(ctx, args): Promise<{ ok: true; status: "none" | "pending" | "approved" | "rejected" | "member"; householdName: string | null }> {
       const db = ctx.db;
@@ -4377,7 +4404,7 @@ export const Actions = {
     },
   }),
   respondJoinRequest: defineAction({
-    description: "Approves or rejects a pending household join request (household code). Admin only. Approving adds the requester to the household as a member, exactly like accepting a normal invitation; rejecting removes the request.",
+    description: "Approves or rejects a pending household join request (household code). Admin only. Approving adds the requester to the household as a member, exactly like accepting a normal invitation; rejecting removes the request. Only for join requests created before 2026-11-28; since then joining by code is direct and creates no new requests.",
     request: z.object({ id: z.number(), accept: z.boolean() }),
     response: z.object({ ok: z.literal(true), id: z.number(), accepted: z.boolean() }),
     async handler(ctx, args): Promise<{ ok: true; id: number; accepted: boolean }> {

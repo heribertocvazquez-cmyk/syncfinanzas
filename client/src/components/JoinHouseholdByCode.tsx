@@ -1,9 +1,8 @@
-// Formulario para solicitar entrar a un hogar con su código (Hogar):
-// la persona escribe el código, ve a qué hogar pertenece y solicita
-// entrar. No acepta nada directamente: la entrada la da la aprobación
-// del administrador. Muestra el estado de la solicitud (pendiente,
-// aprobada, rechazada, ya integrante). El código por sí solo no da acceso
-// a nada del hogar.
+// Formulario para unirse a un hogar con su código (Hogar):
+// la persona escribe el código, ve a qué hogar pertenece y entra
+// DIRECTO: el código es la llave, no hace falta aprobación del
+// administrador (decisión 2026-11-28). Muestra el estado (sin solicitud,
+// pendiente o aprobada de antes, rechazada, ya integrante).
 import { useState } from "react";
 
 const inputCls = "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--text)]";
@@ -56,7 +55,7 @@ export function JoinHouseholdByCode(p: {
 
   const request = async () => {
     if (!first.trim()) {
-      setFormError("Escriba su nombre para solicitar entrar al hogar.");
+      setFormError("Escriba su nombre para unirse al hogar.");
       return;
     }
     setBusy(true);
@@ -66,8 +65,8 @@ export function JoinHouseholdByCode(p: {
     try {
       const r = await p.api.requestHouseholdJoinByCode({ code: code.trim(), firstName: first.trim(), lastName: last.trim() || undefined });
       setHouseholdName(r.householdName);
-      setStatus("pending");
-      setNotice(r.reused ? "Ya tenía una solicitud pendiente para este hogar." : "Solicitud enviada.");
+      setStatus("member");
+      setNotice(r.reused ? "Su solicitud pendiente quedó resuelta: ya es integrante del hogar." : "Se unió al hogar.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo enviar la solicitud.");
     } finally {
@@ -86,14 +85,14 @@ export function JoinHouseholdByCode(p: {
 
   return (
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2">
-      <h3 className="font-display font-bold text-lg">Solicitar entrar a un hogar</h3>
+      <h3 className="font-display font-bold text-lg">Unirse a un hogar con código</h3>
       <p className="text-sm text-[var(--dim)]">
-        Si tiene el código de un hogar, escríbalo para solicitar entrar. El administrador del hogar debe aprobar su
-        solicitud; el código por sí solo no le da acceso a los datos del hogar.
+        Si tiene el código de un hogar, escríbalo para unirse directo: el código es la llave, no hace falta
+        aprobación del administrador. Con el código entra al hogar; sin él, no.
       </p>
       <div className="flex gap-2 flex-wrap">
         <input
-          aria-label="Código del hogar para solicitar entrar"
+          aria-label="Código del hogar para unirse"
           placeholder="Código · 6 caracteres"
           className={inputCls + " flex-1 min-w-[160px] uppercase font-mono tracking-[0.2em]"}
           value={code}
@@ -116,7 +115,32 @@ export function JoinHouseholdByCode(p: {
               <p>
                 <b>Su solicitud está pendiente de aprobación.</b>
               </p>
-              <p className="text-[var(--dim)]">El administrador del hogar debe aprobarla. Cuando lo haga, podrá entrar al hogar.</p>
+              <p className="text-[var(--dim)]">
+                El administrador del hogar puede aprobarla, pero ya no hace falta: con el código puede unirse ahora
+                mismo.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  aria-label="Su nombre para unirse al hogar"
+                  placeholder="Nombre"
+                  className={inputCls}
+                  value={first}
+                  onChange={(e) => setFirst(e.target.value)}
+                />
+                <input
+                  aria-label="Su apellido para unirse al hogar"
+                  placeholder="Apellido"
+                  className={inputCls}
+                  value={last}
+                  onChange={(e) => setLast(e.target.value)}
+                />
+              </div>
+              <div className="flex gap-2 flex-wrap">
+                <button type="button" className={btnPrimary} onClick={() => void request()} disabled={busy}>
+                  {busy ? "Uniéndose…" : "Unirse ahora con el código"}
+                </button>
+              </div>
+              {formError && <p className="text-sm text-[var(--red)]">{formError}</p>}
             </>
           )}
           {status === "approved" && (
@@ -132,14 +156,14 @@ export function JoinHouseholdByCode(p: {
               {status === "rejected" && <p className="text-[var(--red)]">Su solicitud fue rechazada. Puede solicitarlo de nuevo.</p>}
               <div className="grid grid-cols-2 gap-2">
                 <input
-                  aria-label="Su nombre para solicitar entrar al hogar"
+                  aria-label="Su nombre para unirse al hogar"
                   placeholder="Nombre"
                   className={inputCls}
                   value={first}
                   onChange={(e) => setFirst(e.target.value)}
                 />
                 <input
-                  aria-label="Su apellido para solicitar entrar al hogar"
+                  aria-label="Su apellido para unirse al hogar"
                   placeholder="Apellido"
                   className={inputCls}
                   value={last}
@@ -148,7 +172,7 @@ export function JoinHouseholdByCode(p: {
               </div>
               <div className="flex gap-2 flex-wrap">
                 <button type="button" className={btnPrimary} onClick={() => void request()} disabled={busy}>
-                  {busy ? "Enviando…" : "Solicitar entrar al hogar"}
+                  {busy ? "Uniéndose…" : "Unirse al hogar"}
                 </button>
               </div>
               {formError && <p className="text-sm text-[var(--red)]">{formError}</p>}

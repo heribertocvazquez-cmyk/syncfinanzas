@@ -4,9 +4,9 @@
 // solo al crearlo o regenerarlo: en texto plano no se guarda en la base
 // (solo su hash), así que no se puede volver a mostrar después. Generar
 // uno nuevo invalida el anterior. Quien tiene el código lo escribe en su
-// app (Hogar → Solicitar entrar a un hogar) y solicita entrar; el
-// administrador aprueba o rechaza cada solicitud. El código por sí solo
-// NO da acceso al hogar.
+// app (Hogar → Unirse a un hogar con código) y entra DIRECTO: el código
+// es la llave, no hace falta aprobación del administrador (decisión
+// 2026-11-28).
 import { useEffect, useState } from "react";
 
 const btnPrimary = "rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-bold px-5 py-2.5 text-sm disabled:opacity-50";
@@ -23,7 +23,7 @@ function fmtExpiry(iso: string): string {
 /** Mensaje para compartir el código del hogar por WhatsApp (o copiarlo):
  *  el código va primero, seguido de dónde escribirlo. */
 export function householdCodeMessage(code: string, householdName: string): string {
-  return `El código del hogar ${householdName} en SyncFinanzas es: ${code}\nPara entrar:\n1. Abra SyncFinanzas y entre a Hogar.\n2. Escriba el código en «Solicitar entrar a un hogar».\n3. El administrador debe aprobar su solicitud.`;
+  return `El código del hogar ${householdName} en SyncFinanzas es: ${code}\nPara entrar:\n1. Abra SyncFinanzas y entre a Hogar.\n2. Escriba el código en «Unirse a un hogar con código».\n3. Entrará directo al hogar, sin aprobación.`;
 }
 
 export type HouseholdCodeApi = {
@@ -92,8 +92,8 @@ export function HouseholdCode(p: {
     <div className="mt-3 border-t border-[var(--border)] pt-3 space-y-2">
       <h4 className="font-display font-bold">Código del hogar</h4>
       <p className="text-sm text-[var(--dim)]">
-        Comparta este código con quien quiera que entre a su hogar. Quien lo tenga lo escribe en su app y solicita
-        entrar; usted aprueba cada solicitud. El código por sí solo no da acceso al hogar.
+        Comparta este código con quien quiera que entre a su hogar. Quien lo tenga lo escribe en su app y entra
+        directo: el código es la llave, no hace falta aprobación. Guárdelo bien: quien lo tenga puede entrar.
       </p>
       {code && (
         <div className="text-sm space-y-2 border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
