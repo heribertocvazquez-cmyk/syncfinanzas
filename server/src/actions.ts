@@ -4531,7 +4531,56 @@ export const Actions = {
       ctx.invalidateQueries(); return { ok: true, id: r?.id };
     },
   }),
-  removeTandaParticipant: defineAction({ description: "Removes a participant from a tanda.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); requireTandaRank(acc, 3); await db.delete(schema.tandaPayments).where(eq(schema.tandaPayments.participantId,args.id)); await db.delete(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
+  removeTandaParticipant: defineAction({ description: "Removes a participant from a tanda (organizer only). Since 2026-11-28 the row is NOT deleted: the participant is marked out (same flag as a voted exclusion) so their verified payments stay counted, no fine/vote/delivery/fund-entry/invitation row is orphaned, and their turn stays 'por asignar' until the Organizer picks a replacement or reassigns it — same as an exclusion. D3 lock: someone who already received their turn cannot be removed. Pending invitations for that email are cancelled.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); requireTandaRank(acc, 3);
+    // Ya fuera: no hay nada que quitar (la exclusión por voto y la quita
+    // del Organizador comparten la marca; un segundo intento es error).
+    if ((pr as unknown as { excluded?: number }).excluded === 1) throw new Error("Ese participante ya está fuera de la tanda.");
+    const tdRows = await db.select().from(schema.tandas).where(eq(schema.tandas.id, pr.tandaId)); const td = tdRows[0];
+    // D3 (mismo candado que la exclusión por voto, 2026-11-26): quien ya
+    // recibió su turno ya no se puede quitar — el dinero ya se entregó.
+    // Vale la fecha del turno vencida o la entrega confirmada por
+    // cualquiera de los dos lados.
+    const drawOrder = (pr as unknown as { drawOrder?: number | null }).drawOrder ?? null;
+    const nowD = new Date(); const todayS = `${nowD.getFullYear()}-${String(nowD.getMonth()+1).padStart(2,"0")}-${String(nowD.getDate()).padStart(2,"0")}`;
+    let alreadyReceived = false;
+    if (td && drawOrder != null) {
+      const dueDate = addDays(td.startDate, (td.cadenceDays || 15) * (drawOrder - 1));
+      if (dueDate < todayS) alreadyReceived = true;
+      const dels = await db.select().from(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.tandaId, pr.tandaId));
+      if (dels.some((d) => d.quincenaIndex === drawOrder - 1 && d.receiverId === pr.id && (d.organizerConfirmed === 1 || d.receiverConfirmed === 1))) alreadyReceived = true;
+    }
+    if (alreadyReceived) throw new Error("Ese participante ya recibió su turno; ya no se puede quitar de la tanda.");
+    // La fila NO se borra (defectos #136-3/4/5/7, 2026-11-27): borrarla se
+    // llevaba los pagos verificados sin dejar registro, dejaba huérfanas
+    // la multa, el voto, la entrega, el apunte de fondo y la invitación,
+    // y perdía el turno sin recuperación. Se marca fuera como un
+    // excluido: los pagos se conservan y siguen contando en lo aportado,
+    // el turno queda «por asignar» y el reemplazo o la reasignación ya
+    // existentes lo cubren; el bote no se recalcula, igual que en la
+    // exclusión. El Organizador puede quitarse a sí mismo: su turno se
+    // conserva igual y sigue administrando la tanda como administrador
+    // del hogar (si no fuera admin del hogar, perdería el acceso como
+    // cualquier excluido y el admin del hogar seguiría administrando).
+    await db.update(schema.tandaParticipants).set({ excluded: 1 }).where(eq(schema.tandaParticipants.id, args.id));
+    await logActivity(ctx, pr.householdId, "Participante quitado de la tanda por el Organizador", `Tanda ${pr.tandaId} · ${pr.name}`);
+    // Aviso a todos (defecto #136-6): mismo tipo que la exclusión, con
+    // el texto de quién salió y qué pasa con su turno. Quien salió no lo
+    // recibe (notifyTandaParticipants salta a los excluidos), igual que
+    // en la exclusión por voto.
+    const turnText = td && drawOrder != null ? `Su turno era el n.º ${drawOrder} (${addDays(td.startDate, (td.cadenceDays || 15) * (drawOrder - 1))}) y queda por asignar: el Organizador elegirá un reemplazo o reasignará el turno a un participante activo.` : "Su turno queda por asignar: el Organizador elegirá un reemplazo o reasignará el turno a un participante activo.";
+    await notifyTandaParticipants(ctx, pr.householdId, pr.tandaId, { type: "exclusion_tanda", title: `${pr.name} salió de la tanda`, body: `${pr.name} salió de la tanda ${td?.name ?? ""} por decisión del Organizador. ${turnText}`, target: "tandas" });
+    // Las invitaciones pendientes de esa persona se cancelan y sus
+    // enlaces dejan de funcionar: si aceptara después, reutilizaría su
+    // fila (excluida) y seguiría sin acceso. La invitación ya aceptada
+    // queda como registro histórico.
+    const invs = await db.select().from(schema.tandaInvitations).where(eq(schema.tandaInvitations.tandaId, pr.tandaId));
+    for (const iv of invs) {
+      if (iv.status === "pending" && pr.email && (iv.email || "").trim().toLowerCase() === pr.email.trim().toLowerCase()) {
+        await db.update(schema.tandaInvitations).set({ status: "cancelled" }).where(eq(schema.tandaInvitations.id, iv.id));
+        await markTokensForInvitation(db, null, iv.id, "revoked");
+      }
+    }
+    ctx.invalidateQueries(); return {ok:true}; } }),
   setParticipantCard: defineAction({
     description: "Registers, corrects or removes a participant's SIMULATED card last-4-digits only. The full number never leaves the phone: the client validates it with Luhn and sends only the last 4. cardLast4 null removes it.",
     request: z.object({ id: z.number(), cardLast4: z.string().regex(/^\d{4}$/, "Deben ser exactamente los últimos 4 dígitos").nullable() }),
