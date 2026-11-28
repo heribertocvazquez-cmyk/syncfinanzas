@@ -86,6 +86,16 @@ const GUIDE_PDF_BY_GROUP: Record<string,string> = {
   "Tandas": guiaTandasPdf,
   "Configuración y ayuda": guiaConfiguracionPdf,
 };
+// Páginas de cada guía en PDF, contadas del archivo (arreglo #169): el
+// visor nativo no informa el total, así que se pasa explícito para el
+// indicador «Página N de M» y el tope de «Página siguiente».
+const GUIDE_PDF_PAGES: Record<string,number> = {
+  "Resumen y registro diario": 4,
+  "Planificación": 4,
+  "Decisiones y patrimonio": 2,
+  "Tandas": 4,
+  "Configuración y ayuda": 5,
+};
 function fmtMonth(ym:string|null){ if(!ym) return ""; const [y=2026,m=1]=ym.split("-").map(Number); return new Date(y,(m||1)-1,1).toLocaleDateString("es-MX",{month:"long",year:"numeric"}); }
 function monthNow(){ return todayISO().slice(0,7); }
 const TYPE_LABEL: Record<string,string> = { income:"Ingreso", expense:"Gasto", transfer:"Transferencia", debt_payment:"Pago de deuda", bank:"Bancaria", cash:"Efectivo", credit:"Tarjeta de crédito", investment:"Inversión", loan:"Préstamo" };
@@ -4211,7 +4221,7 @@ export function App(){
             <button type="button" aria-label="Cerrar la guía en PDF" onClick={()=>setGuidePdf(null)} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button>
           </div>
           <div className="overflow-y-auto p-3">
-            <PdfViewer src={guidePdf.src} ariaLabel={`Guía en PDF del segmento ${guidePdf.title}`} labels={{loading:"Cargando la guía…",loadError:"No fue posible cargar la guía. Verifique su conexión e inténtelo de nuevo.",pageError:"No fue posible mostrar esta página de la guía.",previousPage:"Página anterior",nextPage:"Página siguiente",pageIndicator:(p,t)=>`Página ${p} de ${t}`,navigationAriaLabel:"Navegación de páginas de la guía",pageAriaLabel:(p,t)=>`Página ${p} de ${t} de la guía`}} />
+            <PdfViewer src={guidePdf.src} totalPages={GUIDE_PDF_PAGES[guidePdf.title]} ariaLabel={`Guía en PDF del segmento ${guidePdf.title}`} labels={{loading:"Cargando la guía…",loadError:"No fue posible cargar la guía. Verifique su conexión e inténtelo de nuevo.",pageError:"No fue posible mostrar esta página de la guía.",previousPage:"Página anterior",nextPage:"Página siguiente",pageIndicator:(p,t)=>`Página ${p} de ${t}`,navigationAriaLabel:"Navegación de páginas de la guía",pageAriaLabel:(p,t)=>`Página ${p} de ${t} de la guía`}} />
           </div>
           <p className="px-3 py-2.5 border-t border-[var(--border)] text-xs text-[var(--dim)]">Cierre con la ×.</p>
         </div>
