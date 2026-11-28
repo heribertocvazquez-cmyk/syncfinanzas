@@ -161,8 +161,14 @@ export function MonthlyChart({series,currentMonth,todayMonth,onSelect,inicio}:{s
   const todayEntry=data.find(d=>d.month===todayMonth);
   const allZero=data.every(d=>d.Ingresos===0&&d.Gastos===0);
   const isEmptyMonth=(d:{Ingresos:number;Gastos:number})=>d.Ingresos===0&&d.Gastos===0;
+  // Signo de ayuda «!» (Heriberto 2026-11-27): en Inicio la única vía para
+  // abrir el detalle es pulsar una barra y nada en la tarjeta lo indica.
+  // El «!» abre un pop-up que explica cómo revisar el detalle.
+  const [showHelp, setShowHelp] = useState(false);
   if(allZero) return <p className="text-sm text-[var(--dim)] mt-2">Sin movimientos todavía.</p>;
-  return <div className="mt-2" role="img" aria-label="Gráfica de ingresos contra gastos por mes.">
+  return <div className="mt-2 relative">
+    <button type="button" aria-label="Cómo ver el detalle" onClick={()=>setShowHelp(true)} className="absolute top-0 right-0 z-10 w-6 h-6 rounded-full bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center text-[var(--gold-text)] font-bold text-sm leading-none"><span aria-hidden="true">!</span></button>
+    <div role="img" aria-label="Gráfica de ingresos contra gastos por mes.">
     <ResponsiveContainer width="100%" height={170}>
       <BarChart data={data} margin={{left:0,right:8,top:10,bottom:4}} barCategoryGap="30%" barGap={6}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
@@ -177,5 +183,18 @@ export function MonthlyChart({series,currentMonth,todayMonth,onSelect,inicio}:{s
         </Bar>
       </BarChart>
     </ResponsiveContainer>
+    </div>
+    {showHelp && (
+      <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label="Cómo ver el detalle" onClick={()=>setShowHelp(false)}>
+        <div className="bg-[var(--surface)] text-[var(--text)] rounded-2xl w-full max-w-md p-4" onClick={(e)=>e.stopPropagation()}>
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-display font-bold text-lg leading-tight">Cómo ver el detalle</p>
+            <button type="button" aria-label="Cerrar la ayuda" onClick={()=>setShowHelp(false)} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button>
+          </div>
+          <p className="text-sm mt-2">Para ver el detalle, pulse una barra de la gráfica. Ahí se muestran de dónde vienen los ingresos o a dónde salieron los gastos del mes.</p>
+          <div className="flex justify-end mt-3"><button type="button" className="rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold" onClick={()=>setShowHelp(false)}>Cerrar</button></div>
+        </div>
+      </div>
+    )}
   </div>;
 }
