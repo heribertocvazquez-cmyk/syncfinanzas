@@ -8,7 +8,11 @@
 // Los movimientos reversados y las reversiones quedan fuera de los
 // totales, igual que en la línea de conteos del módulo Movimientos.
 
-/** Totales del mes: ingresos y salidas, sin reversados ni reversiones. */
+/** Totales del mes: ingresos y salidas, sin reversados ni reversiones.
+ * Salidas = solo gastos y pagos de deuda (misma definición que
+ * monthExpense en getOverview, 2026-11-28: las dos cifras deben decir lo
+ * mismo). Un traspaso entre cuentas propias NO es una salida: el dinero
+ * sigue siendo del hogar. */
 export function sumMonthMovements(
   movs: {
     type: string;
@@ -24,7 +28,7 @@ export function sumMonthMovements(
     if (m.isReversed || m.reversalOfId != null) continue;
     count++;
     if (m.type === "income") income += m.amount;
-    else expense += m.amount;
+    else if (m.type === "expense" || m.type === "debt_payment") expense += m.amount;
   }
   return { income, expense, count };
 }

@@ -2776,7 +2776,12 @@ export const Actions = {
       const total = filtered.length;
       const activeFiltered = filtered.filter(m => m.reversalOfId == null && !reversedIds.has(m.id));
       const incomeTotal = Math.round(activeFiltered.filter(m => m.type === "income").reduce((s, m) => s + m.amount, 0) * 100) / 100;
-      const expenseTotal = Math.round(activeFiltered.filter(m => m.type !== "income").reduce((s, m) => s + m.amount, 0) * 100) / 100;
+      // Salidas = solo gastos y pagos de deuda del mes (misma definición
+      // que monthExpense en getOverview, 2026-11-28: las dos cifras deben
+      // decir lo mismo). Un traspaso entre cuentas propias NO es una
+      // salida: el dinero sigue siendo del hogar. Antes era
+      // `type !== "income"`, que sumaba también los traspasos.
+      const expenseTotal = Math.round(activeFiltered.filter(m => m.type === "expense" || m.type === "debt_payment").reduce((s, m) => s + m.amount, 0) * 100) / 100;
       const limit = args.limit ?? 50;
       let page = filtered;
       if (args.cursor) {
