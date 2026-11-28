@@ -3558,7 +3558,7 @@ export function App(){
                 <p className="text-sm text-[var(--dim)] mt-1">{rules.length} {rules.length===1?"regla":"reglas"}</p>
               </>}
             >
-              <div className="divide-y divide-[var(--border)] mt-2">{rules.map(r=>(<div key={r.id} className="py-2 flex justify-between gap-2 text-sm"><span>Si el concepto contiene «<b>{r.keyword}</b>» → <b>{r.categoryName}</b></span><button type="button" aria-label={`Eliminar la regla ${r.keyword}`} className="text-xs underline text-[var(--red)] shrink-0" disabled={delRule.isPending} onClick={()=>delRule.mutate(r.id)}>Eliminar</button></div>))}</div>
+              <div className="divide-y divide-[var(--border)] mt-2">{rules.map(r=>{ const canDeleteRule=isAdmin || r.createdByProfileId===undefined || (r.createdByProfileId!=null && r.createdByProfileId===data.myProfileId); return (<div key={r.id} className="py-2 flex justify-between gap-2 text-sm"><span>Si el concepto contiene «<b>{r.keyword}</b>» → <b>{r.categoryName}</b></span>{canDeleteRule && <button type="button" aria-label={`Eliminar la regla ${r.keyword}`} className="text-xs underline text-[var(--red)] shrink-0" disabled={delRule.isPending} onClick={()=>delRule.mutate(r.id)}>Eliminar</button>}</div>); })}</div>
                 {delRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(delRule.error)}</p>}
             </CollapsibleCard>
             )}

@@ -1478,6 +1478,21 @@ async function readPatrimonyCreators(db: Ctx["db"], householdId: number): Promis
   } catch { /* columna aún no creada */ }
   return out;
 }
+// Creador de cada regla de auto-categorización (columna
+// created_by_profile_id, supabase/add-category-rule-created-by.sql):
+// se lee aparte con SQL directo y en silencio si la columna aún no
+// existe — igual que el creador de patrimonio. Sin la columna, nadie
+// figura como creador y solo el admin puede borrar (el candado se
+// cierra del lado seguro).
+async function readRuleCreators(db: Ctx["db"], householdId: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    const res = (await db.execute(sql`SELECT id, created_by_profile_id FROM category_rules WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number; created_by_profile_id: number | null }[] } | { id: number; created_by_profile_id: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const row of rows) if (row.created_by_profile_id != null) out.set(row.id, row.created_by_profile_id);
+  } catch { /* columna aún no creada */ }
+  return out;
+}
 // ---- Arreglos de tandas 2026-11-26 (multas, exclusión, tarjeta) ----
 // Columnas nuevas (supabase/add-tanda-multas-exclusion.sql), leídas con
 // SQL directo y en silencio si aún no existen — mismo patrón que
@@ -5960,12 +5975,13 @@ export const Actions = {
   listCategoryRules: defineAction({
     description: "Lists the household's auto-categorisation rules (if the concept contains the word, the category is filled automatically). Returns an empty list if the table has not been created yet.",
     request: z.object({ householdId: z.number() }),
-    response: z.object({ rules: z.array(z.object({ id: z.number(), keyword: z.string(), categoryId: z.number(), categoryName: z.string(), isActive: z.number() })) }),
+    response: z.object({ rules: z.array(z.object({ id: z.number(), keyword: z.string(), categoryId: z.number(), categoryName: z.string(), isActive: z.number(), createdByProfileId: z.number().nullable() })) }),
     async handler(ctx, args) {
       try {
         const rows = await ctx.db.select().from(schema.categoryRules).where(eq(schema.categoryRules.householdId, args.householdId)).orderBy(schema.categoryRules.id);
         const cats = await ctx.db.select().from(schema.categories).where(eq(schema.categories.householdId, args.householdId));
-        return { rules: rows.map(r => ({ id: r.id, keyword: r.keyword, categoryId: r.categoryId, categoryName: cats.find(c => c.id === r.categoryId)?.name ?? "Sin categoría", isActive: r.isActive })) };
+        const creators = await readRuleCreators(ctx.db, args.householdId);
+        return { rules: rows.map(r => ({ id: r.id, keyword: r.keyword, categoryId: r.categoryId, categoryName: cats.find(c => c.id === r.categoryId)?.name ?? "Sin categoría", isActive: r.isActive, createdByProfileId: creators.get(r.id) ?? null })) };
       } catch { return { rules: [] }; }
     },
   }),
@@ -5988,6 +6004,7 @@ export const Actions = {
         }
         const [row] = await db.insert(schema.categoryRules).values({ householdId: args.householdId, keyword, categoryId: args.categoryId, isActive: 1 }).returning({ id: schema.categoryRules.id });
         if (!row) throw new Error("No se pudo guardar la regla.");
+        try { const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, args.householdId), eq(schema.profiles.userId, ctx.user.id))); const creatorId = profs[0]?.id ?? null; if (creatorId != null) await db.execute(sql`UPDATE category_rules SET created_by_profile_id = ${creatorId} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ }
         ctx.invalidateQueries(); return { ok: true, id: row.id };
       } catch (e) {
         if (String(e).includes("does not exist")) throw new Error("Para guardar reglas, primero ejecute supabase/category-rules.sql en el SQL Editor de Supabase.");
@@ -5996,11 +6013,29 @@ export const Actions = {
     },
   }),
   deleteCategoryRule: defineAction({
-    description: "Deletes an auto-categorisation rule of the household.",
+    description: "Deletes an auto-categorisation rule of the household. Only the household admin or the profile that created the rule can delete it.",
     request: z.object({ id: z.number() }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
-      try { await ctx.db.delete(schema.categoryRules).where(eq(schema.categoryRules.id, args.id)); } catch { /* tabla aún no creada: no había reglas */ }
+      const db = ctx.db;
+      const rows = await db.select().from(schema.categoryRules).where(eq(schema.categoryRules.id, args.id)).limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Registro no encontrado.");
+      const hid = ctx.householdId;
+      if (hid == null) throw new Error("No se pudo determinar el hogar de esta acción.");
+      await requireRowHousehold(db, schema.categoryRules, args.id, hid, "La regla indicada");
+      if (ctx.userRole !== "admin") {
+        let creator: number | null = null;
+        try {
+          const res = (await db.execute(sql`SELECT created_by_profile_id FROM category_rules WHERE id = ${args.id}`)) as unknown as { rows?: { created_by_profile_id: number | null }[] } | { created_by_profile_id: number | null }[];
+          const list = Array.isArray(res) ? res : (res.rows ?? []);
+          creator = list[0]?.created_by_profile_id ?? null;
+        } catch { creator = null; }
+        if (creator == null) throw new Error("Solo el administrador del hogar o quien creó esta regla puede borrarla.");
+        const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, row.householdId), eq(schema.profiles.userId, ctx.user.id)));
+        if (!profs.some(p => p.id === creator)) throw new Error("Solo el administrador del hogar o quien creó esta regla puede borrarla.");
+      }
+      try { await db.delete(schema.categoryRules).where(eq(schema.categoryRules.id, args.id)); } catch { /* tabla aún no creada: no había reglas */ }
       ctx.invalidateQueries(); return { ok: true };
     },
   }),
