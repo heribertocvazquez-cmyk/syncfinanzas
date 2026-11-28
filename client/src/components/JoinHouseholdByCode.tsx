@@ -20,6 +20,9 @@ export function JoinHouseholdByCode(p: {
   api: JoinByCodeApi;
   defaultFirstName?: string;
   defaultLastName?: string;
+  // Se llama tras unirse con éxito (p. ej. para refrescar el tablero y
+  // entrar al hogar nuevo); la instancia de Hogar no lo usa.
+  onJoined?: (result: { id: number; reused: boolean; householdName: string | null }) => void;
 }) {
   const [code, setCode] = useState("");
   const [first, setFirst] = useState(p.defaultFirstName ?? "");
@@ -67,6 +70,7 @@ export function JoinHouseholdByCode(p: {
       setHouseholdName(r.householdName);
       setStatus("member");
       setNotice(r.reused ? "Su solicitud pendiente quedó resuelta: ya es integrante del hogar." : "Se unió al hogar.");
+      p.onJoined?.(r);
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo enviar la solicitud.");
     } finally {

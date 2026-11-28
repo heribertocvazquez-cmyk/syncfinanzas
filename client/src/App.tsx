@@ -2095,6 +2095,12 @@ export function App(){
               </div>
             ))}
           </div>
+          {/* Unirse con código desde la página sin hogar (#153b, decisión
+              2026-11-28): el invitado sin hogar nunca llega a la sección
+              Hogar, así que la entrada vive aquí, junto a «¿Recibió una
+              invitación?». Tras unirse, inv() refresca el tablero y el
+              invitado entra al hogar nuevo. */}
+          <JoinHouseholdByCode api={api} defaultFirstName={meEarly?.name ?? ""} defaultLastName={meEarly?.lastName ?? ""} onJoined={(r) => { inv(); pickProfile(r.id); }} />
           {renderTokenInviteBanner()}
           <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] p-3.5 mt-4 space-y-2">
             <h2 className="font-display font-bold text-lg">Invitar a crear una cuenta personal</h2>
