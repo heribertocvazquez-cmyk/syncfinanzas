@@ -1464,6 +1464,20 @@ async function readFixedDrawOrders(db: Ctx["db"], householdId: number, tandaId?:
 async function writeFixedDrawOrder(db: Ctx["db"], participantId: number, number: number | null): Promise<void> {
   await db.execute(sql`UPDATE tanda_participants SET fixed_draw_order = ${number} WHERE id = ${participantId}`);
 }
+// Creador de cada partida de patrimonio (columna created_by_profile_id,
+// supabase/add-patrimony-created-by.sql): se lee aparte con SQL directo
+// y en silencio si la columna aún no existe — igual que fixed_draw_order.
+// Sin la columna, nadie figura como creador y solo el admin puede borrar
+// (el candado se cierra del lado seguro).
+async function readPatrimonyCreators(db: Ctx["db"], householdId: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    const res = (await db.execute(sql`SELECT id, created_by_profile_id FROM patrimony_items WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number; created_by_profile_id: number | null }[] } | { id: number; created_by_profile_id: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const row of rows) if (row.created_by_profile_id != null) out.set(row.id, row.created_by_profile_id);
+  } catch { /* columna aún no creada */ }
+  return out;
+}
 // ---- Arreglos de tandas 2026-11-26 (multas, exclusión, tarjeta) ----
 // Columnas nuevas (supabase/add-tanda-multas-exclusion.sql), leídas con
 // SQL directo y en silencio si aún no existen — mismo patrón que
@@ -2167,7 +2181,7 @@ export const Actions = {
       goalPlans: z.array(z.object({ goalId: z.number(), monthlyAmount: z.number(), months: z.number(), startMonth: z.string(), dueDay: z.number(), fundId: z.number().nullable(), status: z.string(), fundBalance: z.number(), contributedThisMonth: z.number(), expectedByNow: z.number(), onTrack: z.boolean(), monthsLeft: z.number(), projectedDate: z.string().nullable(), atRisk: z.boolean(), monthsByPlan: z.number(), monthsFromZero: z.number() })),
       spendingAdjustments: z.array(z.object({ id: z.number(), goalId: z.number(), goalName: z.string(), month: z.string(), kind: z.string(), status: z.string(), overCategoryName: z.string(), overAmount: z.number(), cuts: z.array(z.object({ budgetId: z.number().nullable(), categoryId: z.number().nullable(), name: z.string(), amount: z.number(), newBudget: z.number().nullable() })), newMonthlyAmount: z.number().nullable(), newMonths: z.number().nullable(), extendedMonths: z.number(), coversAll: z.boolean(), note: z.string(), createdAt: z.string() })),
       agreements: z.array(z.object({ id: z.number(), title: z.string(), description: z.string(), status: z.string(), votes: z.array(z.object({ profileId: z.number(), vote: z.string() })) })),
-      patrimony: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), category: z.string(), value: z.number(), owner: z.string().nullable() })),
+      patrimony: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), category: z.string(), value: z.number(), owner: z.string().nullable(), createdByProfileId: z.number().nullable() })),
       personal: z.object({ salary: z.number(), monthSpent: z.number(), remaining: z.number(), todaySpent: z.number(), todayCount: z.number(), byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), total: z.number(), pct: z.number() })), todayMovements: z.array(z.object({ id: z.number(), concept: z.string(), amount: z.number(), categoryId: z.number().nullable(), date: z.string() })) }),
       tandas: z.array(tandaViewSchema),
       summary: z.object({
@@ -2254,6 +2268,11 @@ export const Actions = {
         ? await db.select().from(schema.agreementVotes).where(inArray(schema.agreementVotes.agreementId, agIds))
         : [];
       const patrR = await db.select().from(schema.patrimonyItems).where(eq(schema.patrimonyItems.householdId, hid));
+      // Creador de cada partida (columna created_by_profile_id,
+      // supabase/add-patrimony-created-by.sql): se lee igual de tolerante
+      // que las columnas de tandas; sin la columna, nadie figura como
+      // creador y la pantalla solo ofrece borrar al administrador.
+      const patrimonyCreators = await readPatrimonyCreators(db, hid);
       const tandasR = await db.select().from(schema.tandas).where(eq(schema.tandas.householdId, hid)).orderBy(desc(schema.tandas.id));
       const tandaPartsR = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid));
       const tandaPaysR = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid));
@@ -2679,7 +2698,7 @@ export const Actions = {
         spendingAdjustments: spendingAdjustmentsOut,
         agreements: agR.map(a=>({ id:a.id, title:a.title, description:a.description, status:a.status, votes: votesR.filter(v=>v.agreementId===a.id).map(v=>({ profileId:v.profileId, vote:v.vote })) })),
         personal, tandas, invitations: invsR.map(i=>({ id: i.id, email: i.email, invitedName: i.invitedName ?? null, status: i.status, householdName: hh.name, requested: !invWithToken.has(i.id) })),
-        patrimony: patrR.map(p=>({ id:p.id, name:p.name, kind:p.kind, category:p.category, value:p.value, owner:p.owner??null })),
+        patrimony: patrR.map(p=>({ id:p.id, name:p.name, kind:p.kind, category:p.category, value:p.value, owner:p.owner??null, createdByProfileId: patrimonyCreators.get(p.id) ?? null })),
         activity: activityR.map(a=>({ id: a.id, action: a.action, detail: a.detail, createdAt: a.createdAt instanceof Date ? a.createdAt.toISOString() : new Date(Number(a.createdAt)).toISOString() })),
         summary: {
           totalBalance: Math.round(totalBalance*100)/100, totalInFunds: Math.round(totalInFunds*100)/100, availableFree: Math.round(availableFree*100)/100, openingBalance: Math.round(openingBalance*100)/100, priorMonthsNet: Math.round(priorMonthsNet*100)/100, fundsFromAccounts: Math.round(fundsFromAccounts*100)/100, fundsReserved: Math.round(fundsReserved*100)/100,
@@ -3972,9 +3991,9 @@ export const Actions = {
     description: "Creates or updates a patrimony item (asset or liability). Totals are computed, never typed.",
     request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string().min(1), kind: z.enum(["asset","liability"]), category: z.string().default(""), value: z.number().min(0), owner: z.string().optional() }),
     response: okRes,
-    async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const vals={householdId:args.householdId,name:args.name,kind:args.kind,category:args.category,value:args.value,owner:args.owner||null}; if(args.id){ await requireRowHousehold(db, schema.patrimonyItems, args.id, args.householdId, "El elemento de patrimonio indicado"); await db.update(schema.patrimonyItems).set(vals).where(eq(schema.patrimonyItems.id,args.id)); ctx.invalidateQueries(); return {ok:true,id:args.id}; } const [r]=await db.insert(schema.patrimonyItems).values(vals).returning({id:schema.patrimonyItems.id}); ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
+    async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const vals={householdId:args.householdId,name:args.name,kind:args.kind,category:args.category,value:args.value,owner:args.owner||null}; if(args.id){ await requireRowHousehold(db, schema.patrimonyItems, args.id, args.householdId, "El elemento de patrimonio indicado"); await db.update(schema.patrimonyItems).set(vals).where(eq(schema.patrimonyItems.id,args.id)); ctx.invalidateQueries(); return {ok:true,id:args.id}; } const [r]=await db.insert(schema.patrimonyItems).values(vals).returning({id:schema.patrimonyItems.id}); if(r?.id){ try{ const profs=await db.select({id:schema.profiles.id}).from(schema.profiles).where(and(eq(schema.profiles.householdId,args.householdId),eq(schema.profiles.userId,ctx.user.id))); const creatorId=profs[0]?.id ?? null; if(creatorId!=null) await db.execute(sql`UPDATE patrimony_items SET created_by_profile_id = ${creatorId} WHERE id = ${r.id}`); }catch{ /* columna aún no creada */ } } ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
   }),
-  deletePatrimony: defineAction({ description: "Deletes a patrimony item.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; await db.delete(schema.patrimonyItems).where(eq(schema.patrimonyItems.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
+  deletePatrimony: defineAction({ description: "Deletes a patrimony item. Only the household admin or the profile that created the item can delete it.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const rows=await db.select().from(schema.patrimonyItems).where(eq(schema.patrimonyItems.id,args.id)).limit(1); const row=rows[0]; if(!row) throw new Error("Registro no encontrado."); const hid=ctx.householdId; if(hid==null) throw new Error("No se pudo determinar el hogar de esta acción."); await requireRowHousehold(db, schema.patrimonyItems, args.id, hid, "El elemento de patrimonio indicado"); if(ctx.userRole!=="admin"){ let creator: number|null=null; try{ const res=await db.execute(sql`SELECT created_by_profile_id FROM patrimony_items WHERE id = ${args.id}`) as unknown as { rows?: { created_by_profile_id: number|null }[] } | { created_by_profile_id: number|null }[]; const list=Array.isArray(res)?res:(res.rows??[]); creator=list[0]?.created_by_profile_id ?? null; }catch{ creator=null; } if(creator==null) throw new Error("Solo el administrador del hogar o quien creó este bien puede borrarlo."); const profs=await db.select({id:schema.profiles.id}).from(schema.profiles).where(and(eq(schema.profiles.householdId,row.householdId),eq(schema.profiles.userId,ctx.user.id))); if(!profs.some(p=>p.id===creator)) throw new Error("Solo el administrador del hogar o quien creó este bien puede borrarlo."); } await db.delete(schema.patrimonyItems).where(eq(schema.patrimonyItems.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
 
 
 
