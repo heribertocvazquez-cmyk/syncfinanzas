@@ -1475,7 +1475,7 @@ export function App(){
   const [tandaCoverage,setTandaCoverage]=useState<"fondo"|"prorroga"|"reparto">("fondo"); const [tandaFine,setTandaFine]=useState(""); const [tandaMeeting,setTandaMeeting]=useState("");
   const [tandaTreasurer,setTandaTreasurer]=useState(""); const [tandaSubstitute,setTandaSubstitute]=useState("");
   const [tandaKind,setTandaKind]=useState<TandaKind>("ordinaria");
-  const [fundKind,setFundKind]=useState<Record<number,string>>({}); const [fundAmount,setFundAmount]=useState<Record<number,string>>({}); const [fundNote,setFundNote]=useState<Record<number,string>>({});
+  const [fundAmount,setFundAmount]=useState<Record<number,string>>({}); const [fundNote,setFundNote]=useState<Record<number,string>>({});
   const [partName,setPartName]=useState<Record<number,string>>({}); const [partCard,setPartCard]=useState<Record<number,string>>({}); const [cardInput,setCardInput]=useState<Record<number,string>>({});
   const [drawSel,setDrawSel]=useState<Record<number,"random"|"weighted">>({});
   const [tandaDetailId,setTandaDetailId]=useState<number|null>(null);
@@ -1506,7 +1506,7 @@ export function App(){
   const addReplacement=useMutation({mutationFn:async(v:{tandaId:number;excludedParticipantId:number;name:string;email?:string;cardLast4?:string})=>await api.addReplacementParticipant({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const voteExclude=useMutation({mutationFn:async(v:{tandaId:number;targetParticipantId:number;vote?:"excluir"|"no"})=>await api.voteExcludeParticipant({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,targetParticipantId:v.targetParticipantId,vote:v.vote ?? "excluir"}),onSuccess:inv});
   const confirmDelivery=useMutation({mutationFn:async(v:{tandaId:number;quincenaIndex:number;receiverId:number|null;by:"organizador"|"receptor"})=>await api.confirmTandaDelivery({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
-  const addFundEntry=useMutation({mutationFn:async(v:{tandaId:number})=>await api.addTandaFundEntry({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,kind:(fundKind[v.tandaId]||"fondo") as "aportacion"|"fondo",amount:Number(fundAmount[v.tandaId])||0,note:fundNote[v.tandaId]||undefined}),onSuccess:(_r,v)=>{inv();setFundAmount(p=>({...p,[v.tandaId]:""}));setFundNote(p=>({...p,[v.tandaId]:""}));}});
+  const addFundEntry=useMutation({mutationFn:async(v:{tandaId:number})=>await api.addTandaFundEntry({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,kind:"fondo",amount:Number(fundAmount[v.tandaId])||0,note:fundNote[v.tandaId]||undefined}),onSuccess:(_r,v)=>{inv();setFundAmount(p=>({...p,[v.tandaId]:""}));setFundNote(p=>({...p,[v.tandaId]:""}));}});
   const delTanda=useMutation({mutationFn:async(id:number)=>await api.deleteTanda({id}),onSuccess:inv});
   const addPart=useMutation({mutationFn:async(v:{tandaId:number;name:string;cardLast4?:string})=>await api.addTandaParticipant({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,name:v.name,cardLast4:v.cardLast4||undefined}),onSuccess:inv});
   const removePart=useMutation({mutationFn:async(id:number)=>await api.removeTandaParticipant({id}),onSuccess:inv});
@@ -1581,7 +1581,7 @@ export function App(){
   // Deps del detalle de tanda (TandaDetail): todos los estados y
   // mutaciones que el desglose usa, agrupados para pasarlos juntos.
   const tandaDetailDeps: TandaDetailDeps = {
-    drawSel, setDrawSel, fundKind, setFundKind, fundAmount, setFundAmount, fundNote, setFundNote,
+    drawSel, setDrawSel, fundAmount, setFundAmount, fundNote, setFundNote,
     partName, setPartName, partCard, setPartCard, cardInput, setCardInput,
     tInvEmail, setTInvEmail, tInvName, setTInvName, tInvResult, tJoinName, setTJoinName,
     myEmail: myEmail || (meEarly?.email ?? "").trim().toLowerCase(),

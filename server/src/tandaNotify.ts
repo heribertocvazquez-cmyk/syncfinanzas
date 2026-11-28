@@ -9,7 +9,7 @@
 // nada y el pago sigue. El organizador se resuelve por su perfil
 // (organizerProfileId); si ese perfil no tiene usuario, el aviso va al
 // administrador del hogar, que es quien puede validar en su lugar.
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Db } from "./db.js";
 
@@ -217,5 +217,88 @@ export async function notifyTandaOrganizerAcceptOtherEmail(
     return { notifiedUserId: targetUserId };
   } catch {
     return { notifiedUserId: null };
+  }
+}
+
+// Aviso cuando un pago de tanda se verifica con foto del comprobante pero
+// el lector no extrajo el importe (#134, decisión de Heriberto 2026-11-27
+// ~23:16): se avisa a quien subió el comprobante y al organizador
+// (administrador de la tanda) de que se autorizó sin lectura del
+// comprobante, y queda como registro en la tanda. El candado no cambia:
+// la foto sigue siendo obligatoria para marcar pagado y solo Organizador
+// y Tesorero verifican; este aviso solo deja constancia de que la
+// verificación se hizo sin importe leído. Nunca bloquea la verificación.
+export type TandaNoReadNotif = {
+  type: "pago_tanda";
+  title: string;
+  body: string;
+  amount: null;
+  target: "tandas";
+};
+
+export function buildTandaNoReadAuthorization(args: {
+  payerName: string;
+  tandaName: string;
+  quincenaIndex: number;
+  quincenaDate: string | null;
+  verifierName: string;
+}): TandaNoReadNotif {
+  const period = `periodo ${args.quincenaIndex + 1}${fmtDateEs(args.quincenaDate) ? ` (${fmtDateEs(args.quincenaDate)})` : ""}`;
+  return {
+    type: "pago_tanda",
+    title: `Pago verificado sin lectura · ${args.tandaName} ${period}`,
+    body: `${args.payerName} pagó el ${period} de la tanda ${args.tandaName}, con foto del comprobante, pero el lector no extrajo el importe. ${args.verifierName} lo verificó así. Queda como registro en la tanda.`,
+    amount: null,
+    target: "tandas",
+  };
+}
+
+// La base que usa esta vía es solo leer perfiles y avisos del hogar y
+// crear avisos; se tipa con la base real (solo sus métodos select/insert)
+// y las pruebas pasan una base falsa con el mismo uso.
+export async function notifyTandaNoReadAuthorization(
+  db: Pick<Db, "select" | "insert">,
+  args: {
+    householdId: number;
+    organizerProfileId: number | null;
+    payerUserId: string | null;
+    payerName: string;
+    tandaName: string;
+    quincenaIndex: number;
+    quincenaDate: string | null;
+    verifierName: string;
+  },
+): Promise<{ notifiedUserIds: string[] }> {
+  try {
+    const n = buildTandaNoReadAuthorization(args);
+    const profs = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, args.householdId));
+    const org = args.organizerProfileId != null ? profs.find((p) => p.id === args.organizerProfileId) : null;
+    const admin = profs.find((p) => p.role === "admin");
+    const orgUserId: string | null = org?.userId ?? admin?.userId ?? null;
+    const targets = [...new Set([args.payerUserId, orgUserId].filter((u): u is string => !!u))];
+    if (targets.length === 0) return { notifiedUserIds: [] };
+    // Deduplicación (regla 2026-11-20): un solo aviso vivo por evento —
+    // verificar, retirar la verificación y volver a verificar el mismo
+    // pago no duplica el aviso mientras el primero siga sin leer.
+    const existing = (await db
+      .select()
+      .from(schema.notifications)
+      .where(
+        and(
+          eq(schema.notifications.householdId, args.householdId),
+          eq(schema.notifications.type, "pago_tanda"),
+          eq(schema.notifications.title, n.title),
+          eq(schema.notifications.isRead, 0),
+        ),
+      )) as { userId: string }[];
+    const have = new Set(existing.map((r) => r.userId));
+    const fresh = targets.filter((u) => !have.has(u));
+    if (fresh.length === 0) return { notifiedUserIds: [] };
+    await db
+      .insert(schema.notifications)
+      .values(fresh.map((uid) => ({ householdId: args.householdId, userId: uid, type: n.type, title: n.title, body: n.body, amount: n.amount, target: n.target, isRead: 0 })));
+    return { notifiedUserIds: fresh };
+  } catch {
+    return { notifiedUserIds: [] };
   }
 }

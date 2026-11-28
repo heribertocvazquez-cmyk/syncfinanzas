@@ -48,7 +48,6 @@ type SetStrMap = Dispatch<SetStateAction<Record<number, string>>>;
 export type TandaDetailDeps = {
   drawSel: Record<number, "random" | "weighted">;
   setDrawSel: Dispatch<SetStateAction<Record<number, "random" | "weighted">>>;
-  fundKind: StrMap; setFundKind: SetStrMap;
   fundAmount: StrMap; setFundAmount: SetStrMap;
   fundNote: StrMap; setFundNote: SetStrMap;
   partName: StrMap; setPartName: SetStrMap;
@@ -135,30 +134,53 @@ function luhnOk(num: string): boolean {
 
 function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pickTandaProof: TandaDetailDeps["pickTandaProof"]}){
   const now = new Date();
-  const [view,setView] = useState({y:now.getFullYear(), m:now.getMonth()});
-  const [selected,setSelected] = useState<string|null>(null);
   const todayKey = todayISO();
+  // Vista manual: null = seguir el ancla (el próximo pago) automáticamente.
+  const [manualView,setManualView] = useState<{y:number;m:number}|null>(null);
+  const [selected,setSelected] = useState<string|null>(null);
   if (td.calendar.length===0) return <p className="text-sm text-[var(--dim)]">Sin periodos todavía.</p>;
   const byDate = new Map(td.calendar.map(c=>[c.date, c]));
+  // Ancla del calendario (2026-11-27): el calendario inicia en la fecha
+  // del primer pago y avanza solo día a día hacia el próximo pago. El mes
+  // visible es el del primer periodo con fecha >= hoy; si ya no hay
+  // ninguno, el del último periodo. No es un mes guardado: se deriva de
+  // la fecha real en cada render, así que al pasar los días el ancla se
+  // mueve sola al siguiente pago. La navegación manual no toca el ancla:
+  // solo fija la vista hasta que se pulse «Hoy» o se reabra la tanda.
   const upcoming = td.calendar.filter(c=>c.date>=todayKey);
+  const anchorDate = (upcoming[0] ?? td.calendar[td.calendar.length-1])?.date ?? todayKey;
+  const anchor = { y: Number(anchorDate.slice(0,4)), m: Number(anchorDate.slice(5,7))-1 };
+  const view = manualView ?? anchor;
+  // Próximo pago global (desde hoy): alimenta el botón «Subir
+  // comprobante», una acción sobre el pago que toca, no una línea de la
+  // vista; por eso no sigue al mes visible.
   const nextPay = upcoming[0] || null;
-  const nextReceive = upcoming.find(c=>c.receiverName) || null;
-  const payDays = nextPay ? daysFromToday(nextPay.date) : null;
-  const recDays = nextReceive ? daysFromToday(nextReceive.date) : null;
-  const payLine = !nextPay ? "La tanda terminó. No hay fechas próximas para pagar."
-    : payDays===0 ? `Hoy se paga · ${fmtDate(nextPay.date)}`
-    : payDays===1 ? `Falta 1 día para pagar · ${fmtDate(nextPay.date)}`
-    : `Faltan ${payDays} días para pagar · ${fmtDate(nextPay.date)}`;
-  const recLine = !nextReceive ? (nextPay ? "Aún sin sorteo: no hay entrega programada." : "Sin entregas próximas.")
-    : recDays===0 ? `Hoy recibe ${nextReceive.receiverName} · ${fmtDate(nextReceive.date)}`
-    : recDays===1 ? `Falta 1 día para recibir · recibe ${nextReceive.receiverName} · ${fmtDate(nextReceive.date)}`
-    : `Faltan ${recDays} días para recibir · recibe ${nextReceive.receiverName} · ${fmtDate(nextReceive.date)}`;
+  // Líneas de próximo pago/recibo: siguen a la fecha visible. La fecha
+  // de referencia es hoy si se ve el mes actual, y el día 1 del mes si se
+  // ve otro mes; si ese pago ya pasó, la línea lo dice.
+  const viewIsCurrent = view.y===now.getFullYear() && view.m===now.getMonth();
+  const refKey = viewIsCurrent ? todayKey : `${view.y}-${String(view.m+1).padStart(2,"0")}-01`;
+  const visUpcoming = td.calendar.filter(c=>c.date>=refKey);
+  const nextPayVis = visUpcoming[0] || null;
+  const nextReceiveVis = visUpcoming.find(c=>c.receiverName) || null;
+  const payDays = nextPayVis ? daysFromToday(nextPayVis.date) : null;
+  const recDays = nextReceiveVis ? daysFromToday(nextReceiveVis.date) : null;
+  const payLine = !nextPayVis ? "La tanda terminó. No hay fechas próximas para pagar."
+    : payDays!==null && payDays<0 ? `El pago del ${fmtDate(nextPayVis.date)} ya pasó.`
+    : payDays===0 ? `Hoy se paga · ${fmtDate(nextPayVis.date)}`
+    : payDays===1 ? `Falta 1 día para pagar · ${fmtDate(nextPayVis.date)}`
+    : `Faltan ${payDays} días para pagar · ${fmtDate(nextPayVis.date)}`;
+  const recLine = !nextReceiveVis ? (nextPayVis ? "Aún sin sorteo: no hay entrega programada." : "Sin entregas próximas.")
+    : recDays!==null && recDays<0 ? `La entrega a ${nextReceiveVis.receiverName} era el ${fmtDate(nextReceiveVis.date)}.`
+    : recDays===0 ? `Hoy recibe ${nextReceiveVis.receiverName} · ${fmtDate(nextReceiveVis.date)}`
+    : recDays===1 ? `Falta 1 día para recibir · recibe ${nextReceiveVis.receiverName} · ${fmtDate(nextReceiveVis.date)}`
+    : `Faltan ${recDays} días para recibir · recibe ${nextReceiveVis.receiverName} · ${fmtDate(nextReceiveVis.date)}`;
   const first = new Date(view.y, view.m, 1);
   const leading = (first.getDay()+6)%7;
   const daysInMonth = new Date(view.y, view.m+1, 0).getDate();
   const monthLabel = capFirst(first.toLocaleDateString("es-MX",{month:"long",year:"numeric"}));
   const sel = selected ? byDate.get(selected) : null;
-  const shiftMonth = (d:number)=>{ setView(v=>{ const dt=new Date(v.y, v.m+d, 1); return {y:dt.getFullYear(), m:dt.getMonth()}; }); };
+  const shiftMonth = (d:number)=>{ setManualView(v=>{ const base = v ?? anchor; const dt=new Date(base.y, base.m+d, 1); return {y:dt.getFullYear(), m:dt.getMonth()}; }); };
   const activeParts = td.participants.filter(p=>p.excluded!==1);
   return (
     <div>
@@ -167,7 +189,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
           <button type="button" aria-label="Mes anterior" className={btnGhost} onClick={()=>shiftMonth(-1)}>‹</button>
           <span className="text-sm font-bold min-w-[132px] text-center">{monthLabel}</span>
           <button type="button" aria-label="Mes siguiente" className={btnGhost} onClick={()=>shiftMonth(1)}>›</button>
-          <button type="button" aria-label="Volver al mes actual" className={btnGhost} onClick={()=>setView({y:now.getFullYear(), m:now.getMonth()})}>Hoy</button>
+          <button type="button" aria-label="Volver al mes actual" className={btnGhost} onClick={()=>setManualView({y:now.getFullYear(), m:now.getMonth()})}>Hoy</button>
         </div>
       </div>
       <div className="bg-[var(--surface2)] border border-[var(--accent)] rounded-2xl p-4 sm:p-5 space-y-1 mt-2">
@@ -303,9 +325,104 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: 
   );
 }
 
+// Apartado «Mi turno» (#134, decisión de Heriberto 2026-11-27 ~23:16):
+// la vista personal de la tanda para quien participa. Cerrada al entrar
+// (decisión 1: no es la excepción abierta que proponía el análisis); el
+// resumen visible dice su número, la fecha de su turno y los días que
+// faltan. Solo se muestra cuando myParticipantId != null: el organizador
+// que no participa no la ve (decisión 6) y el excluido tampoco. La cuenta
+// atrás es solo en días y se deriva de la fecha real en cada render, así
+// que avanza sola con el calendario (decisión 4). El desglose de la
+// entrega (quién pagó mi periodo) vive solo aquí, dentro de mi apartado,
+// y solo desde que llega mi turno (decisión 5). Si alguien no pagó, el
+// fondo NO cubre solo: lo decide el organizador (decisión 3); el total a
+// entregar no se reduce por defecto.
+function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
+  td: Tanda;
+  p: TandaPerms;
+  pickTandaProof: TandaDetailDeps["pickTandaProof"];
+  confirmDelivery: TandaDetailDeps["confirmDelivery"];
+}) {
+  const me = td.participants.find((x) => x.id === p.myParticipantId);
+  if (!me) return null;
+  const myEntry = td.calendar.find((c) => c.receiverId === me.id) ?? null;
+  const myIdx = myEntry?.index ?? null;
+  const myDays = myEntry ? daysFromToday(myEntry.date) : null;
+  const myPays = td.payments.filter((x) => x.participantId === me.id);
+  const myPaid = myPays.filter((x) => x.status === "paid");
+  const myVerified = myPaid.filter((x) => x.verified === 1).length;
+  const myReview = myPaid.length - myVerified;
+  const nextPay = td.calendar.find((c) => c.date >= todayISO()) ?? null;
+  const myNextPay = nextPay ? td.payments.find((x) => x.participantId === me.id && x.quincenaIndex === nextPay.index) : null;
+  const myDelivery = myIdx != null ? td.deliveries.find((x) => x.quincenaIndex === myIdx) : null;
+  const arrived = myEntry != null && myDays != null && myDays <= 0;
+  const brief = !myEntry
+    ? `Su número se define en el sorteo · Ha aportado ${money(me.stats.paidCount * td.amountPerQuincena)} · ${me.stats.paidCount} de ${me.stats.dueCount} pagos`
+    : myDays! > 0
+      ? `Su turno · n.º ${me.drawOrder} de ${td.participantCount} · Recibe el ${fmtDate(myEntry.date)} · Faltan ${myDays} días`
+      : myDays === 0
+        ? `Su turno · n.º ${me.drawOrder} de ${td.participantCount} · Hoy recibe usted`
+        : `Su turno · n.º ${me.drawOrder} de ${td.participantCount} · Recibió el ${fmtDate(myEntry.date)}`;
+  const activeParts = td.participants.filter((x) => x.excluded !== 1);
+  const periodRows = myIdx != null ? activeParts.map((pt) => ({ pt, pay: td.payments.find((x) => x.participantId === pt.id && x.quincenaIndex === myIdx) })) : [];
+  const recaudado = periodRows.filter(({ pay }) => pay?.status === "paid").length * td.amountPerQuincena;
+  const shortfall = Math.max(0, td.potPerQuincena - recaudado);
+  return (
+    <CollapsibleCard
+      asSection
+      title={<h4 className="font-display font-bold text-sm">Mi turno</h4>}
+      above={<p className="text-xs text-[var(--dim)] mt-0.5">{brief}</p>}
+      toggleLabel="Mi turno"
+    >
+      {!myEntry && (
+        <>
+          <p className="text-sm mt-2">Su número se define en el sorteo.</p>
+          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCount * td.amountPerQuincena)}</b> · {me.stats.paidCount} de {me.stats.dueCount} pagos ({myVerified} verificados, {myReview} en revisión).</p>
+        </>
+      )}
+      {myEntry && (
+        <>
+          <p className="text-sm mt-2">Su turno · <b>n.º {me.drawOrder} de {td.participantCount}</b></p>
+          <p className="text-sm mt-1">{myDays! > 0 ? <>Recibe el <b>{fmtDate(myEntry.date)}</b> · <b>Faltan {myDays} días</b></> : myDays === 0 ? <>Hoy recibe usted · <b>{fmtDate(myEntry.date)}</b></> : <>Recibió el <b>{fmtDate(myEntry.date)}</b></>}</p>
+          <p className="text-sm mt-1">Recibirá <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCount * td.amountPerQuincena)}</b> · {me.stats.paidCount} de {me.stats.dueCount} pagos ({myVerified} verificados, {myReview} en revisión).</p>
+        </>
+      )}
+      {nextPay && myNextPay?.status !== "paid" && (
+        <div className="mt-2">
+          <p className="text-sm">Su próximo pago: <b>{fmtDate(nextPay.date)}</b> · <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
+          <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const f = e.target.files?.[0]; if (f) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, file: f }); e.target.value = ""; }} /></label>
+        </div>
+      )}
+      {arrived && myEntry && myIdx != null && (
+        <div className="mt-3 border-t border-[var(--border)] pt-3">
+          <p className="font-display font-bold text-sm">Entrega de su tanda</p>
+          <div className="space-y-1 mt-2">
+            {periodRows.map(({ pt, pay }) => {
+              const st = pay?.status || "pending";
+              const label = st === "paid" ? (pay?.verified === 1 ? "Pagado verificado" : "En revisión") : st === "late" ? "Atrasado" : "Pendiente";
+              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
+            })}
+          </div>
+          <p className="text-sm mt-2">Recaudado <b className="whitespace-nowrap">{money(recaudado)}</b> de <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          {shortfall > 0 && <p className="text-sm mt-1">Faltan <b className="whitespace-nowrap">{money(shortfall)}</b> por cubrir. La decisión de cubrir del fondo solidario es del organizador.</p>}
+          <p className="text-sm mt-1">Total a entregar <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          {me.replacementPending > 0 && <p className="text-sm mt-1 text-[var(--red)]">Debe cubrir <b className="whitespace-nowrap">{money(me.replacementPending)}</b> pendiente antes de recibir el fondo.</p>}
+          <p className="text-xs mt-2">Entrega: {myDelivery?.organizerConfirmed === 1 ? <b className="text-[var(--green)]">Confirmada por el organizador</b> : "Sin confirmar por el organizador"} · Recepción: {myDelivery?.receiverConfirmed === 1 ? <b className="text-[var(--green)]">Confirmada por quien recibe</b> : "Sin confirmar por quien recibe"}</p>
+          <div className="flex flex-wrap gap-1 mt-2">
+            {myDelivery?.organizerConfirmed !== 1 && p.canTreasury && <button aria-label={`Confirmar entrega de mi turno (periodo ${myIdx + 1}) de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" disabled={me.replacementPending > 0 || confirmDelivery.isPending} onClick={() => confirmDelivery.mutate({ tandaId: td.id, quincenaIndex: myIdx, receiverId: myEntry.receiverId, by: "organizador" })}>Confirmo entrega</button>}
+            {myDelivery?.receiverConfirmed !== 1 && (p.isAdmin || p.isOwn(myEntry.receiverId ?? -1)) && <button aria-label={`Confirmar recepción de mi turno (periodo ${myIdx + 1}) de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" disabled={me.replacementPending > 0 || confirmDelivery.isPending} onClick={() => confirmDelivery.mutate({ tandaId: td.id, quincenaIndex: myIdx, receiverId: myEntry.receiverId, by: "receptor" })}>Confirmo recepción</button>}
+          </div>
+          {confirmDelivery.error && <p className="text-sm text-[var(--red)] mt-1">{String(confirmDelivery.error)}</p>}
+        </div>
+      )}
+    </CollapsibleCard>
+  );
+}
+
 export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: TandaDetailDeps }) {
   const {
-    drawSel, setDrawSel, fundKind, setFundKind, fundAmount, setFundAmount, fundNote, setFundNote,
+    drawSel, setDrawSel, fundAmount, setFundAmount, fundNote, setFundNote,
     partName, setPartName, partCard, setPartCard,
     tInvEmail, setTInvEmail, tInvName, setTInvName, tInvResult, tJoinName, setTJoinName, myEmail,
     rateName, setRateName, rateStars, setRateStars, rateComment, setRateComment,
@@ -373,6 +490,11 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       >
         <p className="text-xs text-[var(--dim)] mt-1">Si alguien no paga: <b>{td.coverageRule==="fondo"?"Fondo solidario":td.coverageRule==="prorroga"?"Prórroga":"Reparto entre los demás"}</b>{td.fineAmount>0?<> · Multa {money(td.fineAmount)} por retardo o falta</>:" · Sin multa"}{td.meetingDay?<> · Reunión los <b>{td.meetingDay}</b></>:""}{td.kind==="compartamos"?<> · <b>Tanda Compartamos</b> (con multas)</>:" · Tanda ordinaria (sin multas)"}{td.turnsLocked===1?<> · <b>Turnos fijados</b></>:""}</p>
       </CollapsibleCard>
+      {p.myParticipantId != null && (
+        <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5">
+          <MiTurnoSection td={td} p={p} pickTandaProof={pickTandaProof} confirmDelivery={confirmDelivery} />
+        </div>
+      )}
       <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5">
         <CollapsibleCard
           asSection
@@ -437,7 +559,6 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
             <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-2"><p className="text-xs text-[var(--dim)]">Multas pendientes</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.multasPendientes)}</p>{td.balances.multasCobradas>0 && <p className="text-xs text-[var(--dim)]">Cobradas {money(td.balances.multasCobradas)}</p>}</div>
           </div>
           {p.canTreasury && <div className="flex flex-wrap gap-2 mt-2 items-end">
-            <div><Label htmlFor={`fund-kind-${td.id}`}>Tipo</Label><select id={`fund-kind-${td.id}`} aria-label={`Tipo de movimiento de fondos de ${td.name}`} className={inputCls+" w-auto"} value={fundKind[td.id]||"fondo"} onChange={e=>setFundKind({...fundKind,[td.id]:e.target.value})}><option value="fondo">Fondo solidario</option><option value="aportacion">Aportación</option></select></div>
             <div><Label htmlFor={`fund-amount-${td.id}`}>Monto ($)</Label><input id={`fund-amount-${td.id}`} aria-label={`Monto del movimiento de fondos de ${td.name}`} type="number" min="1" className={inputCls+" w-32"} value={fundAmount[td.id]||""} onChange={e=>setFundAmount({...fundAmount,[td.id]:e.target.value})} /></div>
             <div className="flex-1 min-w-[140px]"><Label htmlFor={`fund-note-${td.id}`}>Nota (opcional)</Label><input id={`fund-note-${td.id}`} aria-label={`Nota del movimiento de fondos de ${td.name}`} className={inputCls} value={fundNote[td.id]||""} onChange={e=>setFundNote({...fundNote,[td.id]:e.target.value})} placeholder="Ej. Aporte al fondo" /></div>
             <button aria-label={`Registrar movimiento de fondos de ${td.name}`} className={btnGhost} onClick={()=>addFundEntry.mutate({tandaId:td.id})} disabled={!fundAmount[td.id] || addFundEntry.isPending}>Registrar</button>
@@ -688,6 +809,33 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         {(uploadProof.error || verifyPay.error || remindPay.error || createMpOrder.error || checkMpOrder.error) && <p className="text-sm text-[var(--red)] mt-1">{String(uploadProof.error || verifyPay.error || remindPay.error || createMpOrder.error || checkMpOrder.error)}</p>}
         </CollapsibleCard>
       </div>
+      {(() => {
+        // Registro de autorizaciones sin lectura del comprobante (#134,
+        // 2026-11-27): pagos verificados con foto pero sin importe leído
+        // (proofAmount null). Se deriva de los pagos que la vista ya trae;
+        // no es una lista nueva del servidor. Queda como evidencia en la
+        // tanda; el aviso a quien subió el comprobante y al organizador
+        // se crea en el servidor al verificar (verifyTandaPayment).
+        const noRead = td.payments.filter((x) => x.verified === 1 && x.proofUrl && x.proofAmount == null);
+        if (noRead.length === 0) return null;
+        return (
+          <CollapsibleCard
+            asSection
+            title={<h4 className="font-display font-bold text-sm">Pagos verificados sin lectura del comprobante</h4>}
+            above={<p className="text-xs text-[var(--dim)] mt-0.5">{noRead.length} {noRead.length === 1 ? "pago verificado" : "pagos verificados"} sin lectura del importe · quedan como registro</p>}
+            toggleLabel="Pagos verificados sin lectura del comprobante"
+          >
+            <p className="text-sm mt-2">Estos pagos se verificaron con la foto del comprobante, pero el lector no pudo extraer el importe. Quedan como registro en la tanda.</p>
+            <div className="space-y-1 mt-2">
+              {noRead.map((pay) => {
+                const pn = td.participants.find((pt) => pt.id === pay.participantId)?.name || "Participante";
+                const c = td.calendar.find((cc) => cc.index === pay.quincenaIndex);
+                return <p key={`${pay.participantId}-${pay.quincenaIndex}`} className="text-sm">{pn} · periodo {pay.quincenaIndex + 1}{c ? ` · ${fmtDate(c.date)}` : ""} · Verificado por {pay.verifiedByName ?? "No registrado"}{pay.verifiedAt ? ` · ${fmtDate(pay.verifiedAt)}` : ""}</p>;
+              })}
+            </div>
+          </CollapsibleCard>
+        );
+      })()}
       <CollapsibleCard
         asSection
         title={<h4 className="font-display font-bold text-sm">Calificación del organizador</h4>}

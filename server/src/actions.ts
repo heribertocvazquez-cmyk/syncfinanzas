@@ -11,7 +11,7 @@ import { and, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { getRate, listStoredRates, toHousehold } from "./exchange.js";
 import { randomUUID } from "node:crypto";
 import * as schema from "./schema.js";
-import { fmtDateEs, notifyTandaOrganizer, notifyTandaOrganizerAcceptOtherEmail, notifyTandaOrganizerFine } from "./tandaNotify.js";
+import { fmtDateEs, notifyTandaNoReadAuthorization, notifyTandaOrganizer, notifyTandaOrganizerAcceptOtherEmail, notifyTandaOrganizerFine } from "./tandaNotify.js";
 import { supabaseAdmin } from "./supabase.js";
 import { findHouseholdCodeToken, findHouseholdGenericToken, GENERIC_HOUSEHOLD_INVITE_TTL_DAYS, isHouseholdCodeToken, isHouseholdGenericToken, issueHouseholdCodeToken, issueInviteToken, inviteUrl, markToken, markTokensForInvitation, normalizeHouseholdCode, replaceHouseholdGenericTokens, resolveInviteToken, tokenIsUsable, type InviteKind } from "./invites.js";
 import { mailConfigured, sendInviteEmail } from "./mail.js";
@@ -4859,6 +4859,40 @@ export const Actions = {
         // SQL va antes del despliegue), la verificación sigue valiendo y
         // la tarjeta muestra «Verificado por: No registrado».
         try { await db.execute(sql`UPDATE tanda_payments SET verified_by_profile_id = ${args.verified ? acc.profileId : null}, verified_at = ${args.verified ? todayStr : null} WHERE id = ${mine.id}`); } catch { /* columnas aún no creadas */ }
+        // Aviso de autorización sin lectura del comprobante (#134,
+        // 2026-11-27): si el pago se verifica con foto pero el lector no
+        // extrajo el importe (proof_amount null), se avisa a quien subió
+        // el comprobante y al organizador, y queda como registro en la
+        // tanda. Nunca bloquea la verificación. La columna proof_amount
+        // existe solo si ya se corrió supabase/add-tanda-proof-amount.sql:
+        // si no se puede leer, no se crea el aviso (sin falsos positivos).
+        if (args.verified) {
+          try {
+            let proofAmount: number | null = null;
+            let proofAmountKnown = false;
+            try {
+              const pr = (await db.execute(sql`SELECT proof_amount FROM tanda_payments WHERE id = ${mine.id}`)) as unknown as { rows?: { proof_amount?: number | null }[] } | { proof_amount?: number | null }[];
+              const prRows = Array.isArray(pr) ? pr : (pr.rows ?? []);
+              const v = prRows[0]?.proof_amount;
+              proofAmountKnown = true;
+              if (typeof v === "number") proofAmount = v;
+            } catch { /* columna aún no creada */ }
+            if (mine.proofBlobKey && proofAmountKnown && proofAmount == null) {
+              const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+              const payer = parts.find((p) => p.id === args.participantId);
+              const payerEmail = (payer?.email || "").trim().toLowerCase();
+              const profs = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, args.householdId));
+              let payerUserId: string | null = null;
+              if (payerEmail) payerUserId = profs.find((pr) => (pr.email || "").trim().toLowerCase() === payerEmail)?.userId ?? (await findUserIdByEmail(db, payerEmail));
+              const verifier = profs.find((pr) => pr.id === acc.profileId);
+              const verifierName = verifier ? `${verifier.name} ${verifier.lastName || ""}`.trim() : "El organizador o el tesorero";
+              const [sy = 2026, sm = 1, sd = 1] = acc.tanda.startDate.split("-").map(Number);
+              const pdt = new Date(sy, (sm || 1) - 1, (sd || 1) + args.quincenaIndex * (acc.tanda.cadenceDays || 15));
+              const periodDate = `${pdt.getFullYear()}-${String(pdt.getMonth() + 1).padStart(2, "0")}-${String(pdt.getDate()).padStart(2, "0")}`;
+              await notifyTandaNoReadAuthorization(db, { householdId: args.householdId, organizerProfileId: acc.tanda.organizerProfileId ?? null, payerUserId, payerName: payer?.name ?? "Un participante", tandaName: acc.tanda.name, quincenaIndex: args.quincenaIndex, quincenaDate: periodDate, verifierName });
+            }
+          } catch { /* el aviso nunca bloquea la verificación */ }
+        }
         await logActivity(ctx, args.householdId, args.verified?"Pago de tanda verificado":"Verificación de pago retirada", `Tanda ${args.tandaId} · periodo ${args.quincenaIndex+1}`); ctx.invalidateQueries(); return { ok: true, id: mine.id }; }
     },
   }),
@@ -5408,7 +5442,7 @@ export const Actions = {
     },
   }),
   addTandaFundEntry: defineAction({
-    description: "Records a separate-balance movement for a tanda: aportación, fondo solidario or multa payment. Balances are shown separately in the tanda view.",
+    description: "Records a separate-balance movement for a tanda: fondo solidario only (the manual «Aportación» type was removed 2026-11-27, #134 option C: turn payments are the contributions, and a manual entry never moved any visible balance). Balances are shown separately in the tanda view.",
     request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number().nullable().optional(), kind: z.enum(["aportacion","fondo","multa"]), amount: z.number().positive(), note: z.string().optional() }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
@@ -5417,6 +5451,12 @@ export const Actions = {
       // Los pagos de multa se registran desde la multa (al verificarla),
       // nunca a mano desde aquí (2026-11-26).
       if (args.kind === "multa") throw new Error("Los pagos de multa se registran desde la multa, no desde aquí.");
+      // El tipo «Aportación» ya no se ofrece (decisión de Heriberto
+      // 2026-11-27, #134 opción C): las aportaciones son los pagos de turno
+      // de cada periodo y un apunte manual no se sumaba a ningún saldo
+      // visible. Se rechaza aquí para que ningún cliente viejo lo siga
+      // registrando.
+      if (args.kind === "aportacion") throw new Error("El tipo «Aportación» ya no está disponible. Las aportaciones son los pagos de turno de cada periodo; en los fondos solo se registra el fondo solidario.");
       const [r] = await db.insert(schema.tandaFundEntries).values({ householdId: args.householdId, tandaId: args.tandaId, participantId: args.participantId ?? null, kind: args.kind, amount: args.amount, note: args.note?.trim() || null }).returning({ id: schema.tandaFundEntries.id });
       ctx.invalidateQueries(); return { ok: true, id: r?.id };
     },
