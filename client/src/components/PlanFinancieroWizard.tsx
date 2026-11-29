@@ -15,6 +15,16 @@
 //   pide elegirla; sin cuentas, el asistente lo dice y no crea el plan.
 // - Si algo falla al crear, el resultado dice qué quedó creado y qué
 //   falló, y ofrece reintentar solo lo que faltó.
+// - #113: «Editar lo que faltó» vuelve al paso del ítem que falló (la
+//   meta al paso 2, el fondo al 3, el presupuesto al 4) sin perder lo
+//   creado; «Eliminar lo creado» borra la meta y los fondos que creó el
+//   asistente en esta corrida (con confirmación, como en Metas/Fondos).
+//   Reintentar es idempotente en el servidor: el mismo reintento no
+//   crea un segundo juego (saveGoalWithPlan devuelve la meta que ya
+//   existe). Los errores crudos en inglés se traducen a español formal.
+// - Lo capturado se conserva en un borrador del dispositivo si se
+//   cierra el asistente (p. ej. sin cuentas: cierra, crea la cuenta y
+//   reabre); se borra cuando el plan queda creado.
 
 import { useMemo, useState } from "react";
 import { money, fmtDate } from "../lib/format";
@@ -99,6 +109,8 @@ export type PlanFinancieroWizardProps = {
   createGoal: (args: PlanWizardCreateGoalArgs) => Promise<unknown>;
   createFund: (args: PlanWizardCreateFundArgs) => Promise<unknown>;
   createBudget: (args: PlanWizardCreateBudgetArgs) => Promise<unknown>;
+  /** Borra la meta y los fondos que creó el asistente en esta corrida. */
+  onDeletePlan?: (args: { goalId?: number; fundIds: number[] }) => Promise<void>;
   /** Inyectable para pruebas (fija el «hoy»). */
   nowMs?: number;
 };
@@ -106,6 +118,10 @@ export type PlanFinancieroWizardProps = {
 type ItemState = {
   state: "pendiente" | "creando" | "creado" | "error";
   message?: string;
+  /** Id de la fila creada (meta o fondo), para eliminarla después. */
+  id?: number;
+  /** Id del fondo «Meta: …» que creó saveGoalWithPlan con la meta. */
+  fundId?: number;
 };
 
 type CreationReport = {
@@ -118,32 +134,152 @@ type ItemStatus = ItemState;
 type BudgetSel = { checked: boolean; amount: string };
 
 const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : "No se pudo crear.");
+
+// H5 (#113): los errores crudos en inglés (red cortada, zod del
+// servidor) se muestran en español formal de usted. Lo que ya viene
+// en español se deja tal cual.
+const TRADUCCIONES: [RegExp, string][] = [
+  [/failed to fetch/i, "No se pudo conectar. Revise su conexión e inténtelo de nuevo."],
+  [/network\s?error/i, "No se pudo conectar. Revise su conexión e inténtelo de nuevo."],
+  [/network request failed/i, "No se pudo conectar. Revise su conexión e inténtelo de nuevo."],
+  [/load failed/i, "No se pudo conectar. Revise su conexión e inténtelo de nuevo."],
+  [/timed? ?out/i, "La conexión tardó demasiado. Inténtelo de nuevo."],
+  [/too small: expected number to be [>=]+ ?\d+/i, "El importe debe ser mayor que $0."],
+  [/too small: expected number/i, "El importe es demasiado pequeño."],
+  [/expected string to have length >= ?1/i, "Escriba el dato que falta."],
+  [/string must contain at least 1 character/i, "Escriba el dato que falta."],
+  [/expected number, received/i, "Revise los datos escritos."],
+  [/invalid input/i, "Revise los datos escritos."],
+  [/invalid date/i, "La fecha no es válida."],
+  [/required/i, "Falta un dato obligatorio."],
+];
+const traducirError = (raw: string) => {
+  for (const [re, msg] of TRADUCCIONES) if (re.test(raw)) return msg;
+  return raw;
+};
+const errMsg = (e: unknown) => traducirError(e instanceof Error ? e.message : "No se pudo crear.");
+const idOf = (r: unknown) => {
+  if (r && typeof r === "object" && "id" in r && typeof (r as { id?: unknown }).id === "number")
+    return (r as { id: number }).id;
+  return undefined;
+};
+const fundIdOf = (r: unknown) => {
+  if (r && typeof r === "object" && "fundId" in r && typeof (r as { fundId?: unknown }).fundId === "number")
+    return (r as { fundId: number }).fundId;
+  return undefined;
+};
+
+// H3 (#113): borrador del asistente en el dispositivo, por hogar.
+const DRAFT_KEY = "sf-plan-wizard-borrador";
+type PlanWizardDraft = {
+  householdId: number;
+  income: string;
+  fixedExpense: string;
+  goalName: string;
+  goalAmount: string;
+  goalSaved: string;
+  goalDate: string;
+  fundName: string;
+  fundAmount: string;
+  fundDate: string;
+  fundFreq: FundFrequency;
+  accountId: string;
+  budgetSel: Record<number, BudgetSel>;
+  step: 1 | 2 | 3 | 4 | "done";
+  report: CreationReport | null;
+};
+const loadDraft = (householdId: number): PlanWizardDraft | null => {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as PlanWizardDraft;
+    if (d.householdId !== householdId) return null;
+    return d;
+  } catch {
+    return null;
+  }
+};
+const isAllCreated = (rep: CreationReport | null) =>
+  rep != null &&
+  rep.goal.state === "creado" &&
+  rep.fund.state === "creado" &&
+  Object.values(rep.budgets).every((b) => b.state === "creado");
 
 const STEP_TITLES = ["Su ingreso", "Su meta", "Su fondo", "Su resumen"] as const;
 
 export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
   const nowMs = p.nowMs ?? Date.now();
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | "done">(1);
+  // Borrador guardado al cerrar (H3): si es de este hogar, se restaura;
+  // si el plan ya quedó creado, el borrador no existe (se borró al crear).
+  const [draft] = useState<PlanWizardDraft | null>(() => loadDraft(p.householdId));
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | "done">(() => {
+    if (draft?.report && !isAllCreated(draft.report)) return "done";
+    return draft?.step && draft.step !== "done" ? draft.step : 1;
+  });
   const [income, setIncome] = useState(
-    p.profile ? String(p.profile.monthlyIncome) : "",
+    draft?.income ?? (p.profile ? String(p.profile.monthlyIncome) : ""),
   );
   const [fixedExpense, setFixedExpense] = useState(
-    p.profile ? String(p.profile.fixedCommitments) : "",
+    draft?.fixedExpense ?? (p.profile ? String(p.profile.fixedCommitments) : ""),
   );
-  const [goalName, setGoalName] = useState("");
-  const [goalAmount, setGoalAmount] = useState("");
-  const [goalSaved, setGoalSaved] = useState("0");
-  const [goalDate, setGoalDate] = useState("");
-  const [fundName, setFundName] = useState("");
-  const [fundAmount, setFundAmount] = useState("");
-  const [fundDate, setFundDate] = useState("");
-  const [fundFreq, setFundFreq] = useState<FundFrequency>("dia");
-  const [accountId, setAccountId] = useState("");
-  const [budgetSel, setBudgetSel] = useState<Record<number, BudgetSel>>({});
+  const [goalName, setGoalName] = useState(draft?.goalName ?? "");
+  const [goalAmount, setGoalAmount] = useState(draft?.goalAmount ?? "");
+  const [goalSaved, setGoalSaved] = useState(draft?.goalSaved ?? "0");
+  const [goalDate, setGoalDate] = useState(draft?.goalDate ?? "");
+  const [fundName, setFundName] = useState(draft?.fundName ?? "");
+  const [fundAmount, setFundAmount] = useState(draft?.fundAmount ?? "");
+  const [fundDate, setFundDate] = useState(draft?.fundDate ?? "");
+  const [fundFreq, setFundFreq] = useState<FundFrequency>(draft?.fundFreq ?? "dia");
+  const [accountId, setAccountId] = useState(draft?.accountId ?? "");
+  const [budgetSel, setBudgetSel] = useState<Record<number, BudgetSel>>(draft?.budgetSel ?? {});
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
-  const [report, setReport] = useState<CreationReport | null>(null);
+  const [report, setReport] = useState<CreationReport | null>(() =>
+    draft?.report && !isAllCreated(draft.report) ? draft.report : null,
+  );
+  const [confirmDelPlan, setConfirmDelPlan] = useState(false);
+  const [deletingPlan, setDeletingPlan] = useState(false);
+
+  // Guarda el borrador (H3): al cerrar, lo capturado queda para reabrir.
+  // Con informe, el paso guardado es «done» para retomar ahí.
+  const writeDraft = (rep: CreationReport | null) => {
+    try {
+      localStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          householdId: p.householdId,
+          income,
+          fixedExpense,
+          goalName,
+          goalAmount,
+          goalSaved,
+          goalDate,
+          fundName,
+          fundAmount,
+          fundDate,
+          fundFreq,
+          accountId,
+          budgetSel,
+          step: rep != null ? "done" : step,
+          report: rep,
+        } satisfies PlanWizardDraft),
+      );
+    } catch {
+      /* el borrador es opcional: sin él, el asistente abre vacío */
+    }
+  };
+  const clearDraft = () => {
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* sin borrador no hay nada que borrar */
+    }
+  };
+  const close = () => {
+    if (isAllCreated(report)) clearDraft();
+    else writeDraft(report);
+    p.onClose();
+  };
 
   const topAccount = useMemo(() => topWizardAccount(p.accounts), [p.accounts]);
 
@@ -231,7 +367,7 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
         return;
       }
     }
-    const rep: CreationReport = retryOnly && report ? report : freshReport();
+    const rep: CreationReport = report ?? freshReport();
     setReport({ ...rep, budgets: { ...rep.budgets } });
     setError("");
     setCreating(true);
@@ -245,10 +381,16 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
     };
     const saved = savedNum;
     const dueDay = Math.min(28, Math.max(1, p.cutoffDay || 1));
-    if (!retryOnly || rep.goal.state === "error") {
+    // Con informe previo (reintento o crear tras editar), lo ya creado
+    // no se vuelve a intentar: el reintento toca solo lo que falló y el
+    // crear tras editar solo lo que falta. El servidor además devuelve
+    // la meta que ya existe si el reintento repite los mismos datos.
+    const shouldAttempt = (s: ItemState) =>
+      retryOnly ? s.state === "error" : s.state !== "creado";
+    if (shouldAttempt(rep.goal)) {
       put({ goal: { state: "creando" } });
       try {
-        await p.createGoal({
+        const gRes = await p.createGoal({
           householdId: p.householdId,
           name: goalName.trim(),
           targetAmount: num(goalAmount),
@@ -261,15 +403,15 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
           initialAccountId: saved > 0 ? Number(accountId) : null,
           importance: 3,
         });
-        put({ goal: { state: "creado" } });
+        put({ goal: { state: "creado", id: idOf(gRes), fundId: fundIdOf(gRes) } });
       } catch (e) {
         put({ goal: { state: "error", message: errMsg(e) } });
       }
     }
-    if (!retryOnly || rep.fund.state === "error") {
+    if (shouldAttempt(rep.fund)) {
       put({ fund: { state: "creando" } });
       try {
-        await p.createFund({
+        const fRes = await p.createFund({
           householdId: p.householdId,
           name: fundName.trim(),
           targetAmount: num(fundAmount),
@@ -277,14 +419,14 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
           visibility: "shared",
           importance: 3,
         });
-        put({ fund: { state: "creado" } });
+        put({ fund: { state: "creado", id: idOf(fRes) } });
       } catch (e) {
         put({ fund: { state: "error", message: errMsg(e) } });
       }
     }
     for (const b of checkedBudgets) {
       const cur = rep.budgets[b.categoryId];
-      if (retryOnly && cur && cur.state !== "error") continue;
+      if (cur && !shouldAttempt(cur)) continue;
       putBudget(b.categoryId, { state: "creando" });
       try {
         await p.createBudget({
@@ -301,6 +443,10 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
     }
     setCreating(false);
     setStep("done");
+    // Borrador (H3): si todo quedó creado se borra; si quedó a medias,
+    // se guarda con el informe para retomar al reabrir.
+    if (isAllCreated(rep)) clearDraft();
+    else writeDraft(rep);
     const anyCreated =
       rep.goal.state === "creado" ||
       rep.fund.state === "creado" ||
@@ -309,16 +455,63 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
   };
 
   const stepNum = step === "done" ? 4 : step;
-  const allCreated =
-    report != null &&
-    report.goal.state === "creado" &&
-    report.fund.state === "creado" &&
-    Object.values(report.budgets).every((b) => b.state === "creado");
+  const allCreated = isAllCreated(report);
   const hasErrors =
     report != null &&
     (report.goal.state === "error" ||
       report.fund.state === "error" ||
       Object.values(report.budgets).some((b) => b.state === "error"));
+  const anyCreated =
+    report != null &&
+    (report.goal.state === "creado" || report.fund.state === "creado");
+
+  // H2 (#113): «Editar lo que faltó» vuelve al paso del primer ítem
+  // que falló (la meta al 2, el fondo al 3, el presupuesto al 4) con
+  // los datos capturados; al crear de nuevo solo se intenta lo que
+  // falta, lo ya creado no se duplica. Si la meta ya quedó creada y se
+  // cambia su nombre, el cambio no se aplica a la meta creada: para
+  // rehacerla, elimínela primero con «Eliminar lo creado».
+  const firstFailedStep = (): 2 | 3 | 4 => {
+    if (report?.goal.state === "error") return 2;
+    if (report?.fund.state === "error") return 3;
+    return 4;
+  };
+
+  // Botón «Eliminar» (Heriberto): borra lo que creó el asistente en
+  // esta corrida — la meta (con su fondo «Meta: …») y el fondo aparte;
+  // los presupuestos creados se quedan, porque son del hogar, no del
+  // plan. Confirmación en dos pasos, como en Metas y Fondos.
+  const deleteSummary = [
+    report?.goal.state === "creado" ? `la meta «${goalName.trim()}»` : null,
+    report?.goal.state === "creado" && report.goal.fundId != null
+      ? `su fondo «Meta: ${goalName.trim()}»`
+      : null,
+    report?.fund.state === "creado" ? `el fondo «${fundName.trim()}»` : null,
+  ]
+    .filter((x): x is string => x != null)
+    .join(" y ");
+  const deletePlan = async () => {
+    if (!report || deletingPlan) return;
+    const goalId = report.goal.state === "creado" ? report.goal.id : undefined;
+    const fundIds: number[] = [];
+    if (report.goal.state === "creado" && report.goal.fundId != null)
+      fundIds.push(report.goal.fundId);
+    if (report.fund.state === "creado" && report.fund.id != null)
+      fundIds.push(report.fund.id);
+    if (goalId == null && fundIds.length === 0) return;
+    setDeletingPlan(true);
+    try {
+      await p.onDeletePlan?.({ goalId, fundIds });
+      setReport(null);
+      setConfirmDelPlan(false);
+      setStep(4);
+      p.onCreated?.();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setDeletingPlan(false);
+    }
+  };
 
   const itemLine = (label: string, s: ItemState) => (
     <p key={label} className="text-sm mt-1">
@@ -341,7 +534,7 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
       aria-modal="true"
       aria-label="Arma su plan financiero"
       onClick={() => {
-        if (!creating) p.onClose();
+        if (!creating) close();
       }}
     >
       <div
@@ -369,7 +562,7 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
             type="button"
             aria-label="Cerrar el asistente sin crear nada"
             onClick={() => {
-              if (!creating) p.onClose();
+              if (!creating) close();
             }}
             disabled={creating}
             className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold disabled:opacity-50"
@@ -699,6 +892,46 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
                 quedó creado.
               </p>
             )}
+            {anyCreated && p.onDeletePlan && (
+              <div className="mt-3">
+                {confirmDelPlan ? (
+                  <div className="border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+                    <p className="text-xs">¿Está seguro de eliminar este plan?</p>
+                    <p className="text-xs text-[var(--dim)] mt-1">
+                      Se eliminará {deleteSummary}. Esta acción no se puede deshacer.
+                    </p>
+                    <div className="flex gap-2 mt-2">
+                      <button
+                        type="button"
+                        aria-label="Confirmar la eliminación del plan"
+                        className={btnPrimary}
+                        disabled={deletingPlan}
+                        onClick={() => void deletePlan()}
+                      >
+                        {deletingPlan ? "Eliminando…" : "Eliminar"}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Cancelar la eliminación del plan"
+                        className={btnGhost}
+                        onClick={() => setConfirmDelPlan(false)}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="Eliminar lo creado por el asistente"
+                    className="text-xs underline text-[var(--red)]"
+                    onClick={() => setConfirmDelPlan(true)}
+                  >
+                    Eliminar lo creado
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -708,7 +941,7 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
           </p>
         )}
 
-        <div className="flex gap-2 mt-4">
+        <div className="flex flex-wrap gap-2 mt-4">
           {step === "done" ? (
             <>
               {hasErrors && (
@@ -722,7 +955,22 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
                   {creating ? "Creando…" : "Reintentar lo que faltó"}
                 </button>
               )}
-              <button type="button" className={btnGhost + " flex-1"} onClick={p.onClose}>
+              {hasErrors && (
+                <button
+                  type="button"
+                  aria-label="Editar lo que faltó"
+                  className={btnGhost + " flex-1"}
+                  disabled={creating}
+                  onClick={() => {
+                    setError("");
+                    setConfirmDelPlan(false);
+                    setStep(firstFailedStep());
+                  }}
+                >
+                  Editar lo que faltó
+                </button>
+              )}
+              <button type="button" className={btnGhost + " flex-1"} onClick={close}>
                 Cerrar
               </button>
             </>
@@ -764,7 +1012,7 @@ export function PlanFinancieroWizard(p: PlanFinancieroWizardProps) {
                 aria-label="Cerrar el asistente sin crear nada"
                 className={btnGhost}
                 disabled={creating}
-                onClick={p.onClose}
+                onClick={close}
               >
                 Cerrar
               </button>

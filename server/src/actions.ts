@@ -3486,8 +3486,8 @@ export const Actions = {
   saveGoalWithPlan: defineAction({
     description: "Creates a goal together with its savings plan, fund and initial balance, in a single action.",
     request: z.object({ householdId: z.number(), name: z.string().min(1), targetAmount: z.number().positive(), savedAmount: z.number().min(0).default(0), targetDate: z.string().optional(), visibility: vis, monthlyAmount: z.number().positive().optional(), months: z.number().int().min(1).max(120), dueDay: z.number().int().min(1).max(28).default(1), initialAccountId: z.number().nullable().optional(), importance: z.number().int().min(1).max(5).optional() }),
-    response: okRes,
-    async handler(ctx, args): Promise<Ok> {
+    response: z.object({ ok: z.literal(true), id: z.number().optional(), fundId: z.number().optional() }),
+    async handler(ctx, args): Promise<{ ok: true; id?: number; fundId?: number }> {
       const db = ctx.db;
       const saved = args.savedAmount ?? 0;
       if (saved > 0 && args.initialAccountId == null) throw new Error("Elija la cuenta de donde es ese dinero.");
@@ -3503,6 +3503,108 @@ export const Actions = {
       const now = new Date();
       const curYm = ymOf(now);
       const today = `${curYm}-${String(now.getDate()).padStart(2, "0")}`;
+
+      // H1 (#113): el reintento no crea un segundo juego. Si en este
+      // hogar ya existe una meta con los mismos datos (nombre, monto,
+      // ya ahorrado, fecha y visibilidad) y su plan aceptado con el
+      // mismo aporte, plazo y día, con su fondo «Meta: …», la respuesta
+      // del primer intento se perdió tras guardar: se devuelve esa
+      // meta en vez de crear otra.
+      const sameGoals = (await db.select().from(schema.goals).where(eq(schema.goals.householdId, args.householdId))).filter(
+        (g) => g.name === args.name && g.targetAmount === args.targetAmount && g.savedAmount === saved && (g.targetDate ?? null) === (args.targetDate || null) && g.visibility === args.visibility,
+      );
+      for (const g of sameGoals) {
+        let gPlans: (typeof schema.goalPlans.$inferSelect)[] = [];
+        try { gPlans = await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.goalId, g.id)); } catch { /* sin tabla: no hay plan que reusar */ }
+        const accepted = gPlans.filter((pl) => pl.status === "aceptado");
+        const gPlan = accepted.find((pl) => pl.monthlyAmount === monthlyAmount && pl.months === args.months && pl.dueDay === args.dueDay);
+        if (gPlan) {
+          // El plan con estos términos ya existe: si su fondo está, se
+          // devuelve tal cual; si el fondo se borró, se restaura el
+          // fondo «Meta: …» y se vuelve a ligar al plan (una sola meta,
+          // un solo plan).
+          let fundOk: number | undefined;
+          if (gPlan.fundId) {
+            const gFunds = await db.select().from(schema.funds).where(eq(schema.funds.id, gPlan.fundId));
+            const gFund = gFunds[0];
+            if (gFund && gFund.name === `Meta: ${args.name}` && gFund.targetAmount === args.targetAmount) fundOk = gFund.id;
+          }
+          if (!fundOk) {
+            let createdRestoreFundId: number | undefined;
+            try {
+              const hhFunds = await db.select().from(schema.funds).where(eq(schema.funds.householdId, args.householdId));
+              const reuseFund = hhFunds.find((f) => f.name === `Meta: ${args.name}` && f.targetAmount === args.targetAmount);
+              if (reuseFund) fundOk = reuseFund.id;
+              else {
+                const [fund] = await db.insert(schema.funds).values({ householdId: args.householdId, name: `Meta: ${args.name}`, targetAmount: args.targetAmount, visibility: args.visibility }).returning({ id: schema.funds.id });
+                if (!fund) throw new Error("No se pudo crear el fondo de la meta.");
+                createdRestoreFundId = fund.id;
+                fundOk = fund.id;
+              }
+              await db.update(schema.goalPlans).set({ fundId: fundOk }).where(eq(schema.goalPlans.id, gPlan.id));
+              if (saved > 0) {
+                const prior = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.fundId, fundOk));
+                const hasInitial = prior.some((m) => m.type === "contribution" && m.amount === saved && m.note === "Saldo inicial de la meta");
+                if (!hasInitial) {
+                  let initialOriginal: number | null = null;
+                  if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved);
+                  const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId: fundOk, type: "contribution", amount: saved, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
+                  if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
+                }
+              }
+            } catch (e) {
+              try { if (createdRestoreFundId) await db.delete(schema.funds).where(eq(schema.funds.id, createdRestoreFundId)); } catch { /* limpieza */ }
+              throw e;
+            }
+          }
+          ctx.invalidateQueries();
+          return { ok: true, id: g.id, fundId: fundOk };
+        }
+        // La meta tiene un plan aceptado con OTROS términos: no es el
+        // reintento de este plan, es otro plan distinto. Se sigue
+        // buscando; si ninguna coincide, se crea una meta nueva abajo.
+        if (accepted.length > 0) continue;
+        // La meta ya existe pero sin plan aceptado (p. ej. creada con
+        // «Crear meta» y luego armada desde el asistente): se completa
+        // en vez de duplicarla — fondo «Meta: …» (se reusa si ya
+        // existe con el mismo monto), saldo inicial solo si aún no
+        // está en el fondo, y plan.
+        let reuseFundId: number | undefined;
+        let createdFundId: number | undefined;
+        let createdPlanId: number | undefined;
+        try {
+          const hhFunds = await db.select().from(schema.funds).where(eq(schema.funds.householdId, args.householdId));
+          const reuseFund = hhFunds.find((f) => f.name === `Meta: ${args.name}` && f.targetAmount === args.targetAmount);
+          if (reuseFund) reuseFundId = reuseFund.id;
+          else {
+            const [fund] = await db.insert(schema.funds).values({ householdId: args.householdId, name: `Meta: ${args.name}`, targetAmount: args.targetAmount, visibility: args.visibility }).returning({ id: schema.funds.id });
+            if (!fund) throw new Error("No se pudo crear el fondo de la meta.");
+            createdFundId = fund.id;
+            reuseFundId = fund.id;
+          }
+          if (saved > 0) {
+            const prior = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.fundId, reuseFundId));
+            const hasInitial = prior.some((m) => m.type === "contribution" && m.amount === saved && m.note === "Saldo inicial de la meta");
+            if (!hasInitial) {
+              let initialOriginal: number | null = null;
+              if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved);
+              const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId: reuseFundId, type: "contribution", amount: saved, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
+              if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
+            }
+          }
+          const [plan] = await db.insert(schema.goalPlans).values({ householdId: args.householdId, goalId: g.id, monthlyAmount, months: args.months, startMonth: curYm, dueDay: args.dueDay, fundId: reuseFundId, status: "aceptado" }).returning({ id: schema.goalPlans.id });
+          if (!plan) throw new Error("No se pudo guardar el plan.");
+          createdPlanId = plan.id;
+        } catch (e) {
+          try { if (createdPlanId) await db.delete(schema.goalPlans).where(eq(schema.goalPlans.id, createdPlanId)); } catch { /* limpieza */ }
+          try { if (createdFundId) await db.delete(schema.fundMovements).where(eq(schema.fundMovements.fundId, createdFundId)); } catch { /* limpieza */ }
+          try { if (createdFundId) await db.delete(schema.funds).where(eq(schema.funds.id, createdFundId)); } catch { /* limpieza */ }
+          throw e;
+        }
+        await logActivity(ctx, args.householdId, "Meta creada con plan", `${args.name} · ${moneyShort(monthlyAmount)}/mes durante ${args.months} meses`);
+        ctx.invalidateQueries();
+        return { ok: true, id: g.id, fundId: reuseFundId };
+      }
       let goalId: number | undefined;
       let fundId: number | undefined;
       try {
@@ -3539,7 +3641,7 @@ export const Actions = {
       }
       await logActivity(ctx, args.householdId, "Meta creada con plan", `${args.name} · ${moneyShort(monthlyAmount)}/mes durante ${args.months} meses`);
       ctx.invalidateQueries();
-      return { ok: true, id: goalId };
+      return { ok: true, id: goalId, fundId };
     },
   }),
   deleteGoal: defineAction({ description: "Deletes a goal.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; try { await db.delete(schema.goalPlans).where(eq(schema.goalPlans.goalId,args.id)); } catch { /* tabla aún no creada: no había plan */ } try { await db.delete(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.goalId,args.id)); } catch { /* tabla aún no creada: no había ajustes */ } await db.delete(schema.goals).where(eq(schema.goals.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
