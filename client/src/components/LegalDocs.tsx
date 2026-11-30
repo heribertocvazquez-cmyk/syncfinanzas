@@ -83,8 +83,9 @@ function LegalDocCard({ doc }: { doc: LegalDoc }) {
 }
 
 /** Los 3 borradores legales y el apartado «Versión de prueba», para leer.
- *  `acceptedAt` (ISO) muestra cuándo se aceptaron, si ya hay aceptación. */
-export function LegalDocumentsView({ acceptedAt }: { acceptedAt?: string | null }) {
+ *  `acceptedAt` (ISO) muestra cuándo se aceptaron, si ya hay aceptación;
+ *  `versions` muestra las versiones aceptadas ese día. */
+export function LegalDocumentsView({ acceptedAt, versions }: { acceptedAt?: string | null; versions?: { privacy: string; terms: string; refunds: string; notice: string } | null }) {
   const acceptedLabel = (() => {
     if (!acceptedAt) return null;
     try {
@@ -98,6 +99,11 @@ export function LegalDocumentsView({ acceptedAt }: { acceptedAt?: string | null 
       {acceptedLabel && (
         <p className="text-sm text-[var(--dim)]" role="status">
           Usted aceptó estos documentos el {acceptedLabel}.
+        </p>
+      )}
+      {acceptedLabel && versions && (
+        <p className="text-sm text-[var(--dim)]">
+          Versiones aceptadas: aviso de privacidad {versions.privacy}, términos y condiciones {versions.terms}, política de reembolsos {versions.refunds} y versión de prueba {versions.notice}.
         </p>
       )}
       {LEGAL_DOCS.map((doc) => (

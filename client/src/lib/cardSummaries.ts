@@ -199,12 +199,16 @@ export function tandaPendingCount(
   return n;
 }
 
-/** Guías por segmento: cuántas guías hay en cuántos segmentos. */
+/** Guías por segmento: cuántas guías en PDF hay en cuántos segmentos.
+ * Una guía es un PDF real (GUIDE_PDF_BY_GROUP, una por segmento); los
+ * módulos de cada segmento no son guías (arreglo #20: antes contaba los
+ * 18 módulos y el subtítulo decía «18 guías»). */
 export function guideCounts(
-  groups: { tabs: unknown[] }[],
+  groups: { title: string; tabs: unknown[] }[],
+  guidesByGroup: Record<string, string>,
 ): { guides: number; segments: number } {
   let guides = 0;
-  for (const g of groups) guides += g.tabs.length;
+  for (const g of groups) if (guidesByGroup[g.title] != null) guides++;
   return { guides, segments: groups.length };
 }
 

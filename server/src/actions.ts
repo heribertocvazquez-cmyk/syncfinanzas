@@ -1683,6 +1683,24 @@ const EXPENSE_CATS: [string, string[]][] = [
   ["Otro gasto", ["Regalos", "Donación", "Otro"]],
 ];
 
+/** Subcategorías iniciales («de cajón») de una categoría: las que la
+ *  semilla siembra al crear el hogar (INCOME_CATS / EXPENSE_CATS). La
+ *  comparación es por nombre de categoría y tipo, sin distinción de
+ *  mayúsculas ni espacios extra: una subcategoría cuyo nombre está en
+ *  la lista semilla de su categoría NO se puede borrar; solo se borran
+ *  las agregadas después. La semilla manda: si una subcategoría
+ *  agregada tiene el mismo nombre que una de cajón en esa misma
+ *  categoría, tampoco se borra (es indistinguible de la semilla). Una
+ *  categoría personalizada (o una del sistema renombrada, cuyo nombre
+ *  ya no coincide con la semilla) no tiene lista semilla: todas sus
+ *  subcategorías se tratan como agregadas y se pueden borrar. */
+function seedSubcategoriesFor(kind: string, name: string): string[] {
+  const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  const list = kind === "income" ? INCOME_CATS : EXPENSE_CATS;
+  const found = list.find(([n]) => norm(n) === norm(name));
+  return found ? [...found[1]] : [];
+}
+
 /** Resuelve el id de la cuenta de Supabase Auth por correo. Se usa al
  *  aprobar una solicitud de ingreso: la membresía debe crearse con la
  *  cuenta de quien solicitó, no con la del administrador que aprueba.
@@ -2154,6 +2172,33 @@ async function checkDueRecurringInternal(ctx: Ctx, householdId: number): Promise
   return { created };
 }
 
+// Validación de la fecha límite de un fondo (arreglo #94): la fecha
+// debe ser real (día/mes/año válidos: 2026-02-30 no existe, 2026-13-40
+// tampoco) y no puede ser anterior a un mes atrás — ese es el candado.
+// El servidor usa la fecha UTC del día; el cliente aplica el mismo
+// límite con la fecha del dispositivo.
+function parseRealFundDate(s: string): { y: number; m: number; d: number } | null {
+  const mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!mt) return null;
+  const y = Number(mt[1]); const m = Number(mt[2]); const d = Number(mt[3]);
+  if (m < 1 || m > 12 || d < 1) return null;
+  const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d > dim) return null;
+  return { y, m, d };
+}
+function oneMonthAgoISO(today: Date): string {
+  let y = today.getUTCFullYear(); let m = today.getUTCMonth() - 1;
+  if (m < 0) { m = 11; y -= 1; }
+  const dim = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const d = Math.min(today.getUTCDate(), dim);
+  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function validateFundTargetDate(targetDate: string | undefined): void {
+  if (targetDate === undefined || targetDate === "") return;
+  if (!parseRealFundDate(targetDate)) throw new Error("La fecha límite no es una fecha real. Revise el día, el mes y el año.");
+  if (targetDate < oneMonthAgoISO(new Date())) throw new Error("La fecha límite no puede ser anterior a un mes atrás.");
+}
+
 export const Actions = {
   getOverview: defineAction({
     description: "Returns the full household state with computed totals that always reconcile.",
@@ -2163,7 +2208,7 @@ export const Actions = {
       households: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
       profiles: z.array(z.object({ id: z.number(), name: z.string(), lastName: z.string().nullable(), role: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), monthlyIncome: z.number(), fixedCommitments: z.number(), capacity: z.number() })), myProfileId: z.number().nullable(), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string(), householdName: z.string(), requested: z.boolean() })),
       accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable() })),
-      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()) })),
+      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()), seedSubcategories: z.array(z.string()) })),
       // Historial del mes visible (más las filas de hoy si hoy queda
       // fuera del mes visible y los originales de las reversiones que
       // aparecen en él): el resto del historial se pagina con
@@ -2697,7 +2742,7 @@ export const Actions = {
         profiles: memberProfilesR.map(p=>({ id: p.id, name: p.name, lastName: p.lastName ?? null, role: p.role, email: p.email ?? null, kind: p.kind, dependentType: p.dependentType ?? null, monthlyIncome: p.monthlyIncome, fixedCommitments: p.fixedCommitments, capacity: Math.max(0, p.monthlyIncome - p.fixedCommitments) })),
         myProfileId,
         accounts,
-        categories: catsR.map(c=>{ let subs: string[]=[]; try{ subs=JSON.parse(c.subcategories) as string[] }catch{ subs=[] } return { id:c.id, name:c.name, kind:c.kind, isSystem:c.isSystem, isActive:c.isActive, subcategories: subs }; }),
+        categories: catsR.map(c=>{ let subs: string[]=[]; try{ subs=JSON.parse(c.subcategories) as string[] }catch{ subs=[] } return { id:c.id, name:c.name, kind:c.kind, isSystem:c.isSystem, isActive:c.isActive, subcategories: subs, seedSubcategories: seedSubcategoriesFor(c.kind, c.name) }; }),
         movements: movementsOut,
         totalMovements,
         monthsWithMovements,
@@ -3039,7 +3084,7 @@ export const Actions = {
     },
   }),
   removeSubcategory: defineAction({
-    description: "Removes a subcategory from a category. Movements already recorded keep their subcategory text.",
+    description: "Removes a subcategory added later from a category. Seed subcategories (the ones the household is created with) cannot be removed. Movements already recorded keep their subcategory text.",
     request: z.object({ categoryId: z.number(), name: z.string().min(1) }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
@@ -3047,6 +3092,10 @@ export const Actions = {
       const rows = await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId));
       const cat = rows[0]; if (!cat) throw new Error("Categoría no encontrada.");
       let subs: string[] = []; try { subs = JSON.parse(cat.subcategories) as string[]; } catch { subs = []; }
+      // Las subcategorías iniciales («de cajón») no se borran: solo las
+      // agregadas después. La semilla manda por nombre de categoría.
+      const seed = seedSubcategoriesFor(cat.kind, cat.name);
+      if (seed.some(s=>s.toLowerCase()===args.name.trim().toLowerCase())) throw new Error("Las subcategorías iniciales no se pueden borrar.");
       subs = subs.filter(s=>s.toLowerCase()!==args.name.trim().toLowerCase());
       await db.update(schema.categories).set({ subcategories: JSON.stringify(subs) }).where(eq(schema.categories.id, args.categoryId));
       ctx.invalidateQueries(); return { ok: true };
@@ -3357,14 +3406,30 @@ export const Actions = {
   // add-funds-importance.sql), el fondo se crea/actualiza igual y la
   // respuesta dice qué quedó guardado (savedDate/savedImportance), en
   // vez de romper. La fecha vacía ("") la borra; sin fecha no se toca.
-  // Importancia 3 no se escribe (es el defecto): así crear con 3 no
-  // avisa de SQL pendiente.
+  // Arreglo #99 H1 (decisión documentada): la importancia se escribe
+  // SIEMPRE que viene (incluido 3, el defecto) y savedImportance:true
+  // solo si la escritura tuvo éxito; si no viene, no hay nada que
+  // escribir y es true. Antes el 3 se daba por guardado sin escribirlo
+  // y un fondo con importancia 5 se quedaba en 5 mintiendo la
+  // respuesta. Si la columna no existe, la escritura falla, la
+  // respuesta dice false y el cliente avisa del SQL pendiente.
   saveFund: defineAction({
     description: "Creates or updates a fund (virtual envelope).",
-    request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string().min(1), targetAmount: z.number().nullable().optional(), targetDate: z.string().optional(), visibility: vis, importance: z.number().int().min(1).max(5).optional() }),
+    request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string(), targetAmount: z.number().nullable().optional(), targetDate: z.string().optional(), visibility: vis, importance: z.number().int().min(1).max(5).optional() }),
     response: z.object({ ok: z.literal(true), id: z.number().optional(), savedDate: z.boolean(), savedImportance: z.boolean() }),
     async handler(ctx,args): Promise<{ ok: true; id?: number; savedDate: boolean; savedImportance: boolean }>{
       const db=ctx.db;
+      // Arreglo #94: la meta debe ser mayor a 0 (0 y negativa se
+      // rechazan con el aviso exacto, no con el mensaje genérico) y la
+      // fecha límite debe ser real y no anterior a un mes atrás. Arreglo
+      // #99 H5: el nombre vacío (o solo espacios) se rechaza con su
+      // mensaje formal por campo. La validación vive aquí, en el
+      // handler, porque un rechazo de zod llega al cliente como mensaje
+      // genérico; el error formal sí viaja con su texto. Por eso el
+      // esquema no lleva .positive() ni .min(1) en el nombre.
+      if (!args.name.trim()) throw new Error("Escriba un nombre para el fondo.");
+      if (args.targetAmount != null && !(args.targetAmount > 0)) throw new Error("Coloque un importe mayor a 0 para poder guardar.");
+      validateFundTargetDate(args.targetDate);
       const storeDate = async (fundId:number): Promise<boolean> => {
         if (args.targetDate === undefined) return true;
         if (args.targetDate === "") { try { await db.execute(sql`UPDATE funds SET target_date = NULL WHERE id = ${fundId}`); } catch { /* columna aún no creada: nada que limpiar */ } return true; }
@@ -3372,7 +3437,7 @@ export const Actions = {
         catch { return false; }
       };
       const storeImportance = async (fundId:number): Promise<boolean> => {
-        if (args.importance == null || args.importance === 3) return true;
+        if (args.importance == null) return true;
         try { await db.execute(sql`UPDATE funds SET importance = ${args.importance} WHERE id = ${fundId}`); return true; }
         catch { return false; }
       };
@@ -3419,12 +3484,12 @@ export const Actions = {
   addFundMovement: defineAction({
     description: "Adds a contribution or withdrawal to a fund. Not an income/expense. Todo movimiento de fondo del usuario exige cuenta: la aportación descuenta de ella y el retiro vuelve a ella.",
     request: z.object({ householdId: z.number(), fundId: z.number(), type: z.enum(["contribution","withdrawal"]), amount: z.number().positive(), date: z.string(), note: z.string().optional(), accountId: z.number() }),
-    response: okRes,
-    async handler(ctx,args): Promise<Ok>{ const db=ctx.db;
+    response: z.object({ ok: z.literal(true), id: z.number().optional(), warning: z.string().optional() }),
+    async handler(ctx,args): Promise<{ ok: true; id?: number; warning?: string }>{ const db=ctx.db;
     // El esquema zod ya exige accountId, pero el handler directo (sin
     // despachador) no pasa por zod: el rechazo vive también aquí.
     if (args.accountId == null) throw new Error(args.type === "withdrawal" ? "Elija la cuenta a la que vuelve el dinero." : "Elija la cuenta de donde se descuenta.");
-    const funds = await db.select({ id: schema.funds.id, householdId: schema.funds.householdId }).from(schema.funds).where(eq(schema.funds.id, args.fundId));
+    const funds = await db.select({ id: schema.funds.id, householdId: schema.funds.householdId, targetAmount: schema.funds.targetAmount }).from(schema.funds).where(eq(schema.funds.id, args.fundId));
     const fund = funds[0];
     if (!fund || fund.householdId !== args.householdId) throw new Error("Fondo no encontrado.");
     const ar = await db.select().from(schema.accounts).where(eq(schema.accounts.id, args.accountId));
@@ -3443,12 +3508,33 @@ export const Actions = {
       if (args.type === "contribution") { fundAmount = toHousehold(args.amount, rr.rate); originalAmount = args.amount; }
       else { fundAmount = args.amount; originalAmount = round2(args.amount / rr.rate); }
     }
+    // Arreglo #100: saldos antes del insert. El saldo del fondo es Σ
+    // aportes − Σ retiros (moneda del hogar); el saldo de la cuenta es
+    // el mismo que muestra el tablero (inicial + movimientos − aportes
+    // + retiros, sin reversos). Retiro mayor que el saldo del fondo y
+    // aporte mayor que el saldo de la cuenta se bloquean con 400.
+    const fmRows = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.fundId, args.fundId));
+    const fundBalance = round2(fmRows.reduce((s, x) => s + (x.type === "contribution" ? x.amount : -x.amount), 0));
+    if (args.type === "withdrawal" && round2(fundAmount) > fundBalance) throw new Error("No puede retirar más del saldo del fondo.");
+    let warning: string | undefined;
+    if (args.type === "contribution") {
+      const bal = await appBalancesForHousehold(db, args.householdId);
+      const accBal = bal.rows.find((r) => r.accountId === args.accountId)?.appBalance;
+      if (accBal == null) throw new Error("La cuenta indicada no pertenece a este hogar.");
+      if (round2(fundAmount) > accBal) throw new Error("La cuenta no tiene saldo suficiente para este aporte.");
+      // Aviso, no candado: el aporte que supera lo que falta para la
+      // meta se guarda, pero el servidor devuelve el aviso.
+      if (fund.targetAmount != null) {
+        const remaining = round2(fund.targetAmount - fundBalance);
+        if (round2(fundAmount) > remaining) warning = `Este aporte supera la meta del fondo por $${round2(fundAmount - remaining).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Se guardará de todas formas.`;
+      }
+    }
     const [r]=await db.insert(schema.fundMovements).values({householdId:args.householdId,fundId:args.fundId,type:args.type,amount:fundAmount,date:args.date,note:args.note||null,accountId:args.accountId} as never).returning({id:schema.fundMovements.id});
     if (r?.id && originalAmount != null) await writeFundMovementFx(db, r.id, originalAmount);
     // Si el fondo es de un plan de ahorro, el avance de la meta es el saldo del fondo.
     await syncGoalSavedFromFund(ctx, args.householdId, args.fundId);
     await checkGoalPlanAlerts(ctx, args.householdId);
-    ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
+    ctx.invalidateQueries(); return { ok: true, id: r?.id, warning }; },
   }),
 
   saveGoal: defineAction({
