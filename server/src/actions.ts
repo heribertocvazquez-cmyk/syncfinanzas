@@ -5268,10 +5268,37 @@ export const Actions = {
       // participante existe (sorteo con 2 personas), el formulario ya no
       // se le muestra y el servidor rechaza el intento.
       if ((acc.profileId != null && acc.tanda.organizerProfileId != null && acc.profileId === acc.tanda.organizerProfileId) || (myPart && (myPart.role as string) === "organizador")) throw new Error("El organizador no puede calificarse a sí mismo.");
-      if (myPart) raterName = myPart.name;
-      else if (acc.profileId != null) { const pr = await db.select().from(schema.profiles).where(eq(schema.profiles.id, acc.profileId)); if (pr[0]) raterName = `${pr[0].name} ${pr[0].lastName || ""}`.trim(); }
-      const [r] = await db.insert(schema.organizerRatings).values({ householdId: args.householdId, tandaId: args.tandaId, raterName, stars: args.stars, comment: args.comment?.trim() || null }).returning({ id: schema.organizerRatings.id });
-      ctx.invalidateQueries(); return { ok: true, id: r?.id };
+      // Solo quien participa en la tanda puede calificar: el administrador
+      // del hogar sin fila de participante no califica (decisión 2026-11-27).
+      if (!myPart) throw new Error("Solo los participantes de la tanda pueden calificar al organizador.");
+      raterName = myPart.name;
+      // Una sola calificación por participante y tanda: la segunda se
+      // rechaza, no actualiza (decisión 2026-11-27). Se comprueba por
+      // rater_participant_id (supabase/add-organizer-rating-rater.sql);
+      // si la columna aún no existe, no se puede comprobar y se procede
+      // como hoy. El índice UNIQUE es el candado de respaldo ante carreras.
+      let alreadyRated = false;
+      try {
+        const res = await db.execute(sql`SELECT id FROM organizer_ratings WHERE tanda_id = ${args.tandaId} AND rater_participant_id = ${myPart.id} LIMIT 1`);
+        const rows = (Array.isArray(res) ? res : (res as unknown as { rows?: unknown[] }).rows ?? []) as unknown[];
+        alreadyRated = rows.length > 0;
+      } catch { /* columna aún no creada: sin comprobación */ }
+      if (alreadyRated) throw new Error("Ya calificaste a este organizador en esta tanda.");
+      // Se guarda la identidad del que califica. Si la columna aún no
+      // existe (SQL sin correr), se guarda sin ella, como hoy.
+      let ratingId: number | undefined;
+      try {
+        const res = await db.execute(sql`INSERT INTO organizer_ratings (household_id, tanda_id, rater_name, stars, comment, rater_participant_id) VALUES (${args.householdId}, ${args.tandaId}, ${raterName}, ${args.stars}, ${args.comment?.trim() || null}, ${myPart.id}) RETURNING id`);
+        const rows = (Array.isArray(res) ? res : (res as unknown as { rows?: { id: number }[] }).rows ?? []) as { id: number }[];
+        ratingId = rows[0]?.id;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const code = (e as { code?: string }).code;
+        if (code === "23505" || msg.includes("duplicate key")) throw new Error("Ya calificaste a este organizador en esta tanda.");
+        const [r] = await db.insert(schema.organizerRatings).values({ householdId: args.householdId, tandaId: args.tandaId, raterName, stars: args.stars, comment: args.comment?.trim() || null }).returning({ id: schema.organizerRatings.id });
+        ratingId = r?.id;
+      }
+      ctx.invalidateQueries(); return { ok: true, id: ratingId };
     },
   }),
   sendTandaReminder: defineAction({
