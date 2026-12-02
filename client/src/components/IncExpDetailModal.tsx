@@ -26,6 +26,11 @@ export type IncExpDetailMov = {
   accountId: number | null;
   visibility: string;
   amount: number;
+  /** Fila sintética «Saldo inicial» (regla 2026-12-01): no es un
+   *  movimiento, es el saldo inicial de una cuenta creada en el mes
+   *  visto. Se pinta con su propio renglón, sin categoría ni
+   *  visibilidad. */
+  isInitialBalance?: boolean;
   // Conversión de moneda (alcance B): amount es el equivalente en moneda
   // del hogar; el original y la tasa congelada (null = misma moneda).
   originalAmount?: number | null;
@@ -114,19 +119,25 @@ export function IncExpDetailModal(p: IncExpDetailModalProps) {
         {m.concept}
         <span className="text-[var(--dim)] block text-xs">
           {fmtDate(m.date)}
-          {m.subcategory ? ` · ${m.subcategory}` : ""} ·{" "}
-          {p.getCatName(m.categoryId)}
-          {showAcc ? ` · ${p.getAccName(m.accountId)}` : ""} ·{" "}
-          {m.visibility === "shared" ? "Compartido" : "Privado"}
-          {(() => {
-            const n = movementRateNotice(
-              m.originalCurrency ?? "",
-              p.householdCurrency,
-              m.exchangeRate ?? null,
-              m.exchangeRateDate ?? null,
-            );
-            return n ? <span className="block">{n}</span> : null;
-          })()}
+          {m.isInitialBalance ? (
+            <> · Saldo inicial{showAcc ? ` · ${p.getAccName(m.accountId)}` : ""}</>
+          ) : (
+            <>
+              {m.subcategory ? ` · ${m.subcategory}` : ""} ·{" "}
+              {p.getCatName(m.categoryId)}
+              {showAcc ? ` · ${p.getAccName(m.accountId)}` : ""} ·{" "}
+              {m.visibility === "shared" ? "Compartido" : "Privado"}
+              {(() => {
+                const n = movementRateNotice(
+                  m.originalCurrency ?? "",
+                  p.householdCurrency,
+                  m.exchangeRate ?? null,
+                  m.exchangeRateDate ?? null,
+                );
+                return n ? <span className="block">{n}</span> : null;
+              })()}
+            </>
+          )}
         </span>
       </span>
       <b className="shrink-0 whitespace-nowrap">

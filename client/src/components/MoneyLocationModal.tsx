@@ -24,6 +24,12 @@ export type MoneyLocationModalProps = {
   openingBalance: number;
   priorMonthsNet: number;
   monthNet: number;
+  /** Saldo inicial que ya vive dentro de priorMonthsNet (cuentas creadas
+   *  en meses anteriores) y de monthNet (creadas este mes): en «Cómo se
+   *  forma» se resta para mostrar «Meses anteriores» y «Neto del mes»
+   *  como solo movimientos, con el saldo inicial en su propia línea. */
+  monthInitialIncome: number;
+  priorInitialIncome: number;
   fundsFromAccounts: number;
   /** Total apartado en metas/fondos (Saldo real = Disponible + este total). */
   totalInFunds: number;
@@ -133,6 +139,15 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
   const fundsWithBalance = p.funds.filter(
     (f) => Math.round(f.balance * 100) !== 0,
   );
+  // Desde 2026-12-01 el saldo inicial cuenta como ingreso del mes en que
+  // se creó cada cuenta, así que ya vive dentro de priorMonthsNet y
+  // monthNet. En «Cómo se forma» se muestra aparte, en su propia línea,
+  // y «Meses anteriores» y «Neto del mes» son solo movimientos: así la
+  // suma cuadra sin contarlo dos veces.
+  const monthInitial = p.monthInitialIncome ?? 0;
+  const priorInitial = p.priorInitialIncome ?? 0;
+  const movementPrior = Math.round((p.priorMonthsNet - priorInitial) * 100) / 100;
+  const movementMonthNet = Math.round((p.monthNet - monthInitial) * 100) / 100;
   const saldoReal =
     Math.round((p.availableFree + p.totalInFunds) * 100) / 100;
   const pctAvailable =
@@ -382,16 +397,16 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
               <b className="whitespace-nowrap">{money(p.openingBalance)}</b>
             </div>
           )}
-          {p.priorMonthsNet !== 0 && (
+          {movementPrior !== 0 && (
             <div className="flex justify-between gap-2">
               <span className="text-[var(--dim)]">Meses anteriores</span>
-              <b className="whitespace-nowrap">{money(p.priorMonthsNet)}</b>
+              <b className="whitespace-nowrap">{money(movementPrior)}</b>
             </div>
           )}
-          {p.monthNet !== 0 && (
+          {movementMonthNet !== 0 && (
             <div className="flex justify-between gap-2">
               <span className="text-[var(--dim)]">Neto del mes</span>
-              <b className="whitespace-nowrap">{money(p.monthNet)}</b>
+              <b className="whitespace-nowrap">{money(movementMonthNet)}</b>
             </div>
           )}
           {p.fundsFromAccounts !== 0 && (
@@ -407,6 +422,11 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
                   : `+${money(-p.fundsFromAccounts)}`}
               </b>
             </div>
+          )}
+          {p.openingBalance !== 0 && (
+            <p className="text-xs text-[var(--dim)]">
+              «Meses anteriores» y «Neto del mes» son solo movimientos; los saldos iniciales están en su propia línea.
+            </p>
           )}
           <div className="flex justify-between gap-2 border-t border-[var(--border)] pt-1">
             <span className="text-[var(--dim)]">Total</span>

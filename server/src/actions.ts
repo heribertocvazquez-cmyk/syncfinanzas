@@ -889,6 +889,26 @@ async function checkPeriodicAlerts(ctx: Ctx, householdId: number): Promise<{ cre
 // (goal_plans.fund_id) y el avance de la meta es el saldo de ese fondo.
 // Meses en formato YYYY-MM; las fechas de movimientos son YYYY-MM-DD.
 const ymOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+// Mes (YYYY-MM) en que se creó una cuenta, desde su created_at: el mes
+// UTC del instante guardado (mismo criterio que la notificación por mes).
+// La cadena ISO que viaja al cliente da el mismo mes con slice(0, 7),
+// así que servidor y cliente atribuyen igual. null = sin fecha (no pasa
+// en producción: created_at es NOT NULL).
+const createdMonthOf = (v: unknown): string | null => {
+  if (v == null) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 7);
+  if (typeof v === "number") { const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 7); }
+  const s = String(v);
+  return /^\d{4}-\d{2}/.test(s) ? s.slice(0, 7) : null;
+};
+// created_at como cadena ISO (o null): lo que viaja al cliente por cuenta.
+const createdAtIso = (v: unknown): string | null => {
+  if (v == null) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  if (typeof v === "number") { const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString(); }
+  const s = String(v);
+  return s ? s : null;
+};
 const ymParts = (ym: string) => { const [y = 2026, m = 1] = ym.split("-").map(Number); return { y, m }; };
 // ---- Arqueo de cuentas (auditoría) ----
 // Saldos que dice la app, con la misma lógica que getOverview: movimientos
@@ -2207,7 +2227,7 @@ export const Actions = {
       household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string() }).nullable(),
       households: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
       profiles: z.array(z.object({ id: z.number(), name: z.string(), lastName: z.string().nullable(), role: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), monthlyIncome: z.number(), fixedCommitments: z.number(), capacity: z.number() })), myProfileId: z.number().nullable(), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string(), householdName: z.string(), requested: z.boolean() })),
-      accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable() })),
+      accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string().nullable() })),
       categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()), seedSubcategories: z.array(z.string()) })),
       // Historial del mes visible (más las filas de hoy si hoy queda
       // fuera del mes visible y los originales de las reversiones que
@@ -2247,7 +2267,7 @@ export const Actions = {
       summary: z.object({
         totalBalance: z.number(), totalInFunds: z.number(), availableFree: z.number(),
         openingBalance: z.number(), priorMonthsNet: z.number(), fundsFromAccounts: z.number(), fundsReserved: z.number(),
-        monthIncome: z.number(), monthExpense: z.number(), monthNet: z.number(), monthSetAside: z.number(), totalIncome: z.number(), totalExpense: z.number(),
+        monthIncome: z.number(), monthExpense: z.number(), monthNet: z.number(), monthSetAside: z.number(), totalIncome: z.number(), totalExpense: z.number(), monthInitialIncome: z.number(), priorInitialIncome: z.number(),
         sharedExpenseMonth: z.number(), unassignedNet: z.number(), totalAssets: z.number(), totalLiabilities: z.number(), netWorth: z.number(),
         salaryIncome: z.number(), salarySpent: z.number(), salaryRemaining: z.number(), hasSalaryIncome: z.number(),
         currentMonth: z.string(),
@@ -2277,7 +2297,7 @@ export const Actions = {
       if (!hh) {
         return {
           household: null, households: [], profiles: [], myProfileId: null, invitations: [], accounts: [], categories: [], movements: [], totalMovements: 0, monthsWithMovements: [], defaultCashAccountId: null, categoryMonthlyTotals: [], frequentMovements: [], budgets: [], funds: [], fundMovements: [], accountSummaries: [], goals: [], goalPlans: [], spendingAdjustments: [], agreements: [], patrimony: [],
-          personal: { salary: 0, monthSpent: 0, remaining: 0, todaySpent: 0, todayCount: 0, byCategory: [], todayMovements: [] }, tandas: [], activity: [], exchangeRates: [], summary: { totalBalance: 0, totalInFunds: 0, availableFree: 0, openingBalance: 0, priorMonthsNet: 0, fundsFromAccounts: 0, fundsReserved: 0, monthIncome: 0, monthExpense: 0, monthNet: 0, monthSetAside: 0, totalIncome: 0, totalExpense: 0, sharedExpenseMonth: 0, unassignedNet: 0, totalAssets: 0, totalLiabilities: 0, netWorth: 0, salaryIncome: 0, salarySpent: 0, salaryRemaining: 0, hasSalaryIncome: 0, currentMonth, contributions: [], contributionsNote: "Crea tu hogar para empezar.", monthlySeries: [] },
+          personal: { salary: 0, monthSpent: 0, remaining: 0, todaySpent: 0, todayCount: 0, byCategory: [], todayMovements: [] }, tandas: [], activity: [], exchangeRates: [], summary: { totalBalance: 0, totalInFunds: 0, availableFree: 0, openingBalance: 0, priorMonthsNet: 0, fundsFromAccounts: 0, fundsReserved: 0, monthIncome: 0, monthExpense: 0, monthNet: 0, monthSetAside: 0, totalIncome: 0, totalExpense: 0, monthInitialIncome: 0, priorInitialIncome: 0, sharedExpenseMonth: 0, unassignedNet: 0, totalAssets: 0, totalLiabilities: 0, netWorth: 0, salaryIncome: 0, salarySpent: 0, salaryRemaining: 0, hasSalaryIncome: 0, currentMonth, contributions: [], contributionsNote: "Crea tu hogar para empezar.", monthlySeries: [] },
         };
       }
       const hid = hh.id;
@@ -2481,7 +2501,7 @@ export const Actions = {
             if (fm.type === "contribution") nbal -= fOrig; else nbal += fOrig;
           }
         }
-        return { id: a.id, name: a.name, type: a.type, visibility: a.visibility, initialBalance: a.initialBalance, balance: Math.round(bal*100)/100, ownerProfileId: a.ownerProfileId ?? null, currency: accCurrency, nativeBalance: Math.round(nbal*100)/100, initialBalanceOriginal: accFx.get(a.id)?.initialBalanceOriginal ?? null };
+        return { id: a.id, name: a.name, type: a.type, visibility: a.visibility, initialBalance: a.initialBalance, balance: Math.round(bal*100)/100, ownerProfileId: a.ownerProfileId ?? null, currency: accCurrency, nativeBalance: Math.round(nbal*100)/100, initialBalanceOriginal: accFx.get(a.id)?.initialBalanceOriginal ?? null, createdAt: createdAtIso(a.createdAt) };
       });
       const unassignedNet = Math.round(activeMovs.filter(m=>m.accountId==null).reduce((s,m)=> s + (m.type==="income"? m.amount : (m.type==="expense"||m.type==="debt_payment")? -m.amount : 0),0)*100)/100;
       const totalBalance = accounts.reduce((s,a)=>s+a.balance,0) + unassignedNet;
@@ -2522,30 +2542,45 @@ export const Actions = {
       // necesariamente en el mes real.
       const viewDate = new Date(viewYear, (viewMonthNum || 1) - 1, 1);
       const monthMovs = activeMovs.filter(m=>m.date.startsWith(currentMonth));
-      const monthIncome = monthMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0);
+      // Regla 2026-12-01 (Heriberto): el saldo inicial de cada cuenta
+      // cuenta como INGRESO en el mes en que se creó la cuenta
+      // (accounts.created_at, en moneda del hogar: el mismo valor que
+      // usa el cálculo de saldo, no el original en otra moneda). El mes
+      // visible suma los saldos de las cuentas creadas ese mes; los
+      // demás van a meses anteriores; el acumulado los trae todos. El
+      // dinero es el mismo, solo se reclasifica: totalBalance y el
+      // Disponible no cambian — por eso openingBalance ya no se suma
+      // aparte en la conciliación (ahora vive dentro de monthNet y
+      // priorMonthsNet).
+      const openingBalance = accountsR.reduce((s,a)=>s+a.initialBalance,0);
+      const monthInitialIncome = accountsR.filter(a=>createdMonthOf(a.createdAt)===currentMonth).reduce((s,a)=>s+a.initialBalance,0);
+      const priorInitialIncome = openingBalance - monthInitialIncome;
+      const monthIncome = monthMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0) + monthInitialIncome;
       const monthExpense = monthMovs.filter(m=>m.type==="expense"||m.type==="debt_payment").reduce((s,m)=>s+m.amount,0);
       // Acumulado de todo el tiempo: mismo conjunto que el mes
       // (activeMovs: sin reversados ni reversiones) y mismas reglas de
       // tipo (ingreso suma; gasto/pago de deuda resta; la transferencia
-      // no cuenta). Concilia: totalIncome - totalExpense = monthNet +
+      // no cuenta), MÁS los saldos iniciales de todas las cuentas.
+      // Concilia: totalIncome - totalExpense = monthNet +
       // priorMonthsNet.
-      const totalIncome = activeMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0);
+      const totalIncome = activeMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0) + openingBalance;
       const totalExpense = activeMovs.filter(m=>m.type==="expense"||m.type==="debt_payment").reduce((s,m)=>s+m.amount,0);
       // Apartado del mes visible: aportes netos a metas/fondos con fecha
       // del mes que muestra el tablero, sin el «Saldo inicial de la meta»
       // (misma regla que contributedThisMonth). Es lo que se descuenta del
       // saldo del mes en Inicio y en Personal («Te queda del mes»).
       const monthSetAside = Math.round(fundMovsR.filter(f=>f.date.startsWith(currentMonth) && f.note!=="Saldo inicial de la meta").reduce((s,f)=> s + (f.type==="contribution"? f.amount : -f.amount),0)*100)/100;
-      // Conciliación Disponible vs Neto del mes. El Total no es solo el mes
-      // en curso: arrastra el saldo inicial de las cuentas y el neto de los
-      // meses anteriores, y ya no trae el dinero que salió de las cuentas
-      // hacia los fondos. Disponible solo descuenta el dinero apartado en
-      // fondos que sigue dentro de las cuentas (aportaciones sin cuenta,
-      // como el saldo inicial de una meta o el sobrante del mes): restar
-      // todos los fondos otra vez contaría dos veces lo que salió de una
-      // cuenta, porque la aportación ya descuenta su saldo.
-      const openingBalance = accountsR.reduce((s,a)=>s+a.initialBalance,0);
-      const priorMonthsNet = activeMovs.filter(m=>!m.date.startsWith(currentMonth)).reduce((s,m)=> s + (m.type==="income"? m.amount : (m.type==="expense"||m.type==="debt_payment")? -m.amount : 0),0);
+      // Conciliación Disponible vs Neto del mes. El Total ya no suma el
+      // saldo inicial aparte: desde 2026-12-01 el saldo inicial cuenta
+      // como ingreso del mes en que se creó cada cuenta, así que ya vive
+      // dentro de monthNet (cuentas creadas este mes) y priorMonthsNet
+      // (las demás). El Total tampoco trae el dinero que salió de las
+      // cuentas hacia los fondos. Disponible solo descuenta el dinero
+      // apartado en fondos que sigue dentro de las cuentas (aportaciones
+      // sin cuenta, como el saldo inicial de una meta o el sobrante del
+      // mes): restar todos los fondos otra vez contaría dos veces lo que
+      // salió de una cuenta, porque la aportación ya descuenta su saldo.
+      const priorMonthsNet = activeMovs.filter(m=>!m.date.startsWith(currentMonth)).reduce((s,m)=> s + (m.type==="income"? m.amount : (m.type==="expense"||m.type==="debt_payment")? -m.amount : 0),0) + priorInitialIncome;
       const fundsFromAccounts = fundMovsR.reduce((s,fm)=>{ const accId = (fm as unknown as { accountId?: number | null }).accountId; if (accId==null) return s; return s + (fm.type==="contribution"? fm.amount : -fm.amount); },0);
       const fundsReserved = totalInFunds - Math.max(0, fundsFromAccounts);
       const availableFree = totalBalance - fundsReserved;
@@ -2608,7 +2643,7 @@ export const Actions = {
       // ---- Monthly series (last 3 months) + movement receipt URLs ----
       const monthLabel = (ym:string)=>{ const [yy=2026,mm=1]=ym.split("-").map(Number); return new Date(yy,(mm||1)-1,1).toLocaleDateString("es-MX",{month:"short"}); };
       const monthlySeries: {month:string;label:string;income:number;expense:number}[] = [];
-      for (let k=2;k>=0;k--){ const d=new Date(viewDate.getFullYear(), viewDate.getMonth()-k, 1); const ym=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; const ms=activeMovs.filter(m=>m.date.startsWith(ym)); monthlySeries.push({ month: ym, label: monthLabel(ym), income: Math.round(ms.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0)*100)/100, expense: Math.round(ms.filter(m=>m.type==="expense"||m.type==="debt_payment").reduce((s,m)=>s+m.amount,0)*100)/100 }); }
+      for (let k=2;k>=0;k--){ const d=new Date(viewDate.getFullYear(), viewDate.getMonth()-k, 1); const ym=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; const ms=activeMovs.filter(m=>m.date.startsWith(ym)); const initYm = accountsR.filter(a=>createdMonthOf(a.createdAt)===ym).reduce((s,a)=>s+a.initialBalance,0); monthlySeries.push({ month: ym, label: monthLabel(ym), income: Math.round((ms.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0)+initYm)*100)/100, expense: Math.round(ms.filter(m=>m.type==="expense"||m.type==="debt_payment").reduce((s,m)=>s+m.amount,0)*100)/100 }); }
       // ---- Movimientos: solo viaja el mes visible ----
       // Antes se enviaban TODOS los movimientos del hogar en cada carga
       // (~250 B por fila) y se re-descargaban en cada guardado y al
@@ -2673,8 +2708,10 @@ export const Actions = {
       // ---- Personal mode ----
       const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
       const ownerAdult = memberProfilesR.find(p=>p.kind==="adult");
-      const incomeMovsMonth = monthMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0);
-      const salary = ownerAdult && ownerAdult.monthlyIncome>0 ? ownerAdult.monthlyIncome : incomeMovsMonth;
+      // Sin sueldo en el perfil, el sueldo es el ingreso del mes (igual
+      // que el espejo optimista): con la regla 2026-12-01 ese ingreso ya
+      // trae los saldos iniciales de las cuentas creadas este mes.
+      const salary = ownerAdult && ownerAdult.monthlyIncome>0 ? ownerAdult.monthlyIncome : monthIncome;
       const personalSpentMovs = monthMovs.filter(m=>m.type==="expense"||m.type==="debt_payment");
       const monthSpentP = personalSpentMovs.reduce((s,m)=>s+m.amount,0);
       const catTotals = new Map<string,{categoryId:number|null;name:string;total:number}>();
@@ -2769,7 +2806,7 @@ export const Actions = {
         activity: activityR.map(a=>({ id: a.id, action: a.action, detail: a.detail, createdAt: a.createdAt instanceof Date ? a.createdAt.toISOString() : new Date(Number(a.createdAt)).toISOString() })),
         summary: {
           totalBalance: Math.round(totalBalance*100)/100, totalInFunds: Math.round(totalInFunds*100)/100, availableFree: Math.round(availableFree*100)/100, openingBalance: Math.round(openingBalance*100)/100, priorMonthsNet: Math.round(priorMonthsNet*100)/100, fundsFromAccounts: Math.round(fundsFromAccounts*100)/100, fundsReserved: Math.round(fundsReserved*100)/100,
-          monthIncome: Math.round(monthIncome*100)/100, monthExpense: Math.round(monthExpense*100)/100, monthNet: Math.round((monthIncome-monthExpense)*100)/100, monthSetAside, totalIncome: Math.round(totalIncome*100)/100, totalExpense: Math.round(totalExpense*100)/100,
+          monthIncome: Math.round(monthIncome*100)/100, monthExpense: Math.round(monthExpense*100)/100, monthNet: Math.round((monthIncome-monthExpense)*100)/100, monthSetAside, totalIncome: Math.round(totalIncome*100)/100, totalExpense: Math.round(totalExpense*100)/100, monthInitialIncome: Math.round(monthInitialIncome*100)/100, priorInitialIncome: Math.round(priorInitialIncome*100)/100,
           sharedExpenseMonth: Math.round(baseForContributions*100)/100, unassignedNet, totalAssets, totalLiabilities, netWorth: totalAssets-totalLiabilities, currentMonth,
           salaryIncome: salaryInfo.salaryIncome, salarySpent: salaryInfo.salarySpent, salaryRemaining: salaryInfo.salaryRemaining, hasSalaryIncome: salaryInfo.hasSalaryIncome,
           contributions, contributionsNote, monthlySeries,

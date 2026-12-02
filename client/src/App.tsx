@@ -22,6 +22,7 @@ import { pickTipGoal, planCumulativeContributed, planMonthShortfall, planPriorSu
 import { accountSummaryRows, type AccountSummary } from "./lib/accountSummary";
 import { MoneyLocationModal } from "./components/MoneyLocationModal";
 import { IncExpDetailModal } from "./components/IncExpDetailModal";
+import type { IncExpDetailMov } from "./components/IncExpDetailModal";
 import { PlanFinancieroWizard } from "./components/PlanFinancieroWizard";
 import { HomeMovementsCard } from "./components/HomeMovementsCard";
 import { CollapsibleCard } from "./components/CollapsibleCard";
@@ -2601,6 +2602,35 @@ export function App(){
   const incExpLoading = !!incExpDetail && incExpDetail.month !== s.currentMonth && incExpMonthQuery.isPending;
   const incExpMovs = incExpBase.filter(canSeeMov);
   const incExpHiddenCount = incExpBase.length - incExpMovs.length;
+  // Saldo inicial como ingreso (regla 2026-12-01): en el detalle de
+  // Entradas, una fila por cuenta creada en el mes visto, rotulada
+  // «Saldo inicial», para que el detalle sume exactamente las Entradas
+  // del mes. La fecha es la de creación de la cuenta (su mes UTC es el
+  // mismo que usa el servidor para atribuirla). No es un movimiento:
+  // no pasa por el filtro de visibilidad; las cuentas con saldo inicial
+  // en cero no llevan fila.
+  const incExpInitialRows: IncExpDetailMov[] =
+    incExpDetail?.kind === "income"
+      ? data.accounts
+          .filter(
+            (a) =>
+              a.initialBalance !== 0 &&
+              typeof a.createdAt === "string" &&
+              a.createdAt.slice(0, 7) === incExpDetail.month,
+          )
+          .map((a) => ({
+            id: -a.id,
+            concept: "Saldo inicial",
+            date: (a.createdAt as string).slice(0, 10),
+            subcategory: null,
+            categoryId: null,
+            accountId: a.id,
+            visibility: "shared",
+            amount: a.initialBalance,
+            isInitialBalance: true,
+          }))
+      : [];
+  const incExpAll: IncExpDetailMov[] = [...incExpMovs, ...incExpInitialRows];
   const catDetailBase = catDetail ? data.movements.filter(m=> (m.categoryId??null)===catDetail.categoryId && m.date.startsWith(catDetail.month) && (m.type==="expense"||m.type==="debt_payment") && !m.isReversed && m.reversalOfId==null).sort((a,b)=> b.date.localeCompare(a.date) || b.id-a.id) : [];
   const catDetailMovs = catDetailBase.filter(canSeeMov);
   const catDetailHiddenCount = catDetailBase.length - catDetailMovs.length;
@@ -2615,7 +2645,7 @@ export function App(){
   // concepto esté vacío.
   const movTitle=(m:{concept:string;categoryId:number|null})=> movementTitle(m, getCatName(m.categoryId)!=="—" ? getCatName(m.categoryId) : null);
   const getAccName=(id:number|null)=>data.accounts.find(a=>a.id===id)?.name||"Sin cuenta";
-  const incExpByAcc: {key:string;name:string;total:number;movs:typeof incExpMovs}[] = groupMovementsByAccount(incExpMovs, (id)=>getAccName(id));
+  const incExpByAcc: {key:string;name:string;total:number;movs:IncExpDetailMov[]}[] = groupMovementsByAccount(incExpAll, (id)=>getAccName(id));
 
   // Formulario de registro de movimientos (pasos 1-3, con lectura de
   // comprobante en el paso 1). Se usa en el módulo Movimientos y en el
@@ -4300,14 +4330,14 @@ export function App(){
         label={incExpDetail.label}
         householdCurrency={hh.currency}
         loading={incExpLoading}
-        movementCount={incExpBase.length}
+        movementCount={incExpBase.length + incExpInitialRows.length}
         accountCount={incExpByAcc.length}
-        total={incExpBase.reduce((a,m)=>a+m.amount,0)}
+        total={incExpBase.reduce((a,m)=>a+m.amount,0) + incExpInitialRows.reduce((a,r)=>a+r.amount,0)}
         hiddenCount={incExpHiddenCount}
         view={incExpView}
         onViewChange={setIncExpView}
         groups={incExpByAcc}
-        flatMovs={sortMovementsByDate(incExpMovs)}
+        flatMovs={sortMovementsByDate(incExpAll)}
         getCatName={getCatName}
         getAccName={getAccName}
         onClose={()=>setIncExpDetail(null)}
@@ -4455,6 +4485,8 @@ export function App(){
         openingBalance={s.openingBalance}
         priorMonthsNet={s.priorMonthsNet}
         monthNet={s.monthNet}
+        monthInitialIncome={s.monthInitialIncome ?? 0}
+        priorInitialIncome={s.priorInitialIncome ?? 0}
         fundsFromAccounts={s.fundsFromAccounts}
         totalInFunds={s.totalInFunds}
         funds={data.funds}
