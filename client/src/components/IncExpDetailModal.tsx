@@ -48,6 +48,21 @@ export type IncExpDetailGroup = {
   movs: IncExpDetailMov[];
 };
 
+/** Un mes de la serie mensual del acumulado (getOverview monthlySeries). */
+export type AccumulatedMonthEntry = {
+  month: string;
+  label: string;
+  income: number;
+  expense: number;
+};
+
+/** El acumulado (getOverview totalIncome/totalExpense + monthlySeries). */
+export type AccumulatedData = {
+  totalIncome: number;
+  totalExpense: number;
+  monthlySeries: AccumulatedMonthEntry[];
+};
+
 export type IncExpDetailModalProps = {
   kind: "income" | "expense";
   label: string;
@@ -68,6 +83,10 @@ export type IncExpDetailModalProps = {
   getAccName: (id: number | null) => string;
   onClose: () => void;
   onGoMovements: () => void;
+  /** Acumulado (getOverview). Solo se usa en el detalle de ingresos: pinta
+   *  el segmento «ACUMULADO» al inicio, tocable, que abre el pop-up con el
+   *  desglose por mes. */
+  accumulated?: AccumulatedData;
 };
 
 /**
@@ -81,6 +100,103 @@ export type IncExpDetailModalProps = {
  * sin abrirlo. En «Por fecha» arriba se conserva la línea de totales por
  * cuenta, para que no se pierda de dónde salió el dinero.
  */
+/** «2026-11» → «Noviembre 2026» (mes largo capitalizado + año, sin «de»). */
+function fmtMonthTitle(ym: string) {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const s = new Date(y, (m || 1) - 1, 1).toLocaleDateString("es-MX", { month: "long", year: "numeric" });
+  const t = s.replace(" de ", " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Mini-cuadrícula Entradas / Salidas / Neto, mismo estilo que la
+ *  cuadrícula del mes de la tarjeta Disponible. */
+function accGrid(income: number, expense: number) {
+  return (
+    <span className="mt-1 grid grid-cols-3 gap-2 text-center">
+      <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Entradas</span><span className="block font-display text-base font-bold text-[var(--green)]">{money(income)}</span></span>
+      <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(expense)}</span></span>
+      <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Neto</span><span className="block font-display text-base font-bold">{money(income - expense)}</span></span>
+    </span>
+  );
+}
+
+/**
+ * Pop-up «Acumulado»: el acumulado desglosado por mes. Los renglones son
+ * los meses de monthlySeries con actividad (o el mes visible, aunque esté
+ * en cero); si el acumulado trae meses fuera de la serie (3 meses), se
+ * agrupan en «Otros meses» para que los renglones sumen exactamente el
+ * Total (el resto puede ser de meses más viejos que la serie o de meses
+ * futuros respecto a la vista, por eso no se llama «Meses anteriores»).
+ */
+function AccumulatedPopup(p: { data: AccumulatedData; onClose: () => void }) {
+  const series = p.data.monthlySeries ?? [];
+  const sumIncome = series.reduce((a, e) => a + (e.income || 0), 0);
+  const sumExpense = series.reduce((a, e) => a + (e.expense || 0), 0);
+  const remIncome = Math.round((p.data.totalIncome - sumIncome) * 100) / 100;
+  const remExpense = Math.round((p.data.totalExpense - sumExpense) * 100) / 100;
+  const lastEntry = series.length > 0 ? series[series.length - 1] : undefined;
+  const lastMonth = lastEntry ? lastEntry.month : "";
+  const rows = series.filter((e) => e.income !== 0 || e.expense !== 0 || e.month === lastMonth);
+  return (
+    <div
+      className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Acumulado desglosado por mes"
+      onClick={p.onClose}
+    >
+      <div
+        className="bg-[var(--surface)] text-[var(--text)] rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold tracking-wide text-[var(--dim)]">ACUMULADO</p>
+            <p className="font-display font-bold text-lg leading-tight">Acumulado</p>
+            <p className="text-sm text-[var(--dim)] mt-1">Desglose por mes</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Cerrar el acumulado"
+            onClick={p.onClose}
+            className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold"
+          >
+            ×
+          </button>
+        </div>
+        <div className="mt-2">
+          {(remIncome !== 0 || remExpense !== 0) && (
+            <div className="mt-3">
+              <p className="font-bold text-sm">Otros meses</p>
+              {accGrid(remIncome, remExpense)}
+            </div>
+          )}
+          {rows.map((e) => (
+            <div key={e.month} className="mt-3">
+              <p className="font-bold text-sm">{fmtMonthTitle(e.month)}</p>
+              {accGrid(e.income, e.expense)}
+            </div>
+          ))}
+          <div className="mt-3">
+            <p className="font-bold text-sm">Total</p>
+            {accGrid(p.data.totalIncome, p.data.totalExpense)}
+          </div>
+        </div>
+        <div className="flex gap-2 mt-4">
+          <button
+            type="button"
+            aria-label="Cerrar el desglose por mes"
+            className={btnGhost + " flex-1"}
+            onClick={p.onClose}
+          >
+            Cerrar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function IncExpDetailModal(p: IncExpDetailModalProps) {
   const sign = p.kind === "income" ? "+" : "−";
   // Grupos plegables: empiezan cerrados. Al cambiar de vista vuelven a
@@ -89,6 +205,8 @@ export function IncExpDetailModal(p: IncExpDetailModalProps) {
   const [openAcc, setOpenAcc] = useState<Set<string>>(new Set());
   const [openMonths, setOpenMonths] = useState<Set<string>>(new Set());
   const [openDays, setOpenDays] = useState<Set<string>>(new Set());
+  // Pop-up «Acumulado» (desglose por mes) que se abre al tocar el segmento.
+  const [showAccumulated, setShowAccumulated] = useState(false);
   useEffect(() => {
     setOpenAcc(new Set());
     setOpenMonths(new Set());
@@ -147,6 +265,7 @@ export function IncExpDetailModal(p: IncExpDetailModalProps) {
     </div>
   );
   return (
+    <>
     <div
       className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3"
       role="dialog"
@@ -191,6 +310,24 @@ export function IncExpDetailModal(p: IncExpDetailModalProps) {
             No se muestran {p.hiddenCount} movimiento(s) privado(s) de otros
             integrantes del hogar.
           </p>
+        )}
+        {p.kind === "income" && p.accumulated && (
+          <button
+            type="button"
+            aria-label="Ver el acumulado desglosado por mes"
+            aria-haspopup="dialog"
+            onClick={() => setShowAccumulated(true)}
+            className="block w-full text-left mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface2)] p-3"
+          >
+            <span className="flex items-start justify-between gap-2">
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Acumulado</span>
+                {accGrid(p.accumulated.totalIncome, p.accumulated.totalExpense)}
+                <span className="block text-xs text-[var(--dim)] mt-2">Toca para ver por mes</span>
+              </span>
+              <span aria-hidden="true" className="text-xl font-bold text-[var(--dim)] shrink-0">›</span>
+            </span>
+          </button>
         )}
         {p.movementCount > 0 && (
           <div
@@ -344,5 +481,9 @@ export function IncExpDetailModal(p: IncExpDetailModalProps) {
         </div>
       </div>
     </div>
+    {showAccumulated && p.kind === "income" && p.accumulated && (
+      <AccumulatedPopup data={p.accumulated} onClose={() => setShowAccumulated(false)} />
+    )}
+    </>
   );
 }

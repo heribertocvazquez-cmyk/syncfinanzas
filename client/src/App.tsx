@@ -3053,7 +3053,6 @@ export function App(){
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(s.monthExpense)}</span></span>
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Neto</span><span className="block font-display text-base font-bold">{money(s.monthNet)}</span></span>
               </span>
-              <span className="block text-[13px] mt-3">Acumulado · Entradas <b className="whitespace-nowrap">{money(s.totalIncome ?? 0)}</b> · Salidas <b className="whitespace-nowrap">{money(s.totalExpense ?? 0)}</b> · Neto <b className="whitespace-nowrap">{money((s.totalIncome ?? 0) - (s.totalExpense ?? 0))}</b></span>
               {activeGoalPlans.length>0 && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
               {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
             </button>
@@ -4329,6 +4328,7 @@ export function App(){
         kind={incExpDetail.kind}
         label={incExpDetail.label}
         householdCurrency={hh.currency}
+        accumulated={{ totalIncome: s.totalIncome ?? 0, totalExpense: s.totalExpense ?? 0, monthlySeries: s.monthlySeries ?? [] }}
         loading={incExpLoading}
         movementCount={incExpBase.length + incExpInitialRows.length}
         accountCount={incExpByAcc.length}
@@ -4467,7 +4467,6 @@ export function App(){
             <div className="bg-[var(--surface2)] rounded-2xl py-2"><p className="text-xs text-[var(--dim)]">Salidas</p><p className="font-display font-bold text-lg">{money(s.monthExpense)}</p></div>
             <div className="bg-[var(--surface2)] rounded-2xl py-2"><p className="text-xs text-[var(--dim)]">Neto</p><p className="font-display font-bold text-lg">{money(s.monthNet)}</p></div>
           </div>
-          <p className="text-sm mt-3">Acumulado · Entradas <b className="whitespace-nowrap">{money(s.totalIncome ?? 0)}</b> · Salidas <b className="whitespace-nowrap">{money(s.totalExpense ?? 0)}</b> · Neto <b className="whitespace-nowrap">{money((s.totalIncome ?? 0) - (s.totalExpense ?? 0))}</b></p>
           {activeGoalPlans.length>0 && <p className="text-sm mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</p>}
           <div className="flex gap-2 mt-4">
             <button type="button" className={btnGhost+" flex-1"} onClick={()=>{setShowSummary(false);}}>Cerrar</button>
