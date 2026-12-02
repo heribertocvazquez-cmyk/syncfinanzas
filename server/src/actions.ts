@@ -1011,13 +1011,17 @@ async function unreadAlertExists(ctx: Ctx, householdId: number, type: string, bo
 // se cumplió. Cada aviso se crea una sola vez por mes y meta. Nunca bloquea
 // la operación principal: si la tabla goal_plans o notifications aún no
 // existe (falta correr el SQL), no pasa nada y la app sigue funcionando.
-async function checkGoalPlanAlerts(ctx: Ctx, householdId: number) {
+// Latencia (punto 3): getOverview pasa los planes, las metas y los
+// movimientos de fondo ya leídos; la función devuelve los planes con su
+// estado actualizado en memoria (espejo de cada UPDATE), para que el
+// llamador no tenga que releerlos. Sin precarga se comporta como antes.
+async function checkGoalPlanAlerts(ctx: Ctx, householdId: number, preloaded?: { plans: (typeof schema.goalPlans.$inferSelect)[]; goals: (typeof schema.goals.$inferSelect)[]; fundMovs: (typeof schema.fundMovements.$inferSelect)[] }): Promise<(typeof schema.goalPlans.$inferSelect)[] | undefined> {
   try {
     const db = ctx.db;
-    const plans = await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, householdId));
-    if (plans.length === 0) return;
-    const goals = await db.select().from(schema.goals).where(eq(schema.goals.householdId, householdId));
-    const fundMovs = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.householdId, householdId));
+    const plans = preloaded?.plans ?? await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, householdId));
+    if (plans.length === 0) return plans;
+    const goals = preloaded?.goals ?? await db.select().from(schema.goals).where(eq(schema.goals.householdId, householdId));
+    const fundMovs = preloaded?.fundMovs ?? await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.householdId, householdId));
     const now = new Date();
     const curMonth = ymOf(now);
     const day = now.getDate();
@@ -1031,6 +1035,7 @@ async function checkGoalPlanAlerts(ctx: Ctx, householdId: number) {
           await notifyHousehold(ctx, householdId, { type: "meta_cumplida", title: "Meta cumplida", body: `La meta ${goal.name} llegó a ${moneyShort(goal.targetAmount)}. Ya puede usar ese ahorro.`, amount: goal.targetAmount, target: "metas" });
         }
         await db.update(schema.goalPlans).set({ status: "cumplido" }).where(eq(schema.goalPlans.id, plan.id));
+        plan.status = "cumplido";
         continue;
       }
       if (plan.status === "cumplido") continue;
@@ -1076,9 +1081,11 @@ async function checkGoalPlanAlerts(ctx: Ctx, householdId: number) {
             if (!(await planNotifExists(ctx, householdId, "plan_en_riesgo", ymAdd(curMonth, -1), goal.name))) {
               await notifyHousehold(ctx, householdId, { type: "plan_en_riesgo", title: "Plan de ahorro en riesgo", body: `Con el ritmo actual, la meta ${goal.name} se cumpliría después de ${monthLabelEs(targetYm)}. Aporte más o revise el plan.`, amount: monthly, target: "metas" });
               await db.update(schema.goalPlans).set({ status: "en_riesgo" }).where(eq(schema.goalPlans.id, plan.id));
+              plan.status = "en_riesgo";
             }
           } else if (plan.status === "en_riesgo") {
             await db.update(schema.goalPlans).set({ status: "aceptado" }).where(eq(schema.goalPlans.id, plan.id));
+            plan.status = "aceptado";
           }
         }
       }
@@ -1086,8 +1093,9 @@ async function checkGoalPlanAlerts(ctx: Ctx, householdId: number) {
     // Cerca de fin de mes, si se gastó menos de lo planeado, se propone
     // mover el sobrante al fondo de la meta. También se avisa antes de
     // mover nada y solo se aplica si el usuario lo acepta en Metas.
-    await maybeAutoProposeSobrante(ctx, householdId);
-  } catch { /* los avisos nunca bloquean la operación principal */ }
+    await maybeAutoProposeSobrante(ctx, householdId, plans);
+    return plans;
+  } catch { /* los avisos nunca bloquean la operación principal */ return preloaded?.plans; }
 }
 // El avance de la meta es el saldo de su fondo: después de cada aporte o
 // retiro al fondo del plan, el ahorro de la meta se pone igual al saldo.
@@ -1353,10 +1361,10 @@ async function maybeAutoProposeRecorte(ctx: Ctx, householdId: number) {
 }
 // Cerca de fin de mes, si se gastó menos de lo planeado y no hay excedente
 // que cubrir, se propone mover el sobrante al fondo de la meta.
-async function maybeAutoProposeSobrante(ctx: Ctx, householdId: number) {
+async function maybeAutoProposeSobrante(ctx: Ctx, householdId: number, preloadedPlans?: (typeof schema.goalPlans.$inferSelect)[]) {
   try {
     if (new Date().getDate() < 25) return;
-    const plans = await ctx.db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, householdId));
+    const plans = preloadedPlans ?? await ctx.db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, householdId));
     for (const plan of plans) {
       if (plan.status !== "aceptado" && plan.status !== "en_riesgo") continue;
       const comp = await computeSpendingAdjustment(ctx, householdId, plan.goalId);
@@ -1901,7 +1909,7 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   // participante solo de tanda no repara el hogar del invitador.
   if (opts.isAdmin || (td.organizerProfileId != null && td.organizerProfileId === opts.myProfileId)) {
     try {
-      const ensured = await ensureOrganizerParticipant(ctx.db, td);
+      const ensured = await ensureOrganizerParticipant(ctx.db, td, tandaPartsR.filter((x) => x.tandaId === td.id));
       if (ensured.length !== tandaPartsR.filter((x) => x.tandaId === td.id).length) {
         tandaPartsR = [...tandaPartsR.filter((x) => x.tandaId !== td.id), ...ensured];
       }
@@ -2033,8 +2041,12 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
 async function ensureOrganizerParticipant(
   db: Ctx["db"],
   td: { id: number; householdId: number; participantCount: number; organizerProfileId?: number | null; organizerName?: string | null },
+  // Latencia (punto 3): assembleTandaView ya trae los participantes del
+  // hogar leídos; se reutilizan en vez de releer los de la tanda (1 viaje
+  // por tanda armada). Sin precarga se comporta como antes.
+  preloadedParts?: (typeof schema.tandaParticipants.$inferSelect)[],
 ) {
-  const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, td.id));
+  const parts = preloadedParts ?? await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, td.id));
   if (parts.length >= td.participantCount) return parts;
   let orgName: string | null = (td.organizerName || "").trim() || null;
   let orgEmail: string | null = null;
@@ -2292,8 +2304,23 @@ export const Actions = {
       // hogares; el hogar es siempre el del usuario autenticado (ctx.householdId,
       // resuelto por el despachador desde household_members). Sin membresía no
       // se devuelve ningún hogar.
-      const hhRows = ctx.householdId == null ? [] : await db.select().from(schema.households).where(eq(schema.households.id, ctx.householdId)).limit(1);
-      const hh = hhRows[0];
+      // Hogares del usuario (selector de hogar): todas sus membresías, la
+      // más antigua primero (mismo orden que el despachador usa por
+      // defecto). El cliente muestra el control «Cambiar de hogar» solo
+      // con más de un hogar; la elección se valida en el despachador, no
+      // aquí. Las membresías sin hogar (huérfanas) no se listan.
+      // Latencia (punto 3): el hogar activo ya viene en esta misma
+      // lectura — el despachador solo deja pasar un householdId con
+      // membresía — así que no se lee la fila del hogar aparte (antes
+      // hhRows). Si no está en la lista, se lee como respaldo.
+      const myMemberships = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.userId, ctx.user.id)).orderBy(schema.householdMembers.id);
+      const myHouseholdIds = myMemberships.map(m => m.householdId);
+      const myHouseholdsR = myHouseholdIds.length > 0 ? await db.select().from(schema.households).where(inArray(schema.households.id, myHouseholdIds)) : [];
+      let hh = ctx.householdId == null ? undefined : myHouseholdsR.find(h => h.id === ctx.householdId);
+      if (ctx.householdId != null && !hh) {
+        const hhRows = await db.select().from(schema.households).where(eq(schema.households.id, ctx.householdId)).limit(1);
+        hh = hhRows[0];
+      }
       if (!hh) {
         return {
           household: null, households: [], profiles: [], myProfileId: null, invitations: [], accounts: [], categories: [], movements: [], totalMovements: 0, monthsWithMovements: [], defaultCashAccountId: null, categoryMonthlyTotals: [], frequentMovements: [], budgets: [], funds: [], fundMovements: [], accountSummaries: [], goals: [], goalPlans: [], spendingAdjustments: [], agreements: [], patrimony: [],
@@ -2301,21 +2328,40 @@ export const Actions = {
         };
       }
       const hid = hh.id;
-      // Hogares del usuario (selector de hogar): todas sus membresías, la
-      // más antigua primero (mismo orden que el despachador usa por
-      // defecto). El cliente muestra el control «Cambiar de hogar» solo
-      // con más de un hogar; la elección se valida en el despachador, no
-      // aquí. Las membresías sin hogar (huérfanas) no se listan.
-      const myMemberships = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.userId, ctx.user.id)).orderBy(schema.householdMembers.id);
-      const myHouseholdIds = myMemberships.map(m => m.householdId);
-      const myHouseholdsR = myHouseholdIds.length > 0 ? await db.select().from(schema.households).where(inArray(schema.households.id, myHouseholdIds)) : [];
       // El selector «Cambiar de hogar» solo muestra hogares a los que la
       // persona pertenece de verdad: una membresía derivada solo de una
       // invitación de tanda (flujo viejo) no abre el hogar del invitador.
+      // Latencia (punto 3): «solo invitado de tanda» se resuelve en
+      // memoria con 4 lecturas compartidas (invitaciones aceptadas,
+      // tandas, participantes, invitaciones de tanda de todos mis
+      // hogares) en vez de hasta 6 por membresía en isTandaOnlyMember.
+      // El dueño nunca es solo invitado: se descarta sin consultar.
+      const myEmailLc = (ctx.user.email || "").trim().toLowerCase();
+      const myHouseholdById = new Map(myHouseholdsR.map(h => [h.id, h]));
+      const ownedIds = new Set(myHouseholdsR.filter(h => h.ownerUserId === ctx.user.id).map(h => h.id));
+      const nonOwnedMemberships = myMemberships.filter(m => myHouseholdById.has(m.householdId) && !ownedIds.has(m.householdId));
+      const tandaOnlyIds = new Set<number>();
+      if (myEmailLc && nonOwnedMemberships.length > 0) {
+        const nonOwnedIds = nonOwnedMemberships.map(m => m.householdId);
+        const invAcc = await db.select().from(schema.invitations).where(and(eq(schema.invitations.status, "accepted"), inArray(schema.invitations.householdId, nonOwnedIds)));
+        const tdsAll = await db.select().from(schema.tandas).where(inArray(schema.tandas.householdId, nonOwnedIds));
+        const partsAll = tdsAll.length > 0 ? await db.select().from(schema.tandaParticipants).where(inArray(schema.tandaParticipants.tandaId, tdsAll.map(t => t.id))) : [];
+        const tinvAcc = await db.select().from(schema.tandaInvitations).where(and(eq(schema.tandaInvitations.status, "accepted"), inArray(schema.tandaInvitations.householdId, nonOwnedIds)));
+        for (const m of nonOwnedMemberships) {
+          if (invAcc.some(i => i.householdId === m.householdId && (i.email || "").trim().toLowerCase() === myEmailLc)) continue;
+          const myTds = tdsAll.filter(t => t.householdId === m.householdId);
+          if (myTds.length === 0) continue;
+          const myParts = partsAll.filter(p => myTds.some(t => t.id === p.tandaId) && (p.email || "").trim().toLowerCase() === myEmailLc && (p as unknown as { excluded?: number }).excluded !== 1);
+          if (myParts.length === 0) continue;
+          const myTandaIds = new Set(myParts.map(p => p.tandaId));
+          if (!tinvAcc.some(ti => ti.householdId === m.householdId && myTandaIds.has(ti.tandaId))) continue;
+          tandaOnlyIds.add(m.householdId);
+        }
+      }
       const households: { id: number; name: string; role: string }[] = [];
-      for (const m of myMemberships.filter(m => myHouseholdsR.some(h => h.id === m.householdId))) {
-        if (await isTandaOnlyMember(db, ctx.user.id, ctx.user.email, m.householdId)) continue;
-        households.push({ id: m.householdId, name: myHouseholdsR.find(h => h.id === m.householdId)?.name ?? "", role: m.role });
+      for (const m of myMemberships.filter(m => myHouseholdById.has(m.householdId))) {
+        if (tandaOnlyIds.has(m.householdId)) continue;
+        households.push({ id: m.householdId, name: myHouseholdById.get(m.householdId)?.name ?? "", role: m.role });
       }
       // Consultas en secuencia, NO en Promise.all: con una sola conexión
       // Postgres (max: 1, pooler de Supabase en modo transacción), lanzar
@@ -2328,7 +2374,12 @@ export const Actions = {
       // usan memberProfilesR. profilesR completo se conserva para
       // myProfileId y para las vistas de tanda (assembleTandaView), donde
       // el invitado solo de tanda SÍ aparece como participante.
-      const memberProfilesR = await householdMemberProfiles(db, hid);
+      // Latencia (punto 3): householdMemberProfiles volvía a leer los
+      // perfiles; se reutiliza profilesR y solo se leen las membresías.
+      const memberRowsH = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, hid));
+      const memberUserIdsH = new Set(memberRowsH.map(m => m.userId));
+      const memberProfileIdsH = new Set(memberRowsH.map(m => m.profileId).filter((x): x is number => x != null));
+      const memberProfilesR = profilesR.filter(p => p.userId == null || memberUserIdsH.has(p.userId) || memberProfileIdsH.has(p.id));
       const accountsR = await db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid));
       const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
       const movsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid)).orderBy(desc(schema.movements.date), desc(schema.movements.id));
@@ -2352,42 +2403,62 @@ export const Actions = {
       // supabase/add-patrimony-created-by.sql): se lee igual de tolerante
       // que las columnas de tandas; sin la columna, nadie figura como
       // creador y la pantalla solo ofrece borrar al administrador.
-      const patrimonyCreators = await readPatrimonyCreators(db, hid);
+      // Latencia (punto 3): sin partidas no hay creadores que leer.
+      const patrimonyCreators = patrR.length > 0 ? await readPatrimonyCreators(db, hid) : new Map<number, number>();
       const tandasR = await db.select().from(schema.tandas).where(eq(schema.tandas.householdId, hid)).orderBy(desc(schema.tandas.id));
-      const tandaPartsR = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid));
-      const tandaPaysR = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid));
-      // Importe leído del comprobante por pago (columna proof_amount,
-      // supabase/add-tanda-proof-amount.sql): se lee aparte con SQL directo
-      // y en silencio si la columna aún no existe, para que getOverview no
-      // se rompa antes de correr el SQL — igual que safeRows con las tablas
-      // de Tandas v3. Sin la columna, la pantalla de verificación solo
-      // muestra el monto de la tanda.
+      // Latencia (punto 3): sin tandas no hay filas hijas que leer —
+      // participantes, pagos, extras, invitaciones, multas, votos,
+      // entregas y entradas de fondo salen vacíos sin viajar a la BD.
+      const tandaPartsR = tandasR.length > 0 ? await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid)) : [];
+      const tandaPaysR = tandasR.length > 0 ? await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid)) : [];
+      // Latencia (punto 3): importe del comprobante (proof_amount,
+      // supabase/add-tanda-proof-amount.sql), orden de Mercado Pago
+      // (mp_order_id, supabase/add-tanda-mp-order-id.sql) y verificación
+      // del pago (verified_by_profile_id/verified_at,
+      // supabase/add-tanda-payment-verified-by.sql) salen de
+      // tanda_payments en UNA consulta tolerante (antes 3). Sin la
+      // columna, la pantalla de verificación solo muestra el monto de la
+      // tanda. Si alguna columna aún no existe, las tres quedan vacías
+      // hasta correr su SQL — mismo respaldo que antes para la que faltaba.
       const proofAmounts = new Map<number, number>();
-      try {
-        const res = (await db.execute(sql`SELECT id, proof_amount FROM tanda_payments WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; proof_amount: number | null }[] } | { id: number; proof_amount: number | null }[];
-        const rows = Array.isArray(res) ? res : (res.rows ?? []);
-        for (const row of rows) if (row.proof_amount != null) proofAmounts.set(row.id, row.proof_amount);
-      } catch { /* columna aún no creada */ }
-      // Orden de Mercado Pago por pago (columna mp_order_id,
-      // supabase/add-tanda-mp-order-id.sql): se lee igual de tolerante.
-      // El organizador la necesita para verificar el pago desde su propio
-      // teléfono, donde no existe el localStorage del invitado que pagó.
       const mpOrderIds = new Map<number, string>();
-      try {
-        const res = (await db.execute(sql`SELECT id, mp_order_id FROM tanda_payments WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; mp_order_id: string | null }[] } | { id: number; mp_order_id: string | null }[];
-        const rows = Array.isArray(res) ? res : (res.rows ?? []);
-        for (const row of rows) if (row.mp_order_id != null) mpOrderIds.set(row.id, row.mp_order_id);
-      } catch { /* columna aún no creada */ }
+      const paymentVerifiedBy = new Map<number, { by: number | null; at: string | null }>();
+      if (tandasR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, proof_amount, mp_order_id, verified_by_profile_id, verified_at FROM tanda_payments WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; proof_amount: number | null; mp_order_id: string | null; verified_by_profile_id: number | null; verified_at: string | null }[] } | { id: number; proof_amount: number | null; mp_order_id: string | null; verified_by_profile_id: number | null; verified_at: string | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) {
+            if (row.proof_amount != null) proofAmounts.set(row.id, row.proof_amount);
+            if (row.mp_order_id != null) mpOrderIds.set(row.id, row.mp_order_id);
+            paymentVerifiedBy.set(row.id, { by: row.verified_by_profile_id ?? null, at: row.verified_at ?? null });
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
       // Número fijo elegido para el sorteo (columna fixed_draw_order,
       // supabase/add-tanda-fixed-draw-order.sql): se lee igual de
       // tolerante; sin la columna, nadie tiene número fijo.
-      const fixedDrawOrders = await readFixedDrawOrders(db, hid);
+      // Latencia (punto 3): número fijo (fixed_draw_order,
+      // supabase/add-tanda-fixed-draw-order.sql) y extras del
+      // participante (extra_draw_order, replaces_participant_id,
+      // supabase/add-tanda-multas-exclusion.sql) salen de
+      // tanda_participants en UNA consulta tolerante (antes 2). Sin las
+      // columnas, nadie tiene número fijo ni destino de turno.
+      const fixedDrawOrders = new Map<number, number>();
+      const participantExtras = new Map<number, { extraDrawOrder: number | null; replacesParticipantId: number | null }>();
+      if (tandasR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, fixed_draw_order, extra_draw_order, replaces_participant_id FROM tanda_participants WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; fixed_draw_order: number | null; extra_draw_order: number | null; replaces_participant_id: number | null }[] } | { id: number; fixed_draw_order: number | null; extra_draw_order: number | null; replaces_participant_id: number | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) {
+            if (row.fixed_draw_order != null) fixedDrawOrders.set(row.id, row.fixed_draw_order);
+            participantExtras.set(row.id, { extraDrawOrder: row.extra_draw_order ?? null, replacesParticipantId: row.replaces_participant_id ?? null });
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
       // Arreglos 2026-11-26: tipo de tanda, destino del turno del excluido
       // y comprobante/verificación de multas — se leen igual de tolerantes.
-      const tandaKinds = await readTandaKinds(db, hid);
-      const participantExtras = await readParticipantExtras(db, hid);
-      const fineProofs = await readFineProofs(db, hid);
-      const paymentVerifiedBy = await readPaymentVerifiedBy(db, hid);
+      const tandaKinds = tandasR.length > 0 ? await readTandaKinds(db, hid) : new Map<number, string>();
+      const fineProofs = tandasR.length > 0 ? await readFineProofs(db, hid) : new Map<number, { proofBlobKey: string | null; verified: number; fundEntryId: number | null }>();
       // Importancia 1–5 de cada meta (columna goals.importance,
       // supabase/add-goals-importance.sql): se lee aparte con SQL directo
       // y en silencio si la columna aún no existe, para que getOverview no
@@ -2395,11 +2466,13 @@ export const Actions = {
       // mp_order_id. Sin la columna, todas las metas quedan en 3 y nada
       // se fija arriba de Inicio.
       const importanceById = new Map<number, number>();
-      try {
-        const res = (await db.execute(sql`SELECT id, importance FROM goals WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; importance: number | null }[] } | { id: number; importance: number | null }[];
-        const rows = Array.isArray(res) ? res : (res.rows ?? []);
-        for (const row of rows) if (row.importance != null) importanceById.set(row.id, row.importance);
-      } catch { /* columna aún no creada */ }
+      if (goalsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, importance FROM goals WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; importance: number | null }[] } | { id: number; importance: number | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) if (row.importance != null) importanceById.set(row.id, row.importance);
+        } catch { /* columna aún no creada */ }
+      }
       // Fecha límite de cada fondo (columna funds.target_date,
       // supabase/add-funds-target-date.sql) e importancia 1–5
       // (funds.importance, supabase/add-funds-importance.sql): se leen
@@ -2407,41 +2480,71 @@ export const Actions = {
       // existen, para que getOverview no se rompa antes de correr el SQL
       // — igual que goals.importance. Sin las columnas, los fondos quedan
       // sin fecha y en 3.
+      // Latencia (punto 3): fecha límite (funds.target_date,
+      // supabase/add-funds-target-date.sql) e importancia 1–5
+      // (funds.importance, supabase/add-funds-importance.sql) salen de
+      // funds en UNA consulta tolerante (antes 2). Sin las columnas, los
+      // fondos quedan sin fecha y en 3.
       const fundDates = new Map<number, string>();
-      try {
-        const res = (await db.execute(sql`SELECT id, target_date FROM funds WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; target_date: string | null }[] } | { id: number; target_date: string | null }[];
-        const rows = Array.isArray(res) ? res : (res.rows ?? []);
-        for (const row of rows) if (row.target_date != null) fundDates.set(row.id, row.target_date);
-      } catch { /* columna aún no creada */ }
       const fundImportances = new Map<number, number>();
-      try {
-        const res = (await db.execute(sql`SELECT id, importance FROM funds WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; importance: number | null }[] } | { id: number; importance: number | null }[];
-        const rows = Array.isArray(res) ? res : (res.rows ?? []);
-        for (const row of rows) if (row.importance != null) fundImportances.set(row.id, row.importance);
-      } catch { /* columna aún no creada */ }
+      if (fundsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, target_date, importance FROM funds WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; target_date: string | null; importance: number | null }[] } | { id: number; target_date: string | null; importance: number | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) {
+            if (row.target_date != null) fundDates.set(row.id, row.target_date);
+            if (row.importance != null) fundImportances.set(row.id, row.importance);
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
       // Conversión de moneda (alcance B): mapas de conversión de
       // movimientos y cuentas + tasas guardadas (solo lectura: NO se
       // refresca la tasa en lectura, solo al guardar).
-      const mvFx = await readMovementFx(db, hid);
-      const accFx = await readAccountFx(db, hid);
-      const fundFx = await readFundMovementFx(db, hid);
+      // Latencia (punto 3): conversión (original_amount,
+      // original_currency, exchange_rate, exchange_rate_date,
+      // transfer_to_amount), asignación a presupuesto (budget_id,
+      // supabase/add-movement-budget-assignment.sql) y grupo de división
+      // (split_group_id, supabase/split-movements.sql) de cada movimiento
+      // salen de movements en UNA consulta tolerante (antes 3). Sin las
+      // columnas, los tres mapas quedan vacíos — mismo respaldo que antes.
+      const mvFx = new Map<number, MovementFx>();
+      const movementBudgetIds = new Map<number, number>();
+      const movementSplitGroups = new Map<number, string>();
+      if (movsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, original_amount, original_currency, exchange_rate, exchange_rate_date, transfer_to_amount, budget_id, split_group_id FROM movements WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; original_amount: number | null; original_currency: string | null; exchange_rate: number | null; exchange_rate_date: string | null; transfer_to_amount: number | null; budget_id: number | null; split_group_id: string | null }[] } | { id: number; original_amount: number | null; original_currency: string | null; exchange_rate: number | null; exchange_rate_date: string | null; transfer_to_amount: number | null; budget_id: number | null; split_group_id: string | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) {
+            mvFx.set(row.id, { originalAmount: row.original_amount, originalCurrency: row.original_currency, exchangeRate: row.exchange_rate, exchangeRateDate: row.exchange_rate_date, transferToAmount: row.transfer_to_amount });
+            if (row.budget_id != null) movementBudgetIds.set(row.id, row.budget_id);
+            if (row.split_group_id != null) movementSplitGroups.set(row.id, row.split_group_id);
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
+      const accFx = accountsR.length > 0 ? await readAccountFx(db, hid) : new Map<number, AccountFx>();
+      const fundFx = fundMovsR.length > 0 ? await readFundMovementFx(db, hid) : new Map<number, number>();
       const storedRates = await listStoredRates(db);
-      const invsR = await db.select().from(schema.invitations).where(eq(schema.invitations.householdId, hid));
-      // Qué invitaciones tienen enlace (por correo): las solicitudes de
-      // ingreso por código del hogar NO tienen token; el cliente las muestra
-      // con Aprobar / Rechazar en lugar del formulario de aceptación.
-      const invTokRows = invsR.length > 0 ? await db.select({ invitationId: schema.invitationTokens.invitationId }).from(schema.invitationTokens).where(inArray(schema.invitationTokens.invitationId, invsR.map(i => i.id))) : [];
-      const invWithToken = new Set(invTokRows.map(r => r.invitationId));
-      const tandaInvsR = await db.select().from(schema.tandaInvitations).where(eq(schema.tandaInvitations.householdId, hid)).orderBy(desc(schema.tandaInvitations.id));
-      const orgRatingsR = await db.select().from(schema.organizerRatings).where(eq(schema.organizerRatings.householdId, hid)).orderBy(desc(schema.organizerRatings.id));
+      // Latencia (punto 3): qué invitaciones tienen enlace se resuelve
+      // con IN en la misma consulta de invitaciones (antes una segunda
+      // consulta a invitation_tokens). Se usa IN y no EXISTS porque el
+      // motor de pruebas (pg-mem) no resuelve la referencia externa del
+      // EXISTS; en Postgres ambas formas son equivalentes. Las
+      // solicitudes de ingreso por código del hogar NO tienen token; el
+      // cliente las muestra con Aprobar / Rechazar en lugar del
+      // formulario de aceptación.
+      const invRes = (await db.execute(sql`SELECT id, email, invited_name AS "invitedName", status, id IN (SELECT invitation_id FROM invitation_tokens) AS "hasToken" FROM invitations WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; email: string; invitedName: string | null; status: string; hasToken: boolean }[] } | { id: number; email: string; invitedName: string | null; status: string; hasToken: boolean }[];
+      const invsR = (Array.isArray(invRes) ? invRes : (invRes.rows ?? [])) as { id: number; email: string; invitedName: string | null; status: string; hasToken: boolean }[];
+      const invWithToken = new Set(invsR.filter(r => r.hasToken).map(r => r.id));
+      const tandaInvsR = tandasR.length > 0 ? await db.select().from(schema.tandaInvitations).where(eq(schema.tandaInvitations.householdId, hid)).orderBy(desc(schema.tandaInvitations.id)) : [];
+      const orgRatingsR = tandasR.length > 0 ? await db.select().from(schema.organizerRatings).where(eq(schema.organizerRatings.householdId, hid)).orderBy(desc(schema.organizerRatings.id)) : [];
       // Tandas v3: las tablas nuevas existen solo si Heriberto ya ejecutó
       // supabase/tandas-v3.sql. Si aún no, se devuelven listas vacías y la
       // tanda se ve como antes, sin romper getOverview.
       const safeRows = async <T>(fn: () => Promise<T[]>): Promise<T[]> => { try { return await fn(); } catch { return []; } };
-      const tandaFinesR = await safeRows(() => db.select().from(schema.tandaFines).where(eq(schema.tandaFines.householdId, hid)));
-      const tandaVotesR = await safeRows(() => db.select().from(schema.tandaVotes).where(eq(schema.tandaVotes.householdId, hid)));
-      const tandaDeliveriesR = await safeRows(() => db.select().from(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.householdId, hid)));
-      const tandaFundEntriesR = await safeRows(() => db.select().from(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)));
+      const tandaFinesR = tandasR.length > 0 ? await safeRows(() => db.select().from(schema.tandaFines).where(eq(schema.tandaFines.householdId, hid))) : [];
+      const tandaVotesR = tandasR.length > 0 ? await safeRows(() => db.select().from(schema.tandaVotes).where(eq(schema.tandaVotes.householdId, hid))) : [];
+      const tandaDeliveriesR = tandasR.length > 0 ? await safeRows(() => db.select().from(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.householdId, hid))) : [];
+      const tandaFundEntriesR = tandasR.length > 0 ? await safeRows(() => db.select().from(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid))) : [];
       // Plan de ahorro por meta: la tabla existe solo si Heriberto ya
       // ejecutó supabase/goal-plans.sql. Si aún no, la lista sale vacía y
       // las metas se ven como antes, sin romper getOverview. Los planes se
@@ -2605,9 +2708,22 @@ export const Actions = {
       // cuenta lo no reclamado, dentro de su propia ventana. La asignación
       // (movements.budget_id) se lee tolerante: sin la columna, el mapa
       // sale vacío y el conteo usa solo las ventanas.
-      const budgetExtras = await readBudgetExtras(db, hid);
-      const budgetStartDates = await readBudgetStartDates(db, hid);
-      const movementBudgetIds = await readMovementBudgetIds(db, hid);
+      // Latencia (punto 3): extras (subcategory,
+      // include_prior_expenses, created_at) y fecha de inicio
+      // (start_date) de cada presupuesto salen de budgets en UNA consulta
+      // tolerante (antes 2). Sin las columnas, comportamiento viejo.
+      const budgetExtras = new Map<number, BudgetExtra>();
+      const budgetStartDates = new Map<number, string | null>();
+      if (budgetsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, subcategory, include_prior_expenses, created_at, start_date FROM budgets WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; subcategory: string | null; include_prior_expenses: boolean | null; created_at: string | Date | null; start_date: string | Date | null }[] } | { id: number; subcategory: string | null; include_prior_expenses: boolean | null; created_at: string | Date | null; start_date: string | Date | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) {
+            budgetExtras.set(row.id, { subcategory: row.subcategory ?? null, includePrior: row.include_prior_expenses ?? true, createdAt: row.created_at == null ? null : (row.created_at instanceof Date ? row.created_at.getTime() : new Date(String(row.created_at)).getTime()), startDate: null });
+            const d = toDateStr(row.start_date); if (d != null) budgetStartDates.set(row.id, d);
+          }
+        } catch { /* columnas aún no creadas: comportamiento viejo */ }
+      }
       const activeMovsB = activeMovs.map(m => ({ ...m, budgetId: movementBudgetIds.get(m.id) ?? null }));
       const budgetsCalc: BudgetCalc[] = budgetsR.map(b => ({ id: b.id, categoryId: b.categoryId, month: b.month, ...(budgetExtras.get(b.id) ?? { subcategory: null, includePrior: true, createdAt: null }), startDate: budgetStartDates.get(b.id) ?? null }));
       const spentsByBudget = computeBudgetSpents(activeMovsB, budgetsCalc);
@@ -2676,7 +2792,6 @@ export const Actions = {
       const scopedTargets = visibleMovs.filter(m=>targetIds.has(m.id) && !scopedIds.has(m.id));
       const scopedAll = [...scopedRows, ...scopedTargets].sort((a,b)=> b.date.localeCompare(a.date) || b.id-a.id);
       const scopedUrls = await signedUrls(ctx, scopedAll.map(m=>m.receiptBlobKey));
-      const movementSplitGroups = await readMovementSplitGroups(db, hid);
       const movementsOut = toMovementRows(scopedAll, scopedUrls, reversedIds, myProfileIds, movementBudgetIds, movementSplitGroups, mvFx);
       const totalMovements = visibleMovs.length;
       const monthsWithMovements = [...new Set(visibleMovs.map(m=>m.date.slice(0,7)))].sort().reverse();
@@ -2730,10 +2845,13 @@ export const Actions = {
 
       // ---- Plan de ahorro por meta: avance y ritmo, calculados del fondo ligado ----
       // Los avisos del plan se revisan en cada carga; si toca avisar, el aviso
-      // se crea aquí (con su control de duplicados). Después se releen los
-      // planes, porque la revisión pudo cambiar su estado (cumplido/en riesgo).
-      await checkGoalPlanAlerts(ctx, hid);
-      const goalPlansFresh = await safeRows(() => db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)));
+      // se crea aquí (con su control de duplicados). Latencia (punto 3): la
+      // revisión recibe los planes, las metas y los movimientos de fondo
+      // ya leídos arriba y devuelve los planes con su estado ya
+      // actualizado en memoria — antes leía los tres de nuevo y luego
+      // releía los planes por separado (4 viajes).
+      const goalPlansPre = await safeRows(() => db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)));
+      const goalPlansFresh = (await checkGoalPlanAlerts(ctx, hid, { plans: goalPlansPre, goals: goalsR, fundMovs: fundMovsR })) ?? goalPlansPre;
       const curYm = ymOf(now);
       const curDay = now.getDate();
       const goalPlansOut = goalPlansFresh.map(plan => {
