@@ -1857,7 +1857,7 @@ async function householdMemberProfiles(db: Ctx["db"], householdId: number) {
 }
 
 // Esquema de la vista de una tanda (lo comparten getOverview y listMyTandas).
-const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAdmin: z.boolean(), myProfileId: z.number().nullable(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), potPerQuincena: z.number(), organizerName: z.string().nullable(), organizerProfileId: z.number().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), meetingDay: z.string(), treasurerProfileId: z.number().nullable(), treasurerName: z.string().nullable(), substituteProfileId: z.number().nullable(), substituteName: z.string().nullable(), turnsLocked: z.number(), importance: z.number(), kind: z.string(), organizerRating: z.object({ avg: z.number(), count: z.number() }), ratings: z.array(z.object({ id: z.number(), raterName: z.string(), stars: z.number(), comment: z.string().nullable() })), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string() })), participants: z.array(z.object({ id: z.number(), name: z.string(), email: z.string().nullable(), drawOrder: z.number().nullable(), fixedDrawOrder: z.number().nullable(), cardLast4: z.string().nullable(), joinedDate: z.string().nullable(), role: z.string(), excluded: z.number(), extraDrawOrder: z.number().nullable(), replacesParticipantId: z.number().nullable(), replacementPending: z.number(), stats: z.object({ paidCount: z.number(), dueCount: z.number(), onTimePct: z.number(), avgDaysEarly: z.number(), seniorityDays: z.number(), score: z.number(), streak: z.number() }) })), calendar: z.array(z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), turnNote: z.string().nullable() })), payments: z.array(z.object({ participantId: z.number(), quincenaIndex: z.number(), status: z.string(), reminderSent: z.number(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), mpOrderId: z.string().nullable(), verified: z.number(), reference: z.string(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })), fines: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), amount: z.number(), reason: z.string(), status: z.string(), proofUrl: z.string().nullable(), verified: z.number() })), votes: z.array(z.object({ id: z.number(), targetParticipantId: z.number(), voterName: z.string(), vote: z.string(), reason: z.string().nullable() })), deliveries: z.array(z.object({ quincenaIndex: z.number(), receiverId: z.number().nullable(), organizerConfirmed: z.number(), receiverConfirmed: z.number() })), fundEntries: z.array(z.object({ id: z.number(), participantId: z.number().nullable(), kind: z.string(), amount: z.number(), note: z.string().nullable() })), balances: z.object({ aportacion: z.number(), fondo: z.number(), multasPendientes: z.number(), multasCobradas: z.number() }), attendance: z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), items: z.array(z.object({ participantId: z.number(), name: z.string(), status: z.string(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), verified: z.number(), reference: z.string().nullable(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })) }) });
+const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAdmin: z.boolean(), myProfileId: z.number().nullable(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), potPerQuincena: z.number(), organizerName: z.string().nullable(), organizerProfileId: z.number().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), meetingDay: z.string(), treasurerProfileId: z.number().nullable(), treasurerName: z.string().nullable(), substituteProfileId: z.number().nullable(), substituteName: z.string().nullable(), turnsLocked: z.number(), importance: z.number(), kind: z.string(), organizerRating: z.object({ avg: z.number(), count: z.number() }), ratings: z.array(z.object({ id: z.number(), raterName: z.string(), stars: z.number(), comment: z.string().nullable() })), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string() })), participants: z.array(z.object({ id: z.number(), name: z.string(), email: z.string().nullable(), drawOrder: z.number().nullable(), fixedDrawOrder: z.number().nullable(), cardLast4: z.string().nullable(), joinedDate: z.string().nullable(), role: z.string(), excluded: z.number(), extraDrawOrder: z.number().nullable(), replacesParticipantId: z.number().nullable(), replacementPending: z.number(), stats: z.object({ paidCount: z.number(), dueCount: z.number(), onTimePct: z.number(), avgDaysEarly: z.number(), seniorityDays: z.number(), score: z.number(), streak: z.number() }) })), calendar: z.array(z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), turnNote: z.string().nullable() })), payments: z.array(z.object({ participantId: z.number(), quincenaIndex: z.number(), status: z.string(), reminderSent: z.number(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), movementAccountId: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), mpOrderId: z.string().nullable(), verified: z.number(), reference: z.string(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })), fines: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), amount: z.number(), reason: z.string(), status: z.string(), proofUrl: z.string().nullable(), verified: z.number() })), votes: z.array(z.object({ id: z.number(), targetParticipantId: z.number(), voterName: z.string(), vote: z.string(), reason: z.string().nullable() })), deliveries: z.array(z.object({ quincenaIndex: z.number(), receiverId: z.number().nullable(), organizerConfirmed: z.number(), receiverConfirmed: z.number() })), fundEntries: z.array(z.object({ id: z.number(), participantId: z.number().nullable(), kind: z.string(), amount: z.number(), note: z.string().nullable() })), balances: z.object({ aportacion: z.number(), fondo: z.number(), multasPendientes: z.number(), multasCobradas: z.number() }), attendance: z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), items: z.array(z.object({ participantId: z.number(), name: z.string(), status: z.string(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), verified: z.number(), reference: z.string().nullable(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })) }) });
 
 // Esquema de una fila de movimiento (lo comparten getOverview y
 // listMovements): un movimiento es siempre el mismo objeto, venga del
@@ -1913,6 +1913,7 @@ type TandaRows = {
   tandaPartsR: (typeof schema.tandaParticipants.$inferSelect)[];
   tandaPaysR: (typeof schema.tandaPayments.$inferSelect)[];
   proofAmounts: Map<number, number>;
+  paymentMovementAccounts: Map<number, number>;
   proofSets: Map<number, { keys: string[]; amounts: (number | null)[] }>;
   mpOrderIds: Map<number, string>;
   fixedDrawOrders: Map<number, number>;
@@ -1930,7 +1931,7 @@ type TandaRows = {
   todayStr: string;
 };
 async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect, rows: TandaRows, opts: { isAdmin: boolean; myProfileId: number | null }) {
-  const { profilesR, tandasR, tandaPartsR: partsFromRows, tandaPaysR, proofAmounts, proofSets, mpOrderIds, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr } = rows;
+  const { profilesR, tandasR, tandaPartsR: partsFromRows, tandaPaysR, proofAmounts, proofSets, paymentMovementAccounts, mpOrderIds, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr } = rows;
   const { tandaKinds, participantExtras, fineProofs, paymentVerifiedBy } = rows;
   let tandaPartsR = partsFromRows;
   // Reparación de la fila del organizador (reporte 2026-11-19 16:02):
@@ -2017,7 +2018,7 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   const orgTandaIds = new Set(tandasR.filter(x=>((x.organizerName || profilesR.find(p=>p.id===x.organizerProfileId)?.name || profilesR.find(p=>p.role==="admin")?.name || "").trim().toLowerCase())===orgKey).map(x=>x.id));
   const ratingsAll = orgRatingsR.filter(r=>orgTandaIds.has(r.tandaId));
   const organizerRating = { avg: ratingsAll.length? Math.round(ratingsAll.reduce((s,r)=>s+r.stars,0)/ratingsAll.length*10)/10 : 0, count: ratingsAll.length };
-  const paysOut: {participantId:number;quincenaIndex:number;status:string;reminderSent:number;paidDate:string|null;proofUrl:string|null;proofUrls:string[];proofAmount:number|null;proofAmounts:(number|null)[];mpOrderId:string|null;verified:number;reference:string;verifiedByName:string|null;verifiedAt:string|null;fineAmount:number}[] = [];
+  const paysOut: {participantId:number;quincenaIndex:number;status:string;reminderSent:number;paidDate:string|null;proofUrl:string|null;proofUrls:string[];proofAmount:number|null;movementAccountId:number|null;proofAmounts:(number|null)[];mpOrderId:string|null;verified:number;reference:string;verifiedByName:string|null;verifiedAt:string|null;fineAmount:number}[] = [];
   const paysForTanda = tandaPaysR.filter(x=>x.tandaId===td.id);
   // Fotos por pago (hasta 3): las claves salen de la tabla nueva y los
   // importes leídos de cada foto; sin la tabla, cada pago trae solo su
@@ -2027,7 +2028,7 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   const paysFlatUrls = await signedUrls(ctx, paysKeys.flat());
   let paysUrlOff = 0;
   const paysUrls = paysKeys.map(keys => { const u = paysFlatUrls.slice(paysUrlOff, paysUrlOff + keys.length).filter((v): v is string => v != null); paysUrlOff += keys.length; return u; });
-  for (let pi=0; pi<paysForTanda.length; pi++) { const x = paysForTanda[pi]!; const vb = paymentVerifiedBy.get(x.id); const vbProfile = vb?.by != null ? profilesR.find(pr=>pr.id===vb.by) : null; const vbName = vbProfile ? `${vbProfile.name} ${vbProfile.lastName || ""}`.trim() : null; paysOut.push({ participantId: x.participantId, quincenaIndex: x.quincenaIndex, status: x.status, reminderSent: x.reminderSent, paidDate: x.paidDate ?? null, proofUrl: paysUrls[pi]?.[0] ?? null, proofUrls: paysUrls[pi] ?? [], proofAmount: proofAmounts.get(x.id) ?? null, proofAmounts: paysAmounts[pi] ?? [], mpOrderId: mpOrderIds.get(x.id) ?? null, verified: x.verified ?? 0, reference: `#SF-${String(td.id).padStart(4,"0")}-${String(x.id).padStart(4,"0")}`, verifiedByName: vbName, verifiedAt: vb?.at ?? null, fineAmount: x.fineAmount ?? 0 }); }
+  for (let pi=0; pi<paysForTanda.length; pi++) { const x = paysForTanda[pi]!; const vb = paymentVerifiedBy.get(x.id); const vbProfile = vb?.by != null ? profilesR.find(pr=>pr.id===vb.by) : null; const vbName = vbProfile ? `${vbProfile.name} ${vbProfile.lastName || ""}`.trim() : null; paysOut.push({ participantId: x.participantId, quincenaIndex: x.quincenaIndex, status: x.status, reminderSent: x.reminderSent, paidDate: x.paidDate ?? null, proofUrl: paysUrls[pi]?.[0] ?? null, proofUrls: paysUrls[pi] ?? [], proofAmount: proofAmounts.get(x.id) ?? null, movementAccountId: paymentMovementAccounts.get(x.id) ?? null, proofAmounts: paysAmounts[pi] ?? [], mpOrderId: mpOrderIds.get(x.id) ?? null, verified: x.verified ?? 0, reference: `#SF-${String(td.id).padStart(4,"0")}-${String(x.id).padStart(4,"0")}`, verifiedByName: vbName, verifiedAt: vb?.at ?? null, fineAmount: x.fineAmount ?? 0 }); }
   // ---- Tandas v3: roles, saldos separados, multas, votos, entregas y pase de lista ----
   const treasurerName = profilesR.find(p=>p.id===(td as unknown as { treasurerProfileId?: number | null }).treasurerProfileId)?.name ?? null;
   const substituteName = profilesR.find(p=>p.id===(td as unknown as { substituteProfileId?: number | null }).substituteProfileId)?.name ?? null;
@@ -2273,6 +2274,152 @@ function validateFundTargetDate(targetDate: string | undefined): void {
   if (targetDate < oneMonthAgoISO(new Date())) throw new Error("La fecha límite no puede ser anterior a un mes atrás.");
 }
 
+// Descuento del pago de tanda desde una cuenta elegida (2026-12-02):
+// el pago guarda en tanda_payments.movement_id (SQL
+// supabase/add-tanda-payment-movement.sql) el movimiento que crea en el
+// hogar de quien paga. Sin esa columna, el descuento no se crea y el pago
+// se guarda como hoy. El movimiento se crea al CONFIRMAR el pago, no al
+// verificarse: el dinero ya salió cuando se pagó. La verificación del
+// organizador/tesorero no cambia: sigue mirando la foto.
+async function readPaymentMovementLink(db: Ctx["db"], paymentId: number): Promise<number | null | undefined> {
+  // undefined = columna ausente (función apagada); null = sin enlace.
+  try {
+    const res = (await db.execute(sql`SELECT movement_id FROM tanda_payments WHERE id = ${paymentId}`)) as unknown as { rows?: { movement_id: number | null }[] } | { movement_id: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    return rows[0]?.movement_id ?? null;
+  } catch { return undefined; }
+}
+async function writePaymentMovementLink(db: Ctx["db"], paymentId: number, movementId: number | null): Promise<boolean> {
+  try {
+    await db.execute(sql`UPDATE tanda_payments SET movement_id = ${movementId} WHERE id = ${paymentId}`);
+    return true;
+  } catch { return false; }
+}
+async function readPaymentProofAmount(db: Ctx["db"], paymentId: number): Promise<number | null> {
+  try {
+    const res = (await db.execute(sql`SELECT proof_amount FROM tanda_payments WHERE id = ${paymentId}`)) as unknown as { rows?: { proof_amount: number | null }[] } | { proof_amount: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    return rows[0]?.proof_amount ?? null;
+  } catch { return null; }
+}
+async function deleteMovementAndReversals(db: Ctx["db"], movementId: number): Promise<void> {
+  // Como deleteMovement: la reversión muere con el original.
+  await db.delete(schema.movements).where(eq(schema.movements.reversalOfId, movementId));
+  await db.delete(schema.movements).where(eq(schema.movements.id, movementId));
+}
+// Al borrar una tanda, sus pagos dejan de existir y los movimientos que
+// crearon deben borrarse también (si no, el gasto quedaría huérfano).
+async function deleteTandaPaymentMovements(db: Ctx["db"], tandaId: number): Promise<void> {
+  let ids: number[] = [];
+  try {
+    const res = (await db.execute(sql`SELECT movement_id FROM tanda_payments WHERE tanda_id = ${tandaId} AND movement_id IS NOT NULL`)) as unknown as { rows?: { movement_id: number | null }[] } | { movement_id: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    ids = rows.map((r) => r.movement_id).filter((v): v is number => v != null);
+  } catch { return; /* columna aún no creada */ }
+  for (const id of ids) await deleteMovementAndReversals(db, id);
+}
+type TandaPaymentAccount = { account: typeof schema.accounts.$inferSelect; householdId: number; callerProfileId: number | null };
+// La cuenta debe pertenecer a un hogar del usuario que paga y ser visible
+// para él; cuenta de otro hogar -> rechazo formal. La cuenta privada de
+// otro miembro tampoco vale: solo la propia.
+async function resolveTandaPaymentAccount(db: Ctx["db"], userId: string, userEmail: string, accountId: number): Promise<TandaPaymentAccount> {
+  const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, accountId)).limit(1);
+  if (!account) throw new Error("La cuenta indicada no existe.");
+  const hid = account.householdId;
+  const mems = await db.select().from(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, hid), eq(schema.householdMembers.userId, userId)));
+  if (mems.length === 0 || (await isTandaOnlyMember(db, userId, userEmail, hid))) throw new Error("La cuenta indicada no pertenece a un hogar suyo.");
+  const [profile] = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, userId))).limit(1);
+  const callerProfileId = profile?.id ?? null;
+  if (account.visibility === "private" && account.ownerProfileId != null && callerProfileId !== account.ownerProfileId) throw new Error("Esa cuenta es privada y no es suya.");
+  return { account, householdId: hid, callerProfileId };
+}
+// Categoría de gasto «Tanda» del hogar del movimiento: se crea si no
+// existe (isSystem=1: la crea la app, no el usuario). Si el usuario la
+// borra después, el movimiento queda sin categoría y el siguiente
+// descuento la vuelve a crear.
+async function ensureTandaCategory(db: Ctx["db"], householdId: number): Promise<number> {
+  const cats = await db.select({ id: schema.categories.id, name: schema.categories.name }).from(schema.categories).where(and(eq(schema.categories.householdId, householdId), eq(schema.categories.kind, "expense")));
+  const found = cats.find((c) => (c.name || "").trim().toLowerCase() === "tanda");
+  if (found) return found.id;
+  const [cat] = await db.insert(schema.categories).values({ householdId, name: "Tanda", kind: "expense", isSystem: 1, isActive: 1, subcategories: "[]" }).returning({ id: schema.categories.id });
+  if (!cat) throw new Error("No se pudo crear la categoría de la tanda.");
+  return cat.id;
+}
+// Crea, actualiza o elimina el movimiento ligado a un pago de tanda,
+// según el pago guardado (sus comprobantes y su suma) y la cuenta
+// elegida. El cliente solo envía accountId (nullable): number = descontar
+// de esa cuenta; null = no descontar (borra el ligado); undefined =
+// conservar la cuenta ligada. Devuelve el movementId ligado o null.
+// CONTRATO lector-3-fotos (2026-12-02): el pago guardará la SUMA de
+// hasta 3 comprobantes en proof_amount; aquí se lee esa suma (o el monto
+// del turno si aún no hay lectura).
+async function syncTandaPaymentMovement(ctx: Ctx, input: {
+  tanda: { id: number; name: string; householdId: number; amountPerQuincena: number };
+  paymentId: number;
+  status: string;
+  paidDate: string | null;
+  accountId?: number | null;
+  userId: string;
+  userEmail: string;
+}): Promise<number | null> {
+  const db = ctx.db;
+  const { tanda, paymentId, status, paidDate, accountId, userId, userEmail } = input;
+  const link = await readPaymentMovementLink(db, paymentId);
+  if (link === undefined) return null; // columna aún no creada: sin descuento
+  const existingId = link ?? null;
+  const existing = existingId != null ? (await db.select().from(schema.movements).where(eq(schema.movements.id, existingId)).limit(1))[0] ?? null : null;
+  if (status !== "paid" || accountId === null) {
+    if (existing) await deleteMovementAndReversals(db, existing.id);
+    if (existingId != null) await writePaymentMovementLink(db, paymentId, null);
+    return null;
+  }
+  // Si el movimiento ligado fue revertido, el enlace queda roto: se borra
+  // original + reversión y se crea un movimiento nuevo.
+  let linked = existing;
+  if (linked) {
+    const rev = await db.select({ id: schema.movements.id }).from(schema.movements).where(eq(schema.movements.reversalOfId, linked.id)).limit(1);
+    if (rev.length > 0) { await deleteMovementAndReversals(db, linked.id); linked = null; }
+  }
+  const proofAmount = await readPaymentProofAmount(db, paymentId);
+  const amount = proofAmount != null && proofAmount > 0 ? proofAmount : tanda.amountPerQuincena;
+  const now = new Date();
+  const date = paidDate ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const concept = `Pago tanda — ${tanda.name}`;
+  let mvHouseholdId: number; let mvAccountId: number | null; let mvVisibility: "private" | "shared"; let mvProfileId: number | null;
+  if (typeof accountId === "number") {
+    const res = await resolveTandaPaymentAccount(db, userId, userEmail, accountId);
+    mvHouseholdId = res.householdId; mvAccountId = accountId; mvVisibility = res.account.visibility; mvProfileId = res.account.ownerProfileId ?? res.callerProfileId;
+  } else if (linked) {
+    mvHouseholdId = linked.householdId; mvAccountId = linked.accountId ?? null; mvVisibility = linked.visibility; mvProfileId = linked.profileId ?? null;
+  } else {
+    return null; // sin cuenta elegida ni movimiento ligado: nada que hacer
+  }
+  // El importe va en moneda del hogar de la tanda; el movimiento se guarda
+  // en moneda del hogar del movimiento (igual que saveMovement).
+  const tandaCurrency = await householdCurrencyOf(db, tanda.householdId);
+  const mvCurrency = await householdCurrencyOf(db, mvHouseholdId);
+  const sameHousehold = linked != null && linked.householdId === mvHouseholdId;
+  const { equivalent, fx } = await resolveMovementConversion(db, { householdId: mvHouseholdId, householdCurrency: mvCurrency, movementCurrency: tandaCurrency, amount, type: "expense", toAccountId: null, destCurrency: null, currencyProvided: true, existingId: sameHousehold && linked ? linked.id : undefined });
+  if (linked && sameHousehold) {
+    // Al actualizar solo se tocan los campos que derivan del pago o de la
+    // cuenta (monto, cuenta, fecha, concepto, visibilidad, perfil); la
+    // categoría/subcategoría no se tocan: si el usuario las editó en
+    // Movimientos, su clasificación se respeta.
+    await db.update(schema.movements).set({ amount: equivalent, ...(mvAccountId != null ? { accountId: mvAccountId } : {}), date, concept, visibility: mvVisibility, profileId: mvProfileId }).where(eq(schema.movements.id, linked.id));
+    if (fx) await writeMovementFx(db, linked.id, fx);
+    return linked.id;
+  }
+  if (linked) await deleteMovementAndReversals(db, linked.id);
+  if (mvAccountId == null) return null;
+  const categoryId = await ensureTandaCategory(db, mvHouseholdId);
+  const [mv] = await db.insert(schema.movements).values({ householdId: mvHouseholdId, type: "expense", amount: equivalent, concept, accountId: mvAccountId, toAccountId: null, categoryId, subcategory: null, date, visibility: mvVisibility, profileId: mvProfileId, receiptBlobKey: null, reversalOfId: null }).returning({ id: schema.movements.id });
+  if (!mv) return null;
+  if (fx) await writeMovementFx(db, mv.id, fx);
+  await writePaymentMovementLink(db, paymentId, mv.id);
+  await logActivity(ctx, mvHouseholdId, "Pago de tanda descontado", `${concept} · $${equivalent}`);
+  return mv.id;
+}
+
 export const Actions = {
   getOverview: defineAction({
     description: "Returns the full household state with computed totals that always reconcile.",
@@ -2463,6 +2610,7 @@ export const Actions = {
       // tanda. Si alguna columna aún no existe, las tres quedan vacías
       // hasta correr su SQL — mismo respaldo que antes para la que faltaba.
       const proofAmounts = new Map<number, number>();
+      const paymentMovementAccounts = new Map<number, number>();
       const mpOrderIds = new Map<number, string>();
       const paymentVerifiedBy = new Map<number, { by: number | null; at: string | null }>();
       if (tandasR.length > 0) {
@@ -2475,6 +2623,14 @@ export const Actions = {
             paymentVerifiedBy.set(row.id, { by: row.verified_by_profile_id ?? null, at: row.verified_at ?? null });
           }
         } catch { /* columnas aún no creadas */ }
+        // Cuenta de donde sale cada pago de tanda (columna movement_id,
+        // supabase/add-tanda-payment-movement.sql): se lee igual de
+        // tolerante; sin la columna, ningún pago tiene descuento.
+        try {
+          const res = (await db.execute(sql`SELECT tp.id, m.account_id FROM tanda_payments tp JOIN movements m ON m.id = tp.movement_id WHERE tp.household_id = ${hid}`)) as unknown as { rows?: { id: number; account_id: number | null }[] } | { id: number; account_id: number | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) if (row.account_id != null) paymentMovementAccounts.set(row.id, row.account_id);
+        } catch { /* columna aún no creada */ }
       }
       // Fotos del comprobante por pago (hasta 3, tabla
       // tanda_payment_proofs, supabase/add-tanda-payment-proofs.sql):
@@ -2894,7 +3050,7 @@ export const Actions = {
       const personal = { salary: Math.round(salary*100)/100, monthSpent: Math.round(monthSpentP*100)/100, remaining: Math.round((salary-monthSpentP)*100)/100, todaySpent: Math.round(todayMovs.reduce((s,m)=>s+m.amount,0)*100)/100, todayCount: todayMovs.length, byCategory, todayMovements: todayMovs.filter(canSeeMovement).map(m=>({ id:m.id, concept:m.concept, amount:m.amount, categoryId:m.categoryId??null, date:m.date })) };
 
       // ---- Tandas v2: organizador con estrellas, invitados, comprobantes y cumplimiento ----
-      const tandas = await Promise.all(tandasR.map(td => assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: ctx.userRole === "admin", myProfileId })));
+      const tandas = await Promise.all(tandasR.map(td => assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, paymentMovementAccounts, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: ctx.userRole === "admin", myProfileId })));
 
       // ---- Plan de ahorro por meta: avance y ritmo, calculados del fondo ligado ----
       // Los avisos del plan se revisan en cada carga; si toca avisar, el aviso
@@ -3142,10 +3298,19 @@ export const Actions = {
         const tandaPartsR = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid));
         const tandaPaysR = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid));
         const proofAmounts = new Map<number, number>();
+        const paymentMovementAccounts = new Map<number, number>();
         try {
           const res = (await db.execute(sql`SELECT id, proof_amount FROM tanda_payments WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; proof_amount: number | null }[] } | { id: number; proof_amount: number | null }[];
           const rows = Array.isArray(res) ? res : (res.rows ?? []);
           for (const row of rows) if (row.proof_amount != null) proofAmounts.set(row.id, row.proof_amount);
+        } catch { /* columna aún no creada */ }
+        // Cuenta de donde sale cada pago de tanda (columna movement_id,
+        // supabase/add-tanda-payment-movement.sql): se lee igual de
+        // tolerante; sin la columna, ningún pago tiene descuento.
+        try {
+          const res = (await db.execute(sql`SELECT tp.id, m.account_id FROM tanda_payments tp JOIN movements m ON m.id = tp.movement_id WHERE tp.household_id = ${hid}`)) as unknown as { rows?: { id: number; account_id: number | null }[] } | { id: number; account_id: number | null }[];
+          const rows = Array.isArray(res) ? res : (res.rows ?? []);
+          for (const row of rows) if (row.account_id != null) paymentMovementAccounts.set(row.id, row.account_id);
         } catch { /* columna aún no creada */ }
         const mpOrderIds = new Map<number, string>();
         try {
@@ -3173,7 +3338,7 @@ export const Actions = {
         const tandaFundEntriesR = await safeRows(() => db.select().from(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)));
         const myProfileId = profilesR.find(p => p.userId === ctx.user.id)?.id ?? null;
         for (const td of htds) {
-          out.push(await assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: false, myProfileId }));
+          out.push(await assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, paymentMovementAccounts, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: false, myProfileId }));
         }
       }
       return { tandas: out };
@@ -4940,7 +5105,7 @@ export const Actions = {
     },
   }),
   deleteTanda: defineAction({ description: "Deletes a tanda and its participants, payments, invitations and invite tokens.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const acc = await tandaAccess(ctx, args.id); requireTandaRank(acc, 3); const tinvs=await db.select().from(schema.tandaInvitations).where(eq(schema.tandaInvitations.tandaId,args.id)); for (const iv of tinvs) await markTokensForInvitation(db, null, iv.id, "revoked"); // Los enlaces mueren con la tanda: invitation_tokens.tanda_id REFERENCES tandas(id) sin ON DELETE CASCADE. Solo revocarlos no bastaba: el DELETE de la tanda chocaba con la clave foránea (error 23503) en cuanto la tanda tenía un enlace emitido, pendiente o no. Se borran los tokens por tanda y, por seguridad, por invitación.
-    await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.tandaId,args.id)); for (const iv of tinvs) await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.tandaInvitationId,iv.id)); await db.delete(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId,args.id)); await db.delete(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId,args.id)); await db.delete(schema.tandaInvitations).where(eq(schema.tandaInvitations.tandaId,args.id)); await db.delete(schema.organizerRatings).where(eq(schema.organizerRatings.tandaId,args.id)); try { await db.delete(schema.tandaFines).where(eq(schema.tandaFines.tandaId,args.id)); await db.delete(schema.tandaVotes).where(eq(schema.tandaVotes.tandaId,args.id)); await db.delete(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.tandaId,args.id)); await db.delete(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.tandaId,args.id)); } catch { /* tablas v3 aún no creadas */ } await db.delete(schema.tandas).where(eq(schema.tandas.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
+    await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.tandaId,args.id)); for (const iv of tinvs) await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.tandaInvitationId,iv.id)); await deleteTandaPaymentMovements(db, args.id); await db.delete(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId,args.id)); await db.delete(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId,args.id)); await db.delete(schema.tandaInvitations).where(eq(schema.tandaInvitations.tandaId,args.id)); await db.delete(schema.organizerRatings).where(eq(schema.organizerRatings.tandaId,args.id)); try { await db.delete(schema.tandaFines).where(eq(schema.tandaFines.tandaId,args.id)); await db.delete(schema.tandaVotes).where(eq(schema.tandaVotes.tandaId,args.id)); await db.delete(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.tandaId,args.id)); await db.delete(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.tandaId,args.id)); } catch { /* tablas v3 aún no creadas */ } await db.delete(schema.tandas).where(eq(schema.tandas.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
 
   addTandaParticipant: defineAction({
     description: "Adds a participant to a tanda, optionally registering a SIMULATED card requirement as last-4-digits only. No real card data is accepted or stored. Since 2026-11-27, adding a person whose email belongs to an existing account requires that account to own at least a Personal household (since 2026-11-28 the account is also resolved via auth.users when it has no profile row yet); without an account yet, the email invitation goes on as before and the rule applies when accepting. Since 2026-11-28, adding the same email twice is rejected, and adding after the draw is rejected (turns are fixed); the replacement flow is unaffected.",
@@ -5148,7 +5313,7 @@ export const Actions = {
 
   setTandaPayment: defineAction({
     description: "Registers a participant's payment for one period. CANDADO (2026-11-26): marking paid REQUIRES the deposit/transfer proof photo — without proof only pending/late are allowed, so a payment closes only through (guest sends proof → Organizador or Tesorero reviews it). A paid payment stays unverified (shown as 'En revisión') until verified. When a proof is uploaded, the organizer (owner of the tanda) gets a bell notification with the amount read from the proof and whether it matches the tanda amount. No real charge is made.",
-    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), quincenaIndex: z.number().int().min(0), status: z.enum(["paid","pending","late"]), paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), readAmount: z.number().nullable().optional(), proof: z.object({ dataBase64: z.string(), mimeType: z.string() }).optional(), proofs: z.array(z.object({ dataBase64: z.string(), mimeType: z.string(), readAmount: z.number().nullable().optional() })).max(3).optional() }),
+    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), quincenaIndex: z.number().int().min(0), status: z.enum(["paid","pending","late"]), paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), readAmount: z.number().nullable().optional(), accountId: z.number().int().positive().nullable().optional(), proof: z.object({ dataBase64: z.string(), mimeType: z.string() }).optional(), proofs: z.array(z.object({ dataBase64: z.string(), mimeType: z.string(), readAmount: z.number().nullable().optional() })).max(3).optional() }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
       const db = ctx.db;
@@ -5156,6 +5321,9 @@ export const Actions = {
       // Su propio pago lo marca el participante; el pago de otro solo lo
       // registra el tesorero, el suplente, el organizador o el administrador.
       if (!acc.isAdmin && acc.rank < 2 && acc.participantId !== args.participantId) throw new Error("No tiene permiso para esta acción.");
+      // La cuenta elegida se valida ANTES de subir el comprobante: si no
+      // vale, el pago no se guarda y no se sube nada.
+      if (args.accountId != null) await resolveTandaPaymentAccount(db, ctx.user.id, ctx.user.email, args.accountId);
       // Candado de pago (2026-11-26): pagado exige comprobante. Sin foto
       // solo se puede dejar pendiente o atrasado; el botón «Marcar pagado
       // sin comprobante» ya no existe en la pantalla.
@@ -5213,6 +5381,10 @@ export const Actions = {
           await notifyTandaOrganizer(db, { householdId: args.householdId, organizerProfileId: acc.tanda.organizerProfileId ?? null, payerName, tandaName: acc.tanda.name, quincenaIndex: args.quincenaIndex, quincenaDate: periodDate, readAmount: proofSum, tandaAmount: acc.tanda.amountPerQuincena, excludeUserId: ctx.user.id });
         } catch { /* el aviso nunca bloquea el pago */ }
       }
+      // Descuento desde una cuenta elegida (2026-12-02): crea, actualiza o
+      // elimina el movimiento ligado al pago, según el pago guardado. Sin
+      // la columna movement_id no se crea nada (el pago se guarda como hoy).
+      if (paymentId != null) await syncTandaPaymentMovement(ctx, { tanda: acc.tanda, paymentId, status, paidDate: status === "paid" ? (paidDateArg ?? mine?.paidDate ?? todayStr) : null, accountId: args.accountId, userId: ctx.user.id, userEmail: ctx.user.email });
       ctx.invalidateQueries(); return { ok: true, id: paymentId };
     },
   }),

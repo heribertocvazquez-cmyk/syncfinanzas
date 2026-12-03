@@ -1602,7 +1602,7 @@ export function App(){
   const setCard=useMutation({mutationFn:async(v:{id:number;cardLast4:string|null})=>await api.setParticipantCard(v),onSuccess:inv});
   const drawTanda=useMutation({mutationFn:async(v:{id:number;mode:"random"|"weighted"})=>await api.drawTanda({tandaId:v.id,mode:v.mode}),onSuccess:inv});
   const setPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;status:"paid"|"pending"|"late"})=>await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
-  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[]})=>{
+  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[];accountId?:number|null})=>{
     // La foto que se guarda es la comprimida (máx. 1600 px, JPEG 0,85,
     // con imageFileToJpeg, la misma que usa el lector): una foto de 2–5 MB
     // baja a ~200–400 KB. Si la compresión falla, se guarda la original.
@@ -1611,13 +1611,13 @@ export function App(){
       // Una sola foto: el formato de antes (proof + readAmount), para que
       // el flujo actual no cambie ni en el cable.
       const proof=await toProof(v.files[0]!);
-      return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,proof});
+      return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,accountId:v.accountId,proof});
     }
     // Dos o tres fotos: la lista nueva; el servidor sube cada una, guarda
     // el conjunto y compara la suma con el monto de la tanda.
     const proofs:{dataBase64:string;mimeType:string;readAmount:number|null}[]=[];
     for(let i=0;i<v.files.length;i++){ const p=await toProof(v.files[i]!); proofs.push({...p,readAmount:v.readAmounts?.[i] ?? null}); }
-    return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,proofs});
+    return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,accountId:v.accountId,proofs});
   },onSuccess:inv});
   // Revisión del comprobante de pago de tanda antes de guardar: se suben
   // hasta 3 fotos del depósito, la lectura llena importe y fecha de cada
@@ -1626,9 +1626,10 @@ export function App(){
   // como fecha de pago (si no se lee, queda hoy). Nada se guarda sin
   // revisar: los comprobantes solo se suben al confirmar.
   const [tandaProofReview,setTandaProofReview]=useState<TandaProofReview|null>(null);
-  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[]})=>{
+  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[];prevAccountId?:number|null})=>{
     const items=v.files.map((file)=>({file,preview:URL.createObjectURL(file),detail:null,error:""}));
-    setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null});
+    // Descuento desde una cuenta elegida (2026-12-02): la cuenta ligada al pago (si la hay) se pre-selecciona para que cambiar el comprobante conserve el descuento.
+    setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null,accountId:v.prevAccountId ?? null});
     // OCR foto por foto, en orden: la fecha del pago sale de la primera
     // foto con fecha legible (igual que antes con una sola foto).
     let dateCheck: ReceiptDateCheck | null = null;
@@ -1662,7 +1663,7 @@ export function App(){
   const confirmTandaProof=()=>{
     const r=tandaProofReview; if(!r) return;
     if(r.dateCheck) return;
-    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts:tandaProofReadAmounts(r.items)},{onSuccess:()=>{ setTandaProofReview(null); }});
+    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts:tandaProofReadAmounts(r.items),accountId:r.accountId},{onSuccess:()=>{ setTandaProofReview(null); }});
   };
   const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const createTandaInv=useMutation({mutationFn:async(v:{tandaId:number})=>await api.createTandaInvitation({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,email:tInvEmail[v.tandaId]||"",invitedName:tInvName[v.tandaId]||undefined}),onSuccess:(r,v)=>{inv();setTInvResult(p=>({...p,[v.tandaId]:{emailSent:r.emailSent,emailConfigured:r.emailConfigured,inviteUrl:r.inviteUrl}}));setTInvEmail(p=>({...p,[v.tandaId]:""}));setTInvName(p=>({...p,[v.tandaId]:""}));}});
@@ -1706,7 +1707,7 @@ export function App(){
     tInvEmail, setTInvEmail, tInvName, setTInvName, tInvResult, tJoinName, setTJoinName,
     myEmail: myEmail || (meEarly?.email ?? "").trim().toLowerCase(),
     rateName, setRateName, rateStars, setRateStars, rateComment, setRateComment,
-    tandaProofReview, setTandaProofReview, mpOrders, mpOrderKey, mpClearOrder,
+    tandaProofReview, setTandaProofReview, tandaAccounts: (data?.accounts ?? []).map(a=>({id:a.id,name:a.name})), mpOrders, mpOrderKey, mpClearOrder,
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,

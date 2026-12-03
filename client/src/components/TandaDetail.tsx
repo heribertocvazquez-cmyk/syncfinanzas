@@ -38,6 +38,9 @@ export type TandaProofItem = {
 export type TandaProofReview = {
   tandaId: number; participantId: number; participantName: string; quincenaIndex: number;
   items: TandaProofItem[]; paidDate: string;
+  // Descuento desde una cuenta elegida (2026-12-02): null = no descontar
+  // de ninguna cuenta (por defecto, el comportamiento actual).
+  accountId: number | null;
   busy: boolean; notice: string; dateCheck: ReceiptDateCheck | null;
 };
 
@@ -101,6 +104,8 @@ export type TandaDetailDeps = {
   rateComment: StrMap; setRateComment: SetStrMap;
   tandaProofReview: TandaProofReview | null;
   setTandaProofReview: Dispatch<SetStateAction<TandaProofReview | null>>;
+  // Cuentas del hogar activo para el selector «¿De qué cuenta sale?».
+  tandaAccounts: { id: number; name: string }[];
   mpOrders: Record<string, string>;
   mpOrderKey: (tandaId: number, quincenaIndex: number) => string;
   mpClearOrder: (tandaId: number, quincenaIndex: number) => void;
@@ -108,7 +113,7 @@ export type TandaDetailDeps = {
   copyLink: (url: string) => void;
   tandaInviteMessage: (url: string, tandaName: string) => string;
   setReceiptView: (url: string | null) => void;
-  pickTandaProof: (v: { tandaId: number; participantId: number; participantName: string; quincenaIndex: number; files: File[] }) => void;
+  pickTandaProof: (v: { tandaId: number; participantId: number; participantName: string; quincenaIndex: number; files: File[]; prevAccountId?: number | null }) => void;
   confirmTandaProof: () => void;
   delTanda: TandaMutation<number>;
   drawTanda: TandaMutation<{ id: number; mode: "random" | "weighted" }>;
@@ -136,7 +141,7 @@ export type TandaDetailDeps = {
   resendInv: TandaMutation<{ kind: "tanda"; invitationId: number; tandaId: number }>;
   cancelTandaInv: TandaMutation<number>;
   confirmDelivery: TandaMutation<{ tandaId: number; quincenaIndex: number; receiverId: number | null; by: "organizador" | "receptor" }>;
-  uploadProof: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; files: File[]; paidDate: string; readAmounts: (number | null)[] }>;
+  uploadProof: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; files: File[]; paidDate: string; readAmounts: (number | null)[]; accountId?: number | null }>;
   remindPay: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   createMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   checkMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; orderId: string }>;
@@ -234,7 +239,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
         <p className="text-sm font-bold text-[var(--gold-text)]">{payLine}</p>
         <p className="text-sm font-bold text-[var(--blue-ink)]">{recLine}</p>
         {(()=>{ const myId=p.myParticipantId; if(myId==null||!nextPay) return null; const myPay=td.payments.find(x=>x.participantId===myId&&x.quincenaIndex===nextPay.index); if(myPay?.status==="paid") return null; const me=td.participants.find(x=>x.id===myId); return (
-          <label className={btnPrimary+" mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su pago del periodo ${nextPay.index+1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su pago del periodo ${nextPay.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:myId,participantName:me?.name||"Participante",quincenaIndex:nextPay.index,files:fs}); e.target.value=""; }} /></label>
+          <label className={btnPrimary+" mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su pago del periodo ${nextPay.index+1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su pago del periodo ${nextPay.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:myId,participantName:me?.name||"Participante",quincenaIndex:nextPay.index,files:fs,prevAccountId:myPay?.movementAccountId ?? null}); e.target.value=""; }} /></label>
         ); })()}
       </div>
       <div className="grid grid-cols-7 gap-1 mt-2">
@@ -295,12 +300,13 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
 // (pickTandaProof → revisión con importe leído y aviso si no coincide con
 // el monto de la tanda → «Confirmar pago»). Antes vivía dentro de la
 // sección plegada de pagos, donde quedaba enterrado.
-function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: {
+function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm, accounts }: {
   td: Tanda;
   review: TandaProofReview;
   setReview: Dispatch<SetStateAction<TandaProofReview | null>>;
   uploadProof: { isPending: boolean; error: Error | null };
   confirm: () => void;
+  accounts: { id: number; name: string }[];
 }) {
   // La revisión de antes traía una sola foto en file/preview/detail/error;
   // la de ahora trae items[]. Sin items (pruebas de render viejas), se
@@ -366,6 +372,14 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: 
         : <p className="text-xs text-[var(--green)]">{items.length > 1 ? "La suma de los comprobantes coincide con el pago de la tanda." : "El importe leído coincide con el pago de la tanda."}</p>)}
       {items.map((item, i) => item.detail ? <OcrDetail key={i} detail={item.detail} /> : null)}
       <div><Label htmlFor="tanda-proof-date">Fecha del pago</Label><input id="tanda-proof-date" name="paidDate" aria-label="Fecha del pago de tanda" type="text" inputMode="numeric" autoComplete="off" placeholder="dd/mm/aaaa" required className={inputCls} value={dateText} onChange={e=>onDateChange(e.target.value)} onBlur={onDateBlur} /></div>
+      {/* Descuento desde una cuenta elegida (2026-12-02): por defecto no se
+      descuenta nada. El importe a descontar es la suma de los comprobantes
+      (o el monto del turno si aún no se leyó). */}
+      <div><Label htmlFor="tanda-proof-account">¿De qué cuenta sale?</Label><select id="tanda-proof-account" aria-label="Cuenta de donde sale el pago de tanda" className={inputCls} value={review.accountId ?? ""} onChange={e=>setReview(r=>r?{...r,accountId: e.target.value===""?null:Number(e.target.value)}:r)}>
+        <option value="">No descontar de ninguna cuenta</option>
+        {accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+      </select>
+      {review.accountId != null && <p className="text-xs text-[var(--dim)]">Se descontará {money(sum ?? td.amountPerQuincena)} de {accounts.find(a=>a.id===review.accountId)?.name ?? "la cuenta elegida"} al confirmar el pago.</p>}</div>
       <div className="flex gap-2">
         <button type="button" className={btnPrimary+" flex-1"} disabled={uploadProof.isPending || review.busy || !!review.dateCheck} onClick={confirm}>{uploadProof.isPending?"Guardando…":"Confirmar pago"}</button>
         <button type="button" className={btnGhost} onClick={()=>setReview(null)}>Cancelar</button>
@@ -441,7 +455,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
       {nextPay && myNextPay?.status !== "paid" && (
         <div className="mt-2">
           <p className="text-sm">Su próximo pago: <b>{fmtDate(nextPay.date)}</b> · <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
-          <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const fs = Array.from(e.target.files ?? []).slice(0, 3); if (fs.length > 0) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, files: fs }); e.target.value = ""; }} /></label>
+          <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const fs = Array.from(e.target.files ?? []).slice(0, 3); if (fs.length > 0) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, files: fs, prevAccountId: myNextPay?.movementAccountId ?? null }); e.target.value = ""; }} /></label>
         </div>
       )}
       {arrived && myEntry && myIdx != null && (
@@ -476,7 +490,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
     partName, setPartName, partCard, setPartCard,
     tInvEmail, setTInvEmail, tInvName, setTInvName, tInvResult, tJoinName, setTJoinName, myEmail,
     rateName, setRateName, rateStars, setRateStars, rateComment, setRateComment,
-    tandaProofReview, setTandaProofReview, mpOrders, mpOrderKey, mpClearOrder,
+    tandaProofReview, setTandaProofReview, tandaAccounts, mpOrders, mpOrderKey, mpClearOrder,
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
@@ -786,7 +800,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           defaultOpen
           title={<h4 className="font-display font-bold text-sm">Revisar comprobante · {tandaProofReview.participantName} · Periodo {tandaProofReview.quincenaIndex+1}{reviewPeriodDate?` · ${fmtDate(reviewPeriodDate)}`:""}</h4>}
         >
-          <TandaProofReviewPanel td={td} review={tandaProofReview} setReview={setTandaProofReview} uploadProof={uploadProof} confirm={confirmTandaProof} />
+          <TandaProofReviewPanel td={td} review={tandaProofReview} setReview={setTandaProofReview} uploadProof={uploadProof} confirm={confirmTandaProof} accounts={tandaAccounts} />
         </CollapsibleCard>
       )}
       <div>
@@ -847,7 +861,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                       {paid && payUrls.length > 0 && paySum != null && <span className="block">Comprobante {money2(paySum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(paySum-td.amountPerQuincena)>0.51?" · No coincide con el monto":" · Coincide con el monto"}{payUrls.length>1?` · ${payUrls.length} fotos`:""}</span>}
                       <span className="flex flex-wrap gap-1 mt-1.5">
                         {payUrls.map((u, i) => <span key={i} className="flex items-center gap-1"><img loading="lazy" decoding="async" src={u} alt={`Comprobante de pago de ${pt.name} periodo ${c.index+1}`} className="w-8 h-8 object-cover rounded-md border border-[var(--border)]" /><button aria-label={`Ver comprobante${payUrls.length > 1 ? ` ${i + 1}` : ""} de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>setReceiptView(u)}>Ver comprobante</button></span>)}
-                        {(p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,files:fs}); e.target.value=""; }} /></label>}
+                        {(p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,files:fs,prevAccountId:pay?.movementAccountId ?? null}); e.target.value=""; }} /></label>}
                         {!paid && (()=>{ const orderId=mpOrders[mpOrderKey(td.id,c.index)] || pay?.mpOrderId || null; if(orderId){ return (<>{p.canTreasury && <button aria-label={`Verificar pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={checkMpOrder.isPending} onClick={()=>checkMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,orderId})}>{checkMpOrder.isPending?"Verificando…":"Verificar en Mercado Pago"}</button>}{p.isOwn(pt.id) && <button aria-label={`Cancelar el pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>mpClearOrder(td.id,c.index)}>Cancelar</button>}<span className="text-[var(--dim)]">Pago abierto en Mercado Pago (PRUEBA).</span></>); } if(!p.isOwn(pt.id)) return null; return (<><button aria-label={`Pagar con Mercado Pago el periodo ${c.index+1} de ${pt.name} en ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={createMpOrder.isPending} onClick={()=>createMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{createMpOrder.isPending?"Abriendo pago…":"Pagar con Mercado Pago · PRUEBA"}</button><span className="text-[var(--dim)]">PRUEBA: pague con una cuenta compradora de prueba de Mercado Pago, no con su cuenta real.</span></>); })()}
                         {paid && !verified && p.canVerify && <button aria-label={`Verificar y confirmar el pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--green)] text-[var(--bg)] rounded-full px-2 py-1 font-bold" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:true})}>Verificar pago</button>}
                         {verified && p.canVerify && <button aria-label={`Retirar la verificación del pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:false})}>Retirar verificación</button>}
