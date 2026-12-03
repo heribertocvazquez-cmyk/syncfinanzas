@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { warmUpOcr } from "../lib/ocr";
 import { CollapsibleCard } from "./CollapsibleCard";
 import { ComprobanteVerificado } from "./ComprobanteVerificado";
@@ -141,6 +141,10 @@ export type TandaDetailDeps = {
   createMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   checkMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; orderId: string }>;
   rateOrg: TandaMutation<{ tandaId: number }>;
+  // Importancia 1–5 (decisión de Heriberto 2026-12-02): App guarda el
+  // estado y dibuja el editor; el detalle solo lo abre y lo coloca.
+  openTandaImpEditor: (t: { id: number; name: string; importance?: number }) => void;
+  renderTandaImpEditor: (t: { id: number; name: string; importance?: number }) => ReactNode;
 };
 
 // Calendario mensual en rejilla para una tanda: lunes a domingo, con los
@@ -477,7 +481,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
     voteExclude, removePart, setCard, addPart, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
-    confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg,
+    confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg, openTandaImpEditor, renderTandaImpEditor,
   } = deps;
   // Precarga del lector de comprobantes al abrir el detalle de la tanda:
   // los botones de «Subir comprobante» están en esta pantalla, así que la
@@ -534,6 +538,8 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           <p className="text-sm mt-1.5">Organiza <b>{td.organizerName||"—"}</b>{td.treasurerName?<> · Tesorero: <b>{td.treasurerName}</b></>:""}{td.substituteName?<> · Suplente: <b>{td.substituteName}</b></>:""} {td.organizerRating.count>0 ? <span><Stars value={td.organizerRating.avg} /> <b>{td.organizerRating.avg} de 5</b> · {td.organizerRating.count} calificación(es) otorgadas por los participantes{td.organizerRating.avg>=4.5 && td.organizerRating.count>=2 ? <> · <span className="bg-[var(--gold)] text-[#13262E] text-[11px] font-bold rounded-full px-2 py-0.5">RECOMENDADO POR LOS PARTICIPANTES</span></> : ""}</span> : <span className="text-[var(--dim)]">· Aún sin calificaciones.</span>}</p>
         </>}
       >
+        <p className="text-sm mt-2">Importancia: {"★".repeat(td.importance ?? 3)}{"☆".repeat(5-(td.importance ?? 3))} {td.importance ?? 3} de 5 {p.canManage && <button type="button" aria-label={`Cambiar la importancia de ${td.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(td)}>Cambiar</button>}</p>
+        {renderTandaImpEditor(td)}
         <p className="text-xs text-[var(--dim)] mt-1">Si alguien no paga: <b>{td.coverageRule==="fondo"?"Fondo solidario":td.coverageRule==="prorroga"?"Prórroga":"Reparto entre los demás"}</b>{td.fineAmount>0?<> · Multa {money(td.fineAmount)} por retardo o falta</>:" · Sin multa"}{td.meetingDay?<> · Reunión los <b>{td.meetingDay}</b></>:""}{td.kind==="compartamos"?<> · <b>Tanda Compartamos</b> (con multas)</>:" · Tanda ordinaria (sin multas)"}{td.turnsLocked===1?<> · <b>Turnos fijados</b></>:""}</p>
       </CollapsibleCard>
       {p.myParticipantId != null && (

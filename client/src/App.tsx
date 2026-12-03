@@ -18,7 +18,7 @@ import { exceededCategoryName, findTandaForNotification, visibleNotifications } 
 import { MovementsFilter } from "./components/MovementsFilter";
 import { DEFAULT_MOVEMENTS_FILTER, filterMovements, type MovementsFilterValue } from "./lib/movementsFilter";
 import { buildBalanceBreakdown } from "./lib/balanceBreakdown";
-import { pickTipGoal, planCumulativeContributed, planMonthShortfall, planPriorSurplus, pickPinnedGoal, pickPinnedFund, fundPct, fundNeedPerMonth, fundPlan, totalMonthShortfall, readFundFrequency, writeFundFrequency, type FundFrequency } from "./lib/goalMonth";
+import { pickTipGoal, planCumulativeContributed, planMonthShortfall, planPriorSurplus, pickPinnedGoal, pickPinnedFund, sortTandasByImportance, pickPinnedTanda, fundPct, fundNeedPerMonth, fundPlan, totalMonthShortfall, readFundFrequency, writeFundFrequency, type FundFrequency } from "./lib/goalMonth";
 import { accountSummaryRows, type AccountSummary } from "./lib/accountSummary";
 import { MoneyLocationModal } from "./components/MoneyLocationModal";
 import { IncExpDetailModal } from "./components/IncExpDetailModal";
@@ -615,7 +615,7 @@ export function App(){
   const myTandasQuery=useQuery({queryKey:["myTandas"],queryFn:()=>api.listMyTandas({}),enabled:!!myEmail});
   const guestTandas=myTandasQuery.data?.tandas ?? [];
   const data=q.data;
-  const allTandas=data?[...data.tandas,...guestTandas.filter(g=>!data.tandas.some(t=>t.id===g.id))]:guestTandas;
+  const allTandas=sortTandasByImportance(data?[...data.tandas,...guestTandas.filter(g=>!data.tandas.some(t=>t.id===g.id))]:guestTandas);
   // El hogar que recibe una acción de tanda es el hogar DE LA TANDA (no
   // el activo): para una tanda invitada, el activo es el Personal y el
   // servidor rechazaría el hogar equivocado.
@@ -1330,6 +1330,8 @@ export function App(){
   const [fundEditId,setFundEditId]=useState<number|null>(null); const [fundEditTarget,setFundEditTarget]=useState(""); const [fundEditDate,setFundEditDate]=useState(""); const [fundEditDatePendingSql,setFundEditDatePendingSql]=useState(false); const [fundEditError,setFundEditError]=useState("");
   // Importancia 1–5 de un fondo (editor «Cambiar», igual que en metas).
   const [impEditFundId,setImpEditFundId]=useState<number|null>(null); const [impEditFundValue,setImpEditFundValue]=useState("3");
+  // Importancia 1–5 de una tanda (editor «Cambiar», igual que en fondos).
+  const [impEditTandaId,setImpEditTandaId]=useState<number|null>(null); const [impEditTandaValue,setImpEditTandaValue]=useState("3"); const [tandaImpPendingSql,setTandaImpPendingSql]=useState(false);
   // Apertura de la tarjeta de cada fondo en Fondos (modo controlado):
   // al plegarla se limpia el editor de importancia de ese fondo, para
   // que al re-desplegar se vea «Cambiar» y no el editor abierto.
@@ -1349,6 +1351,30 @@ export function App(){
   const saveFund=useMutation({mutationFn:async()=>await api.saveFund({householdId:data!.household!.id,name:fundName,targetAmount:fundTarget?Number(fundTarget):null,targetDate:fundDate||undefined,visibility:"shared",importance:Number(fundImportance)||3}),onSuccess:(r)=>{inv();setFundDatePendingSql(r.savedDate===false);setFundImpPendingSql(r.savedImportance===false);setFundName("");setFundTarget("");setFundDate("");setFundImportance("3");logUsageEvent(data!.household!.id,"fondos","guardar_fondo");}});
   const updateFund=useMutation({mutationFn:async(v:{id:number;targetAmount:number|null;targetDate:string})=>await api.saveFund({id:v.id,householdId:data!.household!.id,name:data!.funds.find(f=>f.id===v.id)?.name ?? "",targetAmount:v.targetAmount,targetDate:v.targetDate,visibility:"shared"}),onSuccess:(r)=>{inv();setFundEditDatePendingSql(r.savedDate===false);setFundEditId(null);logUsageEvent(data!.household!.id,"fondos","guardar_fondo");}});
   const setFundImp=useMutation({mutationFn:async(v:{id:number;importance:number})=>await api.setFundImportance(v)});
+  const setTandaImp=useMutation({mutationFn:async(v:{id:number;importance:number})=>await api.setTandaImportance(v)});
+  // Etiquetas de importancia 1–5 (formulario de meta y editor «Cambiar»).
+  const importanceLabel = (n:number)=> n===1?"La menos importante":n===2?"Poco importante":n===3?"Normal":n===4?"Muy importante":"La más importante · se fija arriba de Inicio";
+  // Abre (o cierra) el editor en línea de la importancia de una tanda.
+  const openTandaImpEditor=(t:{id:number;name:string;importance?:number})=>{ setImpEditTandaId(impEditTandaId===t.id?null:t.id); setImpEditTandaValue(String(t.importance ?? 3)); };
+  // Editor en línea de la importancia de una tanda (tarjeta fijada de
+  // Inicio y detalle de la tanda): mismo editor que en los fondos.
+  const renderTandaImpEditor = (t:{id:number;name:string}) => {
+    if(impEditTandaId!==t.id) return null;
+    return (
+    <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+      <Label htmlFor={`imp-tanda-${t.id}`}>Importancia de la tanda</Label>
+      <select id={`imp-tanda-${t.id}`} aria-label={`Importancia de ${t.name}, de 1 a 5`} className={inputCls} value={impEditTandaValue} onChange={e=>setImpEditTandaValue(e.target.value)}>
+        {[1,2,3,4,5].map(n=><option key={n} value={n}>{n} — {importanceLabel(n)}</option>)}
+      </select>
+      <p className="text-xs text-[var(--dim)] mt-1">Con 5, la tanda se fija arriba de Inicio.</p>
+      {tandaImpPendingSql && <p className="text-xs text-[var(--red)] mt-1">La importancia se guardará cuando se ejecute el SQL pendiente (supabase/add-tanda-importance.sql).</p>}
+      <div className="flex gap-2 mt-2">
+        <button type="button" aria-label={`Guardar la importancia de ${t.name}`} className={btnPrimary} disabled={setTandaImp.isPending} onClick={()=>{ setTandaImp.mutate({id:t.id,importance:Number(impEditTandaValue)},{onSuccess:(r)=>{inv(); setTandaImpPendingSql(r.saved===false); setImpEditTandaId(null);}}); }}>{setTandaImp.isPending?"Guardando…":"Guardar"}</button>
+        <button type="button" aria-label="Cancelar el cambio de importancia" className={btnGhost} onClick={()=>setImpEditTandaId(null)}>Cancelar</button>
+      </div>
+    </div>
+    );
+  };
   const fundMove=useMutation({mutationFn:async(v:{fundId:number;type:"contribution"|"withdrawal";amount:number;accountId:number})=>await api.addFundMovement({householdId:data!.household!.id,fundId:v.fundId,type:v.type,amount:v.amount,date:todayISO(),accountId:v.accountId}),onSuccess:(r,v)=>{if(r?.warning) setFundMoveWarn(a=>({...a,[v.fundId]:r.warning ?? ""}));inv();setFundAmt(a=>({...a,[v.fundId]:""}));setFundAcc(a=>({...a,[v.fundId]:""}));setFundAccError(a=>({...a,[v.fundId]:""}));setFundWithdrawPreviewId(null);logUsageEvent(data!.household!.id,"fondos",v.type==="withdrawal"?"retirar_meta":"aportar_meta");}});
   const delFund=useMutation({mutationFn:async(id:number)=>await api.deleteFund({id}),onSuccess:()=>{inv();setConfirmDelFundId(null);}});
 
@@ -1686,6 +1712,7 @@ export function App(){
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
     voteExclude, removePart, setCard, addPart, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
     confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg,
+    openTandaImpEditor, renderTandaImpEditor,
   };
   // La foto que se guarda es la comprimida (máx. 1600 px, JPEG 0,85,
   // con imageFileToJpeg, la misma que usa el lector): una foto de 2–5 MB
@@ -2423,13 +2450,13 @@ export function App(){
   const pinnedPlan = pinnedGoal ? data.goalPlans.find(p=>p.goalId===pinnedGoal.id) : undefined;
   // Fondo fijado arriba de Inicio (importancia 5, igual que la meta).
   const pinnedFund = pickPinnedFund(data.funds);
+  // Tanda fijada arriba de Inicio (importancia 5, igual que el fondo).
+  const pinnedTanda = pickPinnedTanda(allTandas);
   const fundDetail = fundDetailId == null ? null : data.funds.find((f) => f.id === fundDetailId) ?? null;
   const accountSummaries = (data.accountSummaries ?? []) as AccountSummary[];
   // Lo apartado que no salió de ninguna cuenta (saldo inicial sin
   // cuenta, sobrante del mes): no se asigna a ninguna cuenta.
   const unassignedFunds = Math.round((s.totalInFunds - s.fundsFromAccounts)*100)/100;
-  // Etiquetas de importancia 1–5 (formulario de meta y editor «Cambiar»).
-  const importanceLabel = (n:number)=> n===1?"La menos importante":n===2?"Poco importante":n===3?"Normal":n===4?"Muy importante":"La más importante · se fija arriba de Inicio";
   // Editor en línea de la importancia de una meta (tarjeta de Metas y
   // tarjeta fijada de Inicio): mismo editor en los dos sitios.
   const renderImpEditor = (g:{id:number;name:string}) => (
@@ -3070,6 +3097,19 @@ export function App(){
               </div>
               {quickFundId===pinnedFund.id && renderQuickFundForm(pinnedFund)}
               {renderFundPlan(pinnedFund, (amt, accId) => { setQuickFundId(pinnedFund.id); setQuickFundAmt(String(amt)); setQuickFundAcc(accId != null ? String(accId) : ""); setQuickFundAccError(""); })}
+            </CollapsibleCard>}
+            {/* Tanda fijada por importancia 5: igual que el fondo fijado,
+                justo después de él y arriba del total del ingreso. */}
+            {pinnedTanda && <CollapsibleCard tone="gold" className="mb-4 md:mb-6"
+              title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
+            >
+              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canManage && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
+              {renderTandaImpEditor(pinnedTanda)}
+              <div className="flex gap-2 mt-3">
+                <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} className={btnPrimary+" flex-1"} onClick={()=>openTandaDetail(pinnedTanda.id)}>Ver el detalle</button>
+                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
+              </div>
             </CollapsibleCard>}
             {/* Tarjeta principal quieta (propuesta Unslop): Disponible en
                 36 px, flujo del mes y variación contra el mes anterior,

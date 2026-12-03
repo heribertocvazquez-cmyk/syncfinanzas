@@ -1492,6 +1492,19 @@ async function readFixedDrawOrders(db: Ctx["db"], householdId: number, tandaId?:
 async function writeFixedDrawOrder(db: Ctx["db"], participantId: number, number: number | null): Promise<void> {
   await db.execute(sql`UPDATE tanda_participants SET fixed_draw_order = ${number} WHERE id = ${participantId}`);
 }
+// Importancia 1–5 de cada tanda (columna tandas.importance,
+// supabase/add-tanda-importance.sql): se lee aparte con SQL directo y en
+// silencio si la columna aún no existe — igual que fixed_draw_order. Sin
+// la columna, todas las tandas quedan en 3 y nada se fija arriba de Inicio.
+async function readTandaImportances(db: Ctx["db"], householdId: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    const res = (await db.execute(sql`SELECT id, importance FROM tandas WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number; importance: number | null }[] } | { id: number; importance: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const row of rows) if (row.importance != null) out.set(row.id, row.importance);
+  } catch { /* columna aún no creada */ }
+  return out;
+}
 // Creador de cada partida de patrimonio (columna created_by_profile_id,
 // supabase/add-patrimony-created-by.sql): se lee aparte con SQL directo
 // y en silencio si la columna aún no existe — igual que fixed_draw_order.
@@ -1844,7 +1857,7 @@ async function householdMemberProfiles(db: Ctx["db"], householdId: number) {
 }
 
 // Esquema de la vista de una tanda (lo comparten getOverview y listMyTandas).
-const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAdmin: z.boolean(), myProfileId: z.number().nullable(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), potPerQuincena: z.number(), organizerName: z.string().nullable(), organizerProfileId: z.number().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), meetingDay: z.string(), treasurerProfileId: z.number().nullable(), treasurerName: z.string().nullable(), substituteProfileId: z.number().nullable(), substituteName: z.string().nullable(), turnsLocked: z.number(), kind: z.string(), organizerRating: z.object({ avg: z.number(), count: z.number() }), ratings: z.array(z.object({ id: z.number(), raterName: z.string(), stars: z.number(), comment: z.string().nullable() })), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string() })), participants: z.array(z.object({ id: z.number(), name: z.string(), email: z.string().nullable(), drawOrder: z.number().nullable(), fixedDrawOrder: z.number().nullable(), cardLast4: z.string().nullable(), joinedDate: z.string().nullable(), role: z.string(), excluded: z.number(), extraDrawOrder: z.number().nullable(), replacesParticipantId: z.number().nullable(), replacementPending: z.number(), stats: z.object({ paidCount: z.number(), dueCount: z.number(), onTimePct: z.number(), avgDaysEarly: z.number(), seniorityDays: z.number(), score: z.number(), streak: z.number() }) })), calendar: z.array(z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), turnNote: z.string().nullable() })), payments: z.array(z.object({ participantId: z.number(), quincenaIndex: z.number(), status: z.string(), reminderSent: z.number(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), mpOrderId: z.string().nullable(), verified: z.number(), reference: z.string(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })), fines: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), amount: z.number(), reason: z.string(), status: z.string(), proofUrl: z.string().nullable(), verified: z.number() })), votes: z.array(z.object({ id: z.number(), targetParticipantId: z.number(), voterName: z.string(), vote: z.string(), reason: z.string().nullable() })), deliveries: z.array(z.object({ quincenaIndex: z.number(), receiverId: z.number().nullable(), organizerConfirmed: z.number(), receiverConfirmed: z.number() })), fundEntries: z.array(z.object({ id: z.number(), participantId: z.number().nullable(), kind: z.string(), amount: z.number(), note: z.string().nullable() })), balances: z.object({ aportacion: z.number(), fondo: z.number(), multasPendientes: z.number(), multasCobradas: z.number() }), attendance: z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), items: z.array(z.object({ participantId: z.number(), name: z.string(), status: z.string(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), verified: z.number(), reference: z.string().nullable(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })) }) });
+const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAdmin: z.boolean(), myProfileId: z.number().nullable(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), potPerQuincena: z.number(), organizerName: z.string().nullable(), organizerProfileId: z.number().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), meetingDay: z.string(), treasurerProfileId: z.number().nullable(), treasurerName: z.string().nullable(), substituteProfileId: z.number().nullable(), substituteName: z.string().nullable(), turnsLocked: z.number(), importance: z.number(), kind: z.string(), organizerRating: z.object({ avg: z.number(), count: z.number() }), ratings: z.array(z.object({ id: z.number(), raterName: z.string(), stars: z.number(), comment: z.string().nullable() })), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string() })), participants: z.array(z.object({ id: z.number(), name: z.string(), email: z.string().nullable(), drawOrder: z.number().nullable(), fixedDrawOrder: z.number().nullable(), cardLast4: z.string().nullable(), joinedDate: z.string().nullable(), role: z.string(), excluded: z.number(), extraDrawOrder: z.number().nullable(), replacesParticipantId: z.number().nullable(), replacementPending: z.number(), stats: z.object({ paidCount: z.number(), dueCount: z.number(), onTimePct: z.number(), avgDaysEarly: z.number(), seniorityDays: z.number(), score: z.number(), streak: z.number() }) })), calendar: z.array(z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), turnNote: z.string().nullable() })), payments: z.array(z.object({ participantId: z.number(), quincenaIndex: z.number(), status: z.string(), reminderSent: z.number(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), mpOrderId: z.string().nullable(), verified: z.number(), reference: z.string(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })), fines: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), amount: z.number(), reason: z.string(), status: z.string(), proofUrl: z.string().nullable(), verified: z.number() })), votes: z.array(z.object({ id: z.number(), targetParticipantId: z.number(), voterName: z.string(), vote: z.string(), reason: z.string().nullable() })), deliveries: z.array(z.object({ quincenaIndex: z.number(), receiverId: z.number().nullable(), organizerConfirmed: z.number(), receiverConfirmed: z.number() })), fundEntries: z.array(z.object({ id: z.number(), participantId: z.number().nullable(), kind: z.string(), amount: z.number(), note: z.string().nullable() })), balances: z.object({ aportacion: z.number(), fondo: z.number(), multasPendientes: z.number(), multasCobradas: z.number() }), attendance: z.object({ index: z.number(), date: z.string(), receiverName: z.string().nullable(), receiverId: z.number().nullable(), amount: z.number(), items: z.array(z.object({ participantId: z.number(), name: z.string(), status: z.string(), paidDate: z.string().nullable(), proofUrl: z.string().nullable(), proofAmount: z.number().nullable(), proofUrls: z.array(z.string()), proofAmounts: z.array(z.number().nullable()), verified: z.number(), reference: z.string().nullable(), verifiedByName: z.string().nullable(), verifiedAt: z.string().nullable(), fineAmount: z.number() })) }) });
 
 // Esquema de una fila de movimiento (lo comparten getOverview y
 // listMovements): un movimiento es siempre el mismo objeto, venga del
@@ -1903,6 +1916,7 @@ type TandaRows = {
   proofSets: Map<number, { keys: string[]; amounts: (number | null)[] }>;
   mpOrderIds: Map<number, string>;
   fixedDrawOrders: Map<number, number>;
+  tandaImportances: Map<number, number>;
   tandaKinds: Map<number, string>;
   participantExtras: Map<number, { extraDrawOrder: number | null; replacesParticipantId: number | null }>;
   fineProofs: Map<number, { proofBlobKey: string | null; verified: number; fundEntryId: number | null }>;
@@ -2053,7 +2067,7 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   const callerEmail = (ctx.user.email || "").trim().toLowerCase();
   const myPartRow = callerEmail ? parts.find(pp => (pp.email || "").trim().toLowerCase() === callerEmail) ?? null : null;
   const isOrganizerViewer = (myPartRow?.role === "organizador") || (opts.myProfileId != null && td.organizerProfileId === opts.myProfileId);
-  return { id: td.id, householdId: td.householdId, isAdmin: opts.isAdmin, myProfileId: opts.myProfileId, name: td.name, participantCount: td.participantCount, amountPerQuincena: td.amountPerQuincena, startDate: td.startDate, potPerQuincena: Math.round(td.amountPerQuincena*td.participantCount*100)/100, organizerName: orgName, organizerProfileId: td.organizerProfileId ?? null, frequency: td.frequency || "quincenal", cadenceDays: cadence, drawMode: td.drawMode || "random", coverageRule: (td as unknown as { coverageRule?: string }).coverageRule || "fondo", fineAmount: (td as unknown as { fineAmount?: number }).fineAmount ?? 0, meetingDay: (td as unknown as { meetingDay?: string }).meetingDay || "", treasurerProfileId: (td as unknown as { treasurerProfileId?: number | null }).treasurerProfileId ?? null, treasurerName, substituteProfileId: (td as unknown as { substituteProfileId?: number | null }).substituteProfileId ?? null, substituteName, turnsLocked: (td as unknown as { turnsLocked?: number }).turnsLocked ?? 0, kind: tandaKinds.get(td.id) ?? "ordinaria", organizerRating, ratings: orgRatingsR.filter(r=>r.tandaId===td.id).map(r=>({ id: r.id, raterName: r.raterName, stars: r.stars, comment: r.comment ?? null })), invitations: tandaInvsR.filter(i=>i.tandaId===td.id).map(i=>({ id: i.id, email: i.email, invitedName: i.invitedName ?? null, status: i.status })), participants: parts.map(x=>{ const ex = participantExtras.get(x.id); const isOwnRow = callerEmail !== "" && (x.email || "").trim().toLowerCase() === callerEmail; return { id: x.id, name: x.name, email: x.email ?? null, drawOrder: x.drawOrder ?? null, fixedDrawOrder: rows.fixedDrawOrders.get(x.id) ?? null, cardLast4: (isOwnRow || opts.isAdmin || isOrganizerViewer) ? (x.cardLast4 ?? null) : null, joinedDate: x.joinedDate ?? null, role: (x as unknown as { role?: string }).role || "participante", excluded: (x as unknown as { excluded?: number }).excluded ?? 0, extraDrawOrder: ex?.extraDrawOrder ?? null, replacesParticipantId: ex?.replacesParticipantId ?? null, replacementPending: replacementPendingById.get(x.id) ?? 0, stats: statsForName(x.name) }; }), calendar, payments: paysOut, fines: finesOut, votes: votesOut, deliveries: deliveriesOut, fundEntries: fundEntriesOut, balances, attendance };
+  return { id: td.id, householdId: td.householdId, isAdmin: opts.isAdmin, myProfileId: opts.myProfileId, name: td.name, participantCount: td.participantCount, amountPerQuincena: td.amountPerQuincena, startDate: td.startDate, potPerQuincena: Math.round(td.amountPerQuincena*td.participantCount*100)/100, organizerName: orgName, organizerProfileId: td.organizerProfileId ?? null, frequency: td.frequency || "quincenal", cadenceDays: cadence, drawMode: td.drawMode || "random", coverageRule: (td as unknown as { coverageRule?: string }).coverageRule || "fondo", fineAmount: (td as unknown as { fineAmount?: number }).fineAmount ?? 0, meetingDay: (td as unknown as { meetingDay?: string }).meetingDay || "", treasurerProfileId: (td as unknown as { treasurerProfileId?: number | null }).treasurerProfileId ?? null, treasurerName, substituteProfileId: (td as unknown as { substituteProfileId?: number | null }).substituteProfileId ?? null, substituteName, turnsLocked: (td as unknown as { turnsLocked?: number }).turnsLocked ?? 0, importance: rows.tandaImportances.get(td.id) ?? 3, kind: tandaKinds.get(td.id) ?? "ordinaria", organizerRating, ratings: orgRatingsR.filter(r=>r.tandaId===td.id).map(r=>({ id: r.id, raterName: r.raterName, stars: r.stars, comment: r.comment ?? null })), invitations: tandaInvsR.filter(i=>i.tandaId===td.id).map(i=>({ id: i.id, email: i.email, invitedName: i.invitedName ?? null, status: i.status })), participants: parts.map(x=>{ const ex = participantExtras.get(x.id); const isOwnRow = callerEmail !== "" && (x.email || "").trim().toLowerCase() === callerEmail; return { id: x.id, name: x.name, email: x.email ?? null, drawOrder: x.drawOrder ?? null, fixedDrawOrder: rows.fixedDrawOrders.get(x.id) ?? null, cardLast4: (isOwnRow || opts.isAdmin || isOrganizerViewer) ? (x.cardLast4 ?? null) : null, joinedDate: x.joinedDate ?? null, role: (x as unknown as { role?: string }).role || "participante", excluded: (x as unknown as { excluded?: number }).excluded ?? 0, extraDrawOrder: ex?.extraDrawOrder ?? null, replacesParticipantId: ex?.replacesParticipantId ?? null, replacementPending: replacementPendingById.get(x.id) ?? 0, stats: statsForName(x.name) }; }), calendar, payments: paysOut, fines: finesOut, votes: votesOut, deliveries: deliveriesOut, fundEntries: fundEntriesOut, balances, attendance };
 }
 
 // El organizador de una tanda también participa en ella: paga cada
@@ -2492,6 +2506,12 @@ export const Actions = {
       // y comprobante/verificación de multas — se leen igual de tolerantes.
       const tandaKinds = tandasR.length > 0 ? await readTandaKinds(db, hid) : new Map<number, string>();
       const fineProofs = tandasR.length > 0 ? await readFineProofs(db, hid) : new Map<number, { proofBlobKey: string | null; verified: number; fundEntryId: number | null }>();
+      // Importancia 1–5 de cada tanda (columna tandas.importance,
+      // supabase/add-tanda-importance.sql): se lee aparte con SQL directo
+      // y en silencio si la columna aún no existe — igual que
+      // fixed_draw_order. Sin la columna, todas las tandas quedan en 3 y
+      // nada se fija arriba de Inicio.
+      const tandaImportances = tandasR.length > 0 ? await readTandaImportances(db, hid) : new Map<number, number>();
       // Importancia 1–5 de cada meta (columna goals.importance,
       // supabase/add-goals-importance.sql): se lee aparte con SQL directo
       // y en silencio si la columna aún no existe, para que getOverview no
@@ -2874,7 +2894,7 @@ export const Actions = {
       const personal = { salary: Math.round(salary*100)/100, monthSpent: Math.round(monthSpentP*100)/100, remaining: Math.round((salary-monthSpentP)*100)/100, todaySpent: Math.round(todayMovs.reduce((s,m)=>s+m.amount,0)*100)/100, todayCount: todayMovs.length, byCategory, todayMovements: todayMovs.filter(canSeeMovement).map(m=>({ id:m.id, concept:m.concept, amount:m.amount, categoryId:m.categoryId??null, date:m.date })) };
 
       // ---- Tandas v2: organizador con estrellas, invitados, comprobantes y cumplimiento ----
-      const tandas = await Promise.all(tandasR.map(td => assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: ctx.userRole === "admin", myProfileId })));
+      const tandas = await Promise.all(tandasR.map(td => assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: ctx.userRole === "admin", myProfileId })));
 
       // ---- Plan de ahorro por meta: avance y ritmo, calculados del fondo ligado ----
       // Los avisos del plan se revisan en cada carga; si toca avisar, el aviso
@@ -3136,6 +3156,7 @@ export const Actions = {
         // Número fijo elegido para el sorteo (columna fixed_draw_order):
         // se lee igual de tolerante; sin la columna, nadie tiene número fijo.
         const fixedDrawOrders = await readFixedDrawOrders(db, hid);
+        const tandaImportances = await readTandaImportances(db, hid);
         // Arreglos 2026-11-26: tipo de tanda, destino del turno del excluido
         // y comprobante/verificación de multas — se leen igual de tolerantes.
         const tandaKinds = await readTandaKinds(db, hid);
@@ -3152,7 +3173,7 @@ export const Actions = {
         const tandaFundEntriesR = await safeRows(() => db.select().from(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)));
         const myProfileId = profilesR.find(p => p.userId === ctx.user.id)?.id ?? null;
         for (const td of htds) {
-          out.push(await assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: false, myProfileId }));
+          out.push(await assembleTandaView(ctx, td, { profilesR, tandasR, tandaPartsR, tandaPaysR, proofAmounts, proofSets, mpOrderIds, fixedDrawOrders, tandaImportances, tandaKinds, participantExtras, fineProofs, paymentVerifiedBy, tandaFinesR, tandaVotesR, tandaDeliveriesR, tandaFundEntriesR, orgRatingsR, tandaInvsR, todayStr }, { isAdmin: false, myProfileId }));
         }
       }
       return { tandas: out };
@@ -5610,6 +5631,26 @@ export const Actions = {
       // existe.
       if (args.role === "participante" || args.role === "suplente") { try { await writeFixedDrawOrder(db, args.participantId, null); } catch { /* columna aún no creada */ } }
       ctx.invalidateQueries(); return { ok: true, id: args.participantId };
+    },
+  }),
+
+  // Importancia 1–5 de una tanda (decisión de Heriberto 2026-12-02: «Con
+  // importancia como las metas»): solo la fija el Organizador de la tanda
+  // (rango 3; el administrador del hogar pasa siempre en requireTandaRank).
+  // Los demás la ven en la vista pero no la cambian.
+  setTandaImportance: defineAction({
+    request: z.object({ id: z.number().int(), importance: z.number().int().min(1).max(5) }),
+    response: z.object({ ok: z.literal(true), saved: z.boolean() }),
+    handler: async (ctx, args) => {
+      const acc = await tandaAccess(ctx, args.id);
+      requireTandaRank(acc, 3);
+      // Sin la columna tandas.importance (supabase/add-tanda-importance.sql),
+      // se devuelve saved:false sin romper nada: la tanda queda en 3 y no
+      // se fija arriba de Inicio. El cliente avisa del SQL pendiente.
+      try {
+        await ctx.db.execute(sql`UPDATE tandas SET importance = ${args.importance} WHERE id = ${args.id}`);
+      } catch { return { ok: true, saved: false } as const; }
+      ctx.invalidateQueries(); return { ok: true, saved: true } as const;
     },
   }),
 

@@ -208,6 +208,18 @@ export function pickPinnedFund<T extends FundLike>(funds: T[]): T | null {
   return [...pinned].sort((a, b) => fundPct(b) - fundPct(a) || a.id - b.id)[0] ?? null;
 }
 
+// Importancia de tandas (decisión de Heriberto 2026-12-02: «Con importancia
+// como las metas»): mismo orden que la lista de fondos (#41) y mismo pin
+// que el fondo ★5 — la primera ★5 en orden se fija arriba de Inicio.
+export type TandaLike = { id: number; name: string; importance?: number; startDate: string };
+export function sortTandasByImportance<T extends TandaLike>(tandas: T[]): T[] {
+  return [...tandas].sort((a, b) => (b.importance ?? 3) - (a.importance ?? 3) || a.startDate.localeCompare(b.startDate) || a.id - b.id);
+}
+export function pickPinnedTanda<T extends TandaLike>(tandas: T[]): T | null {
+  const five = sortTandasByImportance(tandas).filter((t) => (t.importance ?? 3) === 5);
+  return five.length > 0 ? five[0] ?? null : null;
+}
+
 // ---- Frecuencia del aporte al fondo (2026-11-21) ----
 // Las filas Por día / Por semana / Por mes del plan son un selector: la
 // frecuencia elegida cambia el botón de aportar y el cálculo de lo
