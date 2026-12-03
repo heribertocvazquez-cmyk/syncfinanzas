@@ -32,11 +32,45 @@ export type TandaPerms = {
   isOwn: (participantId: number) => boolean;
 };
 export type TandaInviteSend = { emailSent: boolean; emailConfigured: boolean; inviteUrl: string };
+export type TandaProofItem = {
+  file: File | null; preview: string; detail: ReceiptRead | null; error: string;
+};
 export type TandaProofReview = {
   tandaId: number; participantId: number; participantName: string; quincenaIndex: number;
-  file: File; preview: string; detail: ReceiptRead | null; paidDate: string;
-  busy: boolean; error: string; notice: string; dateCheck: ReceiptDateCheck | null;
+  items: TandaProofItem[]; paidDate: string;
+  busy: boolean; notice: string; dateCheck: ReceiptDateCheck | null;
 };
+
+// Comprobantes de un pago (hasta 3 fotos): la suma de los importes leídos
+// de cada foto es lo que se compara con el monto de la tanda; si alguna
+// foto no se leyó, la suma queda desconocida (null) y aplica el camino de
+// siempre (confirmar con las fotos, verifica el organizador).
+export function tandaProofReadAmounts(items: TandaProofItem[]): (number | null)[] {
+  return items.map((it) => (it.detail && typeof it.detail.total === "number" && it.detail.total > 0 ? it.detail.total : null));
+}
+export function tandaProofSumOf(amounts: (number | null)[]): number | null {
+  if (amounts.length === 0 || amounts.some((a) => a == null)) return null;
+  let sum = 0;
+  for (const a of amounts) sum += a ?? 0;
+  return Math.round(sum * 100) / 100;
+}
+export function tandaProofSum(items: TandaProofItem[]): number | null {
+  return tandaProofSumOf(tandaProofReadAmounts(items));
+}
+// Fotos de un pago ya guardado: las nuevas (proofUrls/proofAmounts) o la
+// única de antes (proofUrl/proofAmount). Las pruebas de render viejas
+// construyen pagos sin los campos nuevos; sin este repliegue, el barrido
+// las rompería.
+export function proofUrlsOf(pay: { proofUrls?: string[]; proofUrl?: string | null } | null | undefined): string[] {
+  if (!pay) return [];
+  if (Array.isArray(pay.proofUrls)) return pay.proofUrls;
+  return pay.proofUrl ? [pay.proofUrl] : [];
+}
+export function proofAmountsOf(pay: { proofAmounts?: (number | null)[]; proofAmount?: number | null; proofUrl?: string | null } | null | undefined): (number | null)[] {
+  if (!pay) return [];
+  if (Array.isArray(pay.proofAmounts)) return pay.proofAmounts;
+  return pay.proofAmount != null ? [pay.proofAmount] : (pay.proofUrl ? [null] : []);
+}
 export type TandaMutation<V> = {
   mutate: (v: V, opts?: { onSuccess?: () => void }) => void;
   isPending: boolean;
@@ -74,7 +108,7 @@ export type TandaDetailDeps = {
   copyLink: (url: string) => void;
   tandaInviteMessage: (url: string, tandaName: string) => string;
   setReceiptView: (url: string | null) => void;
-  pickTandaProof: (v: { tandaId: number; participantId: number; participantName: string; quincenaIndex: number; file: File }) => void;
+  pickTandaProof: (v: { tandaId: number; participantId: number; participantName: string; quincenaIndex: number; files: File[] }) => void;
   confirmTandaProof: () => void;
   delTanda: TandaMutation<number>;
   drawTanda: TandaMutation<{ id: number; mode: "random" | "weighted" }>;
@@ -102,7 +136,7 @@ export type TandaDetailDeps = {
   resendInv: TandaMutation<{ kind: "tanda"; invitationId: number; tandaId: number }>;
   cancelTandaInv: TandaMutation<number>;
   confirmDelivery: TandaMutation<{ tandaId: number; quincenaIndex: number; receiverId: number | null; by: "organizador" | "receptor" }>;
-  uploadProof: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; file: File; paidDate: string }>;
+  uploadProof: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; files: File[]; paidDate: string; readAmounts: (number | null)[] }>;
   remindPay: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   createMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   checkMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; orderId: string }>;
@@ -196,7 +230,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
         <p className="text-sm font-bold text-[var(--gold-text)]">{payLine}</p>
         <p className="text-sm font-bold text-[var(--blue-ink)]">{recLine}</p>
         {(()=>{ const myId=p.myParticipantId; if(myId==null||!nextPay) return null; const myPay=td.payments.find(x=>x.participantId===myId&&x.quincenaIndex===nextPay.index); if(myPay?.status==="paid") return null; const me=td.participants.find(x=>x.id===myId); return (
-          <label className={btnPrimary+" mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su pago del periodo ${nextPay.index+1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" className="hidden" aria-label={`Archivo del comprobante de su pago del periodo ${nextPay.index+1}`} onChange={e=>{ const f=e.target.files?.[0]; if(f) void pickTandaProof({tandaId:td.id,participantId:myId,participantName:me?.name||"Participante",quincenaIndex:nextPay.index,file:f}); e.target.value=""; }} /></label>
+          <label className={btnPrimary+" mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su pago del periodo ${nextPay.index+1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su pago del periodo ${nextPay.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:myId,participantName:me?.name||"Participante",quincenaIndex:nextPay.index,files:fs}); e.target.value=""; }} /></label>
         ); })()}
       </div>
       <div className="grid grid-cols-7 gap-1 mt-2">
@@ -264,6 +298,12 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: 
   uploadProof: { isPending: boolean; error: Error | null };
   confirm: () => void;
 }) {
+  // La revisión de antes traía una sola foto en file/preview/detail/error;
+  // la de ahora trae items[]. Sin items (pruebas de render viejas), se
+  // arma uno solo con los campos viejos para que el panel no se rompa.
+  const legacy = review as unknown as { items?: TandaProofItem[]; file?: File | null; preview?: string; detail?: ReceiptRead | null; error?: string };
+  const items: TandaProofItem[] = Array.isArray(legacy.items) ? legacy.items : [{ file: legacy.file ?? null, preview: legacy.preview ?? "", detail: legacy.detail ?? null, error: legacy.error ?? "" }];
+  const sum = tandaProofSum(items);
   // El título del panel («Revisar comprobante · nombre · Periodo n ·
   // fecha») lo lleva la tarjeta plegable que lo envuelve; aquí solo
   // queda el contenido de la revisión.
@@ -292,12 +332,17 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: 
   };
   return (
     <div className="border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2">
-      <div className="flex items-center gap-2">
-        <img src={review.preview} alt="Foto del comprobante del depósito" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" />
-        <p className="text-sm">Pago de la tanda: <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
-      </div>
+      {items.map((item, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <img src={item.preview} alt={`Foto del comprobante ${items.length > 1 ? `${i + 1} ` : ""}del depósito`} className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" />
+          <div className="text-sm">
+            {items.length > 1 && <p className="font-bold">Comprobante {i + 1}</p>}
+            <p>Pago de la tanda: <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
+            {item.detail ? null : item.error ? <p className="text-xs text-[var(--red)]">{item.error}</p> : <p className="text-xs text-[var(--dim)]">Leyendo el comprobante en su dispositivo…</p>}
+          </div>
+        </div>
+      ))}
       {review.busy && <p className="text-xs text-[var(--dim)]">Leyendo el comprobante en su dispositivo…</p>}
-      {review.error && <p className="text-xs text-[var(--red)]">{review.error}</p>}
       {review.notice && <p className="text-xs text-[var(--green)]">{review.notice}</p>}
       {review.dateCheck && <div className="border border-[var(--red)] rounded-xl p-3 bg-[var(--surface2)]">
         <p className="text-sm font-bold">Confirme la fecha de origen del pago</p>
@@ -308,13 +353,14 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm }: 
           <button type="button" aria-label="Usar la fecha de hoy" className={btnGhost+" flex-1"} onClick={()=>setReview(r=>r?{...r,paidDate:todayISO(),dateCheck:null}:r)}>Usar hoy</button>
         </div>
       </div>}
-      {review.detail && <>
-        <div className="flex justify-between gap-2 text-sm"><span className="text-[var(--dim)]">Importe leído</span><b className="whitespace-nowrap">{money2(review.detail.total ?? 0)}</b></div>
-        {review.detail.total != null && Math.abs(review.detail.total - td.amountPerQuincena) > 0.51
-          ? <p className="text-xs font-bold text-[var(--red)]">El importe leído no coincide con el pago de la tanda ({money(td.amountPerQuincena)}). Revise antes de confirmar.</p>
-          : <p className="text-xs text-[var(--green)]">El importe leído coincide con el pago de la tanda.</p>}
-        <OcrDetail detail={review.detail} />
-      </>}
+      {items.map((item, i) => item.detail ? (
+        <div key={i} className="flex justify-between gap-2 text-sm"><span className="text-[var(--dim)]">Importe leído</span><b className="whitespace-nowrap">{money2(item.detail.total ?? 0)}</b></div>
+      ) : null)}
+      {items.length > 1 && sum != null && <div className="flex justify-between gap-2 text-sm"><span className="text-[var(--dim)]">Suma de los comprobantes</span><b className="whitespace-nowrap">{money2(sum)}</b></div>}
+      {sum != null && (Math.abs(sum - td.amountPerQuincena) > 0.51
+        ? <p className="text-xs font-bold text-[var(--red)]">{items.length > 1 ? "La suma de los comprobantes" : "El importe leído"} no coincide con el pago de la tanda ({money(td.amountPerQuincena)}). Revise antes de confirmar.</p>
+        : <p className="text-xs text-[var(--green)]">{items.length > 1 ? "La suma de los comprobantes coincide con el pago de la tanda." : "El importe leído coincide con el pago de la tanda."}</p>)}
+      {items.map((item, i) => item.detail ? <OcrDetail key={i} detail={item.detail} /> : null)}
       <div><Label htmlFor="tanda-proof-date">Fecha del pago</Label><input id="tanda-proof-date" name="paidDate" aria-label="Fecha del pago de tanda" type="text" inputMode="numeric" autoComplete="off" placeholder="dd/mm/aaaa" required className={inputCls} value={dateText} onChange={e=>onDateChange(e.target.value)} onBlur={onDateBlur} /></div>
       <div className="flex gap-2">
         <button type="button" className={btnPrimary+" flex-1"} disabled={uploadProof.isPending || review.busy || !!review.dateCheck} onClick={confirm}>{uploadProof.isPending?"Guardando…":"Confirmar pago"}</button>
@@ -391,7 +437,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
       {nextPay && myNextPay?.status !== "paid" && (
         <div className="mt-2">
           <p className="text-sm">Su próximo pago: <b>{fmtDate(nextPay.date)}</b> · <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
-          <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const f = e.target.files?.[0]; if (f) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, file: f }); e.target.value = ""; }} /></label>
+          <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const fs = Array.from(e.target.files ?? []).slice(0, 3); if (fs.length > 0) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, files: fs }); e.target.value = ""; }} /></label>
         </div>
       )}
       {arrived && myEntry && myIdx != null && (
@@ -533,14 +579,16 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           <div className="space-y-1.5 mt-2">
             {meetingItems.length===0 && <p className="text-sm text-[var(--dim)]">Aún no hay participantes en esta ronda.</p>}
             {meetingItems.map(it=>{
+              const itUrls = proofUrlsOf(it);
+              const itSum = tandaProofSumOf(proofAmountsOf(it));
               return (
               <div key={it.participantId} className="flex flex-wrap items-center gap-2 bg-[var(--surface)] border border-[var(--border)] rounded-2xl px-3 py-2">
-                <span className="text-sm flex-1 min-w-[120px]"><b>{it.name}</b> <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${it.status==="paid"?(it.verified===1?"bg-green-100 text-green-900":"bg-amber-100 text-amber-900"):it.status==="late"?"bg-red-100 text-red-900":"bg-amber-100 text-amber-900"}`}>{it.status==="paid"?(it.verified===1?"Pagado":"En revisión"):it.status==="late"?"Atrasado":"Pendiente"}</span>{it.paidDate && <span className="text-xs text-[var(--dim)]"> · pagó el {fmtDate(it.paidDate)}</span>}{it.verified===1 && <button type="button" aria-label={`Ver comprobante verificado de ${it.name} en la ronda ${td.attendance.index+1}`} className="text-xs text-[var(--green)] underline font-bold" onClick={()=>openVerifiedCard(it.participantId, it.name, td.attendance.index)}> · Verificado</button>}{it.fineAmount>0 && <span className="text-xs text-[var(--red)]"> · Multa {money(it.fineAmount)}</span>}{it.status==="paid" && it.proofAmount!=null && <span className="text-xs text-[var(--dim)]"> · Comprobante {money2(it.proofAmount)} · Tanda {money(td.amountPerQuincena)}{Math.abs(it.proofAmount-td.amountPerQuincena)>0.51?" · No coincide":""}</span>}</span>
+                <span className="text-sm flex-1 min-w-[120px]"><b>{it.name}</b> <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${it.status==="paid"?(it.verified===1?"bg-green-100 text-green-900":"bg-amber-100 text-amber-900"):it.status==="late"?"bg-red-100 text-red-900":"bg-amber-100 text-amber-900"}`}>{it.status==="paid"?(it.verified===1?"Pagado":"En revisión"):it.status==="late"?"Atrasado":"Pendiente"}</span>{it.paidDate && <span className="text-xs text-[var(--dim)]"> · pagó el {fmtDate(it.paidDate)}</span>}{it.verified===1 && <button type="button" aria-label={`Ver comprobante verificado de ${it.name} en la ronda ${td.attendance.index+1}`} className="text-xs text-[var(--green)] underline font-bold" onClick={()=>openVerifiedCard(it.participantId, it.name, td.attendance.index)}> · Verificado</button>}{it.fineAmount>0 && <span className="text-xs text-[var(--red)]"> · Multa {money(it.fineAmount)}</span>}{it.status==="paid" && itSum!=null && <span className="text-xs text-[var(--dim)]"> · Comprobante {money2(itSum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(itSum-td.amountPerQuincena)>0.51?" · No coincide":""}{itUrls.length>1?` · ${itUrls.length} fotos`:""}</span>}</span>
                 <span className="flex flex-wrap gap-1">
                   {it.status==="pending" && p.canTreasury && <button aria-label={`Marcar atrasado a ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setPay.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,status:"late"})}>Marcar atrasado</button>}
                   {it.status==="late" && td.kind==="compartamos" && td.fineAmount>0 && p.canTreasury && <button aria-label={`Aplicar multa a ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>addFine.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,reason:"retardo"})}>Aplicar multa {money(td.fineAmount)}</button>}
                   {it.status==="paid" && it.verified!==1 && p.canVerify && <button aria-label={`Verificar pago de ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--green)] text-[var(--bg)] rounded-full px-2 py-1 text-xs font-bold" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,verified:true})}>Verificar pago</button>}
-                  {it.proofUrl && <button aria-label={`Ver comprobante de ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setReceiptView(it.proofUrl)}>Ver comprobante</button>}
+                  {itUrls.map((u, i) => <button key={i} aria-label={`Ver comprobante${itUrls.length > 1 ? ` ${i + 1}` : ""} de ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setReceiptView(u)}>Ver comprobante</button>)}
                 </span>
               </div>
               );
@@ -785,13 +833,15 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                   const pay = td.payments.find(x=>x.participantId===pt.id&&x.quincenaIndex===c.index);
                   const paid = pay?.status==="paid";
                   const verified = paid && pay?.verified===1;
+                  const payUrls = proofUrlsOf(pay);
+                  const paySum = tandaProofSumOf(proofAmountsOf(pay));
                   return (
                     <span key={pt.id} className={`rounded-2xl px-3 py-2 text-xs font-semibold ${verified?"bg-green-100 text-green-900":paid?"bg-amber-100 text-amber-900":"bg-[var(--surface2)]"}`}>
                       {verified ? <button type="button" aria-label={`Ver comprobante verificado de ${pt.name} periodo ${c.index+1}`} className="block text-left underline font-bold" onClick={()=>openVerifiedCard(pt.id, pt.name, c.index)}>{pt.name}: Pago verificado{pay?.paidDate?` · pagó el ${fmtDate(pay.paidDate)}`:""}</button> : <span className="block">{pt.name}: {paid?`En revisión${pay?.proofUrl?" (con comprobante)":" (sin comprobante)"}${pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}`:"Pendiente"}</span>}
-                      {paid && pay?.proofUrl && pay.proofAmount != null && <span className="block">Comprobante {money2(pay.proofAmount)} · Tanda {money(td.amountPerQuincena)}{Math.abs(pay.proofAmount-td.amountPerQuincena)>0.51?" · No coincide con el monto":" · Coincide con el monto"}</span>}
+                      {paid && payUrls.length > 0 && paySum != null && <span className="block">Comprobante {money2(paySum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(paySum-td.amountPerQuincena)>0.51?" · No coincide con el monto":" · Coincide con el monto"}{payUrls.length>1?` · ${payUrls.length} fotos`:""}</span>}
                       <span className="flex flex-wrap gap-1 mt-1.5">
-                        {pay?.proofUrl && <span className="flex items-center gap-1"><img loading="lazy" decoding="async" src={pay.proofUrl} alt={`Comprobante de pago de ${pt.name} periodo ${c.index+1}`} className="w-8 h-8 object-cover rounded-md border border-[var(--border)]" /><button aria-label={`Ver comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>setReceiptView(pay.proofUrl)}>Ver comprobante</button></span>}
-                        {(p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const f=e.target.files?.[0]; if(f) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,file:f}); e.target.value=""; }} /></label>}
+                        {payUrls.map((u, i) => <span key={i} className="flex items-center gap-1"><img loading="lazy" decoding="async" src={u} alt={`Comprobante de pago de ${pt.name} periodo ${c.index+1}`} className="w-8 h-8 object-cover rounded-md border border-[var(--border)]" /><button aria-label={`Ver comprobante${payUrls.length > 1 ? ` ${i + 1}` : ""} de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>setReceiptView(u)}>Ver comprobante</button></span>)}
+                        {(p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,files:fs}); e.target.value=""; }} /></label>}
                         {!paid && (()=>{ const orderId=mpOrders[mpOrderKey(td.id,c.index)] || pay?.mpOrderId || null; if(orderId){ return (<>{p.canTreasury && <button aria-label={`Verificar pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={checkMpOrder.isPending} onClick={()=>checkMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,orderId})}>{checkMpOrder.isPending?"Verificando…":"Verificar en Mercado Pago"}</button>}{p.isOwn(pt.id) && <button aria-label={`Cancelar el pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>mpClearOrder(td.id,c.index)}>Cancelar</button>}<span className="text-[var(--dim)]">Pago abierto en Mercado Pago (PRUEBA).</span></>); } if(!p.isOwn(pt.id)) return null; return (<><button aria-label={`Pagar con Mercado Pago el periodo ${c.index+1} de ${pt.name} en ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={createMpOrder.isPending} onClick={()=>createMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{createMpOrder.isPending?"Abriendo pago…":"Pagar con Mercado Pago · PRUEBA"}</button><span className="text-[var(--dim)]">PRUEBA: pague con una cuenta compradora de prueba de Mercado Pago, no con su cuenta real.</span></>); })()}
                         {paid && !verified && p.canVerify && <button aria-label={`Verificar y confirmar el pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--green)] text-[var(--bg)] rounded-full px-2 py-1 font-bold" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:true})}>Verificar pago</button>}
                         {verified && p.canVerify && <button aria-label={`Retirar la verificación del pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:false})}>Retirar verificación</button>}
@@ -851,7 +901,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         {rateOrg.error && <p className="text-sm text-[var(--red)] mt-1">{String(rateOrg.error)}</p>}
         {td.ratings.length>0 && <div className="mt-2 space-y-1">{td.ratings.map(r=><p key={r.id} className="text-sm"><Stars value={r.stars} size="text-sm" /> <b>{r.raterName}</b>{r.comment?` — “${r.comment}”`:""}</p>)}</div>}
       </CollapsibleCard>
-      {verifiedCard && (()=>{ const pay = td.payments.find(x=>x.participantId===verifiedCard.participantId && x.quincenaIndex===verifiedCard.quincenaIndex); if (!pay || pay.verified!==1) return null; return <ComprobanteVerificado data={{ tandaName: td.name, participantName: verifiedCard.participantName, quincenaIndex: verifiedCard.quincenaIndex, amountPerQuincena: td.amountPerQuincena, paidDate: pay.paidDate ?? null, reference: pay.reference, verifiedByName: pay.verifiedByName ?? null, verifiedAt: pay.verifiedAt ?? null, proofUrl: pay.proofUrl ?? null, proofAmount: pay.proofAmount ?? null }} onClose={()=>setVerifiedCard(null)} onViewPhoto={(url)=>setReceiptView(url)} />; })()}
+      {verifiedCard && (()=>{ const pay = td.payments.find(x=>x.participantId===verifiedCard.participantId && x.quincenaIndex===verifiedCard.quincenaIndex); if (!pay || pay.verified!==1) return null; return <ComprobanteVerificado data={{ tandaName: td.name, participantName: verifiedCard.participantName, quincenaIndex: verifiedCard.quincenaIndex, amountPerQuincena: td.amountPerQuincena, paidDate: pay.paidDate ?? null, reference: pay.reference, verifiedByName: pay.verifiedByName ?? null, verifiedAt: pay.verifiedAt ?? null, proofUrl: pay.proofUrl ?? null, proofUrls: proofUrlsOf(pay), proofAmount: pay.proofAmount ?? null, proofAmounts: proofAmountsOf(pay) }} onClose={()=>setVerifiedCard(null)} onViewPhoto={(url)=>setReceiptView(url)} />; })()}
     </div>
   );
 }

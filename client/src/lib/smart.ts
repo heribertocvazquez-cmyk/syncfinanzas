@@ -137,11 +137,22 @@ function amountAfterLabel(line: string): number | null {
 // Línea que es solo un importe («$100.00», «100.00 MXN»): en un SPEI de
 // dos columnas el valor queda solo en su línea. Sin decimales no cuenta
 // (un folio, una fecha o una cuenta no es un importe) y cero no cuenta.
+// Excepción: un entero SIN decimales sí cuenta cuando la línea trae
+// signo $ o código de moneda («$ 1 MXN», «$ 1,000»): en un comprobante
+// de transferencia el importe va así, sin decimales y sin etiqueta, y
+// un folio o una CLABE no llevan $ ni moneda. La coma es de miles
+// cuando la siguen exactamente 3 dígitos («1,000» → 1000) y decimal
+// europeo cuando la siguen 1-2 («201,50» → 201.5); antes «1,000» se
+// leía como 1 porque la coma se trataba siempre como decimal.
 function bareAmount(line: string): number | null {
-  const m = /^\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{2}|\d+\.\d{1,2})\s*(mxn|pesos)?\.?$/i.exec(line.trim());
+  const m = /^(\$)?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*(mxn|pesos)?\.?$/i.exec(line.trim());
   if (!m) return null;
-  const raw = m[1]!;
-  const v = raw.includes(".") ? Number(raw.replace(/,/g, "")) : Number(raw.replace(",", "."));
+  const raw = m[2]!;
+  const isInteger = !/\.\d{1,2}$/.test(raw) && !/,\d{1,2}$/.test(raw);
+  if (isInteger && !m[1] && !m[3]) return null;
+  const v = raw.includes(".") ? Number(raw.replace(/,/g, ""))
+    : /,\d{3}$/.test(raw) ? Number(raw.replace(/,/g, ""))
+    : Number(raw.replace(",", "."));
   return Number.isFinite(v) && v > 0 && v < 1000000 ? v : null;
 }
 
@@ -369,7 +380,7 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     candidates.push(`${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
   };
   const dateRe = /(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4}|\d{2})\b/;
-  const dateReEs = /(\d{1,2})\s*(?:de\s*)?(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)[a-z]*\.?\s*(?:de\s*)?(\d{4}|\d{2})/i;
+  const dateReEs = /(\d{1,2})[\s/]*(?:de[\s/]*)?(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)[a-z]*\.?[\s/]*(?:de[\s/]*)?(\d{4}|\d{2})/i;
   for (const l of lines) {
     const m = dateRe.exec(l);
     if (m) {

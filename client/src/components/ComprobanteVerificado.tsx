@@ -21,7 +21,9 @@ export type ComprobanteVerificadoData = {
   verifiedByName: string | null;
   verifiedAt: string | null;
   proofUrl: string | null;
+  proofUrls?: string[];
   proofAmount: number | null;
+  proofAmounts?: (number | null)[];
 };
 
 export function ComprobanteVerificado({ data, onClose, onViewPhoto }: {
@@ -35,7 +37,13 @@ export function ComprobanteVerificado({ data, onClose, onViewPhoto }: {
   const verifiedBy = data.verifiedByName ?? "No registrado";
   const verifiedAt = data.verifiedAt ?? data.paidDate;
   const shortRef = data.reference.slice(-4);
-  const mismatch = data.proofAmount != null && Math.abs(data.proofAmount - data.amountPerQuincena) > 0.51;
+  // Hasta 3 fotos por pago (2026-12-02): las nuevas (proofUrls/proofAmounts)
+  // o la única de antes (proofUrl/proofAmount). La suma es lo que se compara
+  // con el monto de la tanda; si alguna foto no se leyó, no hay suma.
+  const urls = data.proofUrls ?? (data.proofUrl ? [data.proofUrl] : []);
+  const amounts = data.proofAmounts ?? (data.proofAmount != null ? [data.proofAmount] : (data.proofUrl ? [null] : []));
+  const sum = amounts.length > 0 && amounts.every((a) => a != null) ? Math.round(amounts.reduce((s, a) => s + (a ?? 0), 0) * 100) / 100 : null;
+  const mismatch = sum != null && Math.abs(sum - data.amountPerQuincena) > 0.51;
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={`Comprobante verificado de ${data.participantName}`}>
       <div className="bg-[var(--surface)] text-[var(--text)] rounded-2xl w-full max-w-md p-4 sm:p-5 space-y-3 border-2 border-dashed border-[var(--gold)]">
@@ -53,13 +61,14 @@ export function ComprobanteVerificado({ data, onClose, onViewPhoto }: {
           <p className="flex justify-between gap-2"><span className="text-[var(--dim)]">Verificado por:</span><b>{verifiedBy}</b></p>
           <p className="flex justify-between gap-2"><span className="text-[var(--dim)]">Verificado el:</span><b>{verifiedAt ? fmtDate(verifiedAt) : "—"}</b></p>
         </div>
-        {mismatch && <p className="text-xs font-bold text-[var(--red)]">Comprobante {money2(data.proofAmount ?? 0)} · No coincide con el monto</p>}
+        {mismatch && <p className="text-xs font-bold text-[var(--red)]">Comprobante {money2(sum ?? 0)}{urls.length > 1 ? ` · ${urls.length} fotos` : ""} · No coincide con el monto</p>}
+        {sum != null && !mismatch && urls.length > 1 && <p className="text-xs font-bold text-[var(--green)]">Comprobante {money2(sum)} · {urls.length} fotos · Coincide con el monto</p>}
         <div className="flex items-center gap-3">
-          {data.proofUrl && (
-            <button type="button" aria-label={`Ampliar la foto del comprobante de ${data.participantName}`} onClick={() => onViewPhoto(data.proofUrl!)} className="shrink-0">
-              <img loading="lazy" decoding="async" src={data.proofUrl} alt={`Foto del comprobante de ${data.participantName}`} className="w-16 h-16 object-cover rounded-xl border border-[var(--border)]" />
+          {urls.map((u, i) => (
+            <button key={i} type="button" aria-label={`Ampliar la foto${urls.length > 1 ? ` ${i + 1}` : ""} del comprobante de ${data.participantName}`} onClick={() => onViewPhoto(u)} className="shrink-0">
+              <img loading="lazy" decoding="async" src={u} alt={`Foto${urls.length > 1 ? ` ${i + 1}` : ""} del comprobante de ${data.participantName}`} className="w-16 h-16 object-cover rounded-xl border border-[var(--border)]" />
             </button>
-          )}
+          ))}
           <div className="flex-1">
             <div className="mx-auto w-20 h-20 rounded-full border-2 border-[var(--accent)] text-[var(--accent)] flex flex-col items-center justify-center">
               <span className="text-[9px] font-bold tracking-wide">VERIFICADO</span>
@@ -68,9 +77,9 @@ export function ComprobanteVerificado({ data, onClose, onViewPhoto }: {
             </div>
           </div>
         </div>
-        {data.proofUrl && (
+        {urls.length > 0 && (
           <>
-            <button type="button" aria-label={`Ver comprobante de ${data.participantName}`} className={btnGhost} onClick={() => onViewPhoto(data.proofUrl!)}>Ver comprobante</button>
+            {urls.map((u, i) => <button key={i} type="button" aria-label={`Ver comprobante${urls.length > 1 ? ` ${i + 1}` : ""} de ${data.participantName}`} className={btnGhost} onClick={() => onViewPhoto(u)}>Ver comprobante</button>)}
             <p className="text-xs text-[var(--dim)]">Toque la foto para ampliarla.</p>
           </>
         )}

@@ -46,6 +46,7 @@ import { InstallCard, InstallStepsDialog, shouldAutoShowInstallGuide } from "./c
 import { FeedbackReviewList } from "./components/FeedbackReview";
 import type { FeedbackState } from "./lib/feedback";
 import type { TandaDetailDeps, TandaInviteSend as InviteSend, TandaProofReview } from "./components/TandaDetail";
+import { tandaProofReadAmounts } from "./components/TandaDetail";
 import { DrawerMenu, type DrawerMenuSection } from "./components/DrawerMenu";
 import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components/QuickBar";
 import { DRAWER_GROUPS, orderDrawerTabs } from "./lib/drawerOrder";
@@ -1575,36 +1576,67 @@ export function App(){
   const setCard=useMutation({mutationFn:async(v:{id:number;cardLast4:string|null})=>await api.setParticipantCard(v),onSuccess:inv});
   const drawTanda=useMutation({mutationFn:async(v:{id:number;mode:"random"|"weighted"})=>await api.drawTanda({tandaId:v.id,mode:v.mode}),onSuccess:inv});
   const setPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;status:"paid"|"pending"|"late"})=>await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
-  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;file:File;paidDate?:string;readAmount?:number|null})=>{ let proof:{dataBase64:string;mimeType:string}; try{ const jpeg=await imageFileToJpeg(v.file); proof={dataBase64:jpeg.dataBase64,mimeType:jpeg.mimeType}; }catch{ proof=await fileToBase64(v.file); } return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmount ?? undefined,proof}); },onSuccess:inv});
-  // Revisión del comprobante de pago de tanda antes de guardar: se sube la
-  // foto del depósito, la lectura llena importe y fecha, y la persona revisa
-  // antes de confirmar. El importe leído se compara con el pago de la tanda;
-  // la fecha leída se guarda como fecha de pago (si no se lee, queda hoy).
-  // Nada se guarda sin revisar: el comprobante solo se sube al confirmar.
-  const [tandaProofReview,setTandaProofReview]=useState<TandaProofReview|null>(null);
-  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;file:File})=>{
-    const preview=URL.createObjectURL(v.file);
-    setTandaProofReview({...v,preview,detail:null,paidDate:todayISO(),busy:true,error:"",notice:"",dateCheck:null});
-    try{
-      const jpeg=await imageFileToJpeg(v.file);
-      const text=await readReceiptText(`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`);
-      const parsed=parseReceiptText(text);
-      if(parsed.total==null){ setTandaProofReview(r=>r?{...r,busy:false,error:"No se pudo leer el total del comprobante. Puede confirmar el pago con la foto; el organizador lo verifica."}:r); return; }
-      // La fecha leída solo se aplica si es verosímil (de este año y no
-      // futura). Si es de otro año o futura, queda la fecha de hoy y se
-      // pide confirmar la fecha de origen del pago antes de confirmar.
-      const st=parsed.date?checkReceiptDate(parsed.date,todayISO()):{status:"none" as const};
-      const dateCheck=parsed.date&&st.status!=="ok"?{readDate:parsed.date,reason:st.status==="future"?"future" as const:"other-year" as const}:null;
-      setTandaProofReview(r=>r?{...r,detail:parsed,paidDate:dateCheck?todayISO():(parsed.date||todayISO()),dateCheck,busy:false,notice:`Leído del comprobante${parsed.store?` · ${parsed.store}`:""}${parsed.date?` · ${fmtDate(parsed.date)}`:""}. Revise antes de confirmar.`}:r);
-    }catch(err){
-      const detail=err instanceof OcrError?err.detail:"";
-      setTandaProofReview(r=>r?{...r,busy:false,error:(err instanceof OcrError && err.code==="load" ? "No se pudo cargar el lector en este dispositivo. Puede confirmar el pago con la foto; el organizador lo verifica." : "No se pudo leer el comprobante en este dispositivo. Puede confirmar el pago con la foto; el organizador lo verifica.")+(detail?` Detalle: ${detail}`:"")}:r);
+  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[]})=>{
+    // La foto que se guarda es la comprimida (máx. 1600 px, JPEG 0,85,
+    // con imageFileToJpeg, la misma que usa el lector): una foto de 2–5 MB
+    // baja a ~200–400 KB. Si la compresión falla, se guarda la original.
+    const toProof=async(file:File)=>{ try{ const jpeg=await imageFileToJpeg(file); return {dataBase64:jpeg.dataBase64,mimeType:jpeg.mimeType}; }catch{ return await fileToBase64(file); } };
+    if(v.files.length===1){
+      // Una sola foto: el formato de antes (proof + readAmount), para que
+      // el flujo actual no cambie ni en el cable.
+      const proof=await toProof(v.files[0]!);
+      return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,proof});
     }
+    // Dos o tres fotos: la lista nueva; el servidor sube cada una, guarda
+    // el conjunto y compara la suma con el monto de la tanda.
+    const proofs:{dataBase64:string;mimeType:string;readAmount:number|null}[]=[];
+    for(let i=0;i<v.files.length;i++){ const p=await toProof(v.files[i]!); proofs.push({...p,readAmount:v.readAmounts?.[i] ?? null}); }
+    return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,proofs});
+  },onSuccess:inv});
+  // Revisión del comprobante de pago de tanda antes de guardar: se suben
+  // hasta 3 fotos del depósito, la lectura llena importe y fecha de cada
+  // una, y la persona revisa antes de confirmar. La SUMA de los importes
+  // leídos se compara con el pago de la tanda; la fecha leída se guarda
+  // como fecha de pago (si no se lee, queda hoy). Nada se guarda sin
+  // revisar: los comprobantes solo se suben al confirmar.
+  const [tandaProofReview,setTandaProofReview]=useState<TandaProofReview|null>(null);
+  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[]})=>{
+    const items=v.files.map((file)=>({file,preview:URL.createObjectURL(file),detail:null,error:""}));
+    setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null});
+    // OCR foto por foto, en orden: la fecha del pago sale de la primera
+    // foto con fecha legible (igual que antes con una sola foto).
+    let dateCheck: ReceiptDateCheck | null = null;
+    let paidDate = todayISO();
+    let dateTaken = false;
+    let firstDetail: ReceiptRead | null = null;
+    for(let i=0;i<items.length;i++){
+      try{
+        const jpeg=await imageFileToJpeg(items[i]!.file);
+        const text=await readReceiptText(`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`);
+        const parsed=parseReceiptText(text);
+        if(parsed.total==null){ setTandaProofReview(r=>r?{...r,items:r.items.map((it,j)=>j===i?{...it,error:"No se pudo leer el total del comprobante. Puede confirmar el pago con la foto; el organizador lo verifica."}:it)}:r); continue; }
+        // La fecha leída solo se aplica si es verosímil (de este año y no
+        // futura). Si es de otro año o futura, queda la fecha de hoy y se
+        // pide confirmar la fecha de origen del pago antes de confirmar.
+        if(!dateTaken && parsed.date){
+          dateTaken=true;
+          const st=checkReceiptDate(parsed.date,todayISO());
+          if(st.status!=="ok") dateCheck={readDate:parsed.date,reason:st.status==="future"?"future" as const:"other-year" as const};
+          else paidDate=parsed.date;
+        }
+        if(firstDetail==null) firstDetail=parsed;
+        setTandaProofReview(r=>r?{...r,items:r.items.map((it,j)=>j===i?{...it,detail:parsed,error:""}:it),paidDate,dateCheck}:r);
+      }catch(err){
+        const detail=err instanceof OcrError?err.detail:"";
+        setTandaProofReview(r=>r?{...r,items:r.items.map((it,j)=>j===i?{...it,error:(err instanceof OcrError && err.code==="load" ? "No se pudo cargar el lector en este dispositivo. Puede confirmar el pago con la foto; el organizador lo verifica." : "No se pudo leer el comprobante en este dispositivo. Puede confirmar el pago con la foto; el organizador lo verifica.")+(detail?` Detalle: ${detail}`:"")}:it)}:r);
+      }
+    }
+    setTandaProofReview(r=>r?{...r,busy:false,notice:firstDetail?`Leído del comprobante${firstDetail.store?` · ${firstDetail.store}`:""}${firstDetail.date?` · ${fmtDate(firstDetail.date)}`:""}. Revise antes de confirmar.`:""}:r);
   };
   const confirmTandaProof=()=>{
     const r=tandaProofReview; if(!r) return;
     if(r.dateCheck) return;
-    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,quincenaIndex:r.quincenaIndex,file:r.file,paidDate:r.paidDate,readAmount:r.detail?.total ?? null},{onSuccess:()=>{ setTandaProofReview(null); }});
+    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts:tandaProofReadAmounts(r.items)},{onSuccess:()=>{ setTandaProofReview(null); }});
   };
   const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const createTandaInv=useMutation({mutationFn:async(v:{tandaId:number})=>await api.createTandaInvitation({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,email:tInvEmail[v.tandaId]||"",invitedName:tInvName[v.tandaId]||undefined}),onSuccess:(r,v)=>{inv();setTInvResult(p=>({...p,[v.tandaId]:{emailSent:r.emailSent,emailConfigured:r.emailConfigured,inviteUrl:r.inviteUrl}}));setTInvEmail(p=>({...p,[v.tandaId]:""}));setTInvName(p=>({...p,[v.tandaId]:""}));}});
