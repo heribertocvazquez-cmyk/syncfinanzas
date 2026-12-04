@@ -12,7 +12,7 @@
 // NAVIDAD 2026 (revertir en enero, ver REVERTIR-NAVIDAD-2026.md): capa
 // de nebulosa dorada/verde (.sf-nebula-xmas), copos de nieve dibujados
 // (SVG geométrico de 6 brazos, sin emojis), la marca sin loseta
-// (/syncfinanzas-mark.png, sin gorro) y «Feliz Navidad» en dorado.
+// (/syncfinanzas-mark.png, con gorro) y «Feliz Navidad» en dorado.
 const XMAS_FLAKES = [
   { left: "8%", size: 22, duration: "19s", delay: "-4s", opacity: 0.85 },
   { left: "86%", size: 18, duration: "23s", delay: "-11s", opacity: 0.7 },
@@ -54,7 +54,7 @@ export function LoadingSplash() {
         <XmasFlake key={i} {...f} />
       ))}
       <div className="relative z-10 flex flex-col items-center justify-center gap-4">
-        <img src="/syncfinanzas-mark.png" alt="SyncFinanzas" width={128} height={128} className="w-32 h-32" />
+        <img src="/syncfinanzas-mark.png" alt="SyncFinanzas" width={128} height={170} className="w-32 h-auto" />
         <div className="sf-xmas-rule" aria-hidden="true" />
         <p className="font-display text-3xl font-extrabold text-white leading-none">SyncFinanzas</p>
         <p className="text-sm font-semibold" style={{ color: "#00C2B5" }}>Finanzas del hogar</p>
