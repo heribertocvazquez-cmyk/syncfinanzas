@@ -203,7 +203,13 @@ export async function listUserCredentials(db: Db, userId: string): Promise<Passk
     ),
   );
   return rows.map((r) => ({
-    id: r.id,
+    // OJO: el id es bigint en la base (OID 20) y postgres.js NO lo
+    // convierte a número: su parser de `number` solo cubre 21/23/26/700/
+    // 701, así que el int8 llega como TEXTO ("2"). Sin este Number, la
+    // lista devuelve id texto, el cliente lo reenvía tal cual y
+    // revokePasskey (z.number()) lo rechaza con el 400 genérico vivo
+    // (errorId 8d312927). Igual que counter, que ya se coerciona abajo.
+    id: Number(r.id),
     userId: r.user_id,
     credentialId: r.credential_id,
     publicKey: r.public_key,
@@ -232,7 +238,8 @@ export async function getCredentialById(db: Db, credentialId: string): Promise<P
   const r = rows[0];
   if (!r) return null;
   return {
-    id: r.id,
+    // Mismo int8-como-texto que en listUserCredentials (ver arriba).
+    id: Number(r.id),
     userId: r.user_id,
     credentialId: r.credential_id,
     publicKey: r.public_key,
@@ -266,7 +273,8 @@ export async function storeCredential(
     ),
   );
   if (!inserted[0]) throw new Error("No se pudo guardar su llave de acceso. Inténtelo de nuevo.");
-  return inserted[0].id;
+  // El RETURNING id también es int8 y llega como texto (ver arriba).
+  return Number(inserted[0].id);
 }
 
 export async function updateCredentialCounter(db: Db, id: number, newCounter: number): Promise<void> {
