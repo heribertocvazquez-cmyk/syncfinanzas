@@ -232,6 +232,39 @@ input,select,textarea { font-size:16px; }
   border-radius: 28px; overflow: hidden;
   box-shadow: 0 18px 40px rgba(0, 0, 0, .55), 0 0 60px rgba(0, 194, 181, .18);
 }
+/* NAVIDAD 2026 (revertir en enero): acentos dorado/verde oscuro sobre la
+   nebulosa, copos de nieve dibujados (SVG geométrico, sin emojis) que
+   caen lento, y regla dorada bajo la marca. */
+.sf-nebula-xmas {
+  position: absolute; inset: -12%; pointer-events: none;
+  background:
+    radial-gradient(30% 24% at 22% 18%, rgba(20, 90, 60, .38), transparent 70%),
+    radial-gradient(26% 22% at 80% 30%, rgba(201, 162, 39, .22), transparent 70%),
+    radial-gradient(24% 20% at 55% 85%, rgba(20, 90, 60, .30), transparent 70%);
+  animation: sf-xmas-drift 32s ease-in-out infinite alternate;
+}
+@keyframes sf-xmas-drift {
+  from { transform: translate3d(2%, 1%, 0) scale(1.08); }
+  to { transform: translate3d(-3%, -2%, 0) scale(1); }
+}
+.sf-xmas-flake {
+  position: absolute; top: -48px; pointer-events: none; z-index: 1;
+  animation: sf-xmas-fall linear infinite;
+  will-change: transform, opacity;
+}
+.sf-xmas-flake svg { display: block; animation: sf-xmas-sway 5s ease-in-out infinite alternate; }
+@keyframes sf-xmas-fall {
+  from { transform: translateY(-10vh); opacity: 0; }
+  8% { opacity: .8; }
+  92% { opacity: .8; }
+  to { transform: translateY(112vh); opacity: 0; }
+}
+@keyframes sf-xmas-sway {
+  from { transform: translateX(-8px) rotate(-8deg); }
+  to { transform: translateX(8px) rotate(8deg); }
+}
+.sf-xmas-rule { width: 72px; height: 2px; background: #C9A227; border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .sf-nebula-a, .sf-nebula-b, .sf-nebula-c, .sf-stars, .sf-stars-b { animation: none; }
+  .sf-nebula-xmas, .sf-xmas-flake, .sf-xmas-flake svg { animation: none; }
 }
