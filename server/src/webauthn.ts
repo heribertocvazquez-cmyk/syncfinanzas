@@ -145,14 +145,20 @@ export async function issueChallenge(
 ): Promise<string> {
   const challenge = isoBase64URL.fromBuffer(await generateChallenge());
   const expiresAt = new Date(Date.now() + WEBAUTHN_CHALLENGE_TTL_MS);
+  // OJO: la fecha se pasa como TEXTO ISO, no como Date. Drizzle sustituye
+  // el serializador de postgres.js para timestamptz (OID 1184) por la
+  // identidad (driver.js: `transparentParser = (val) => val`), así que un
+  // Date en SQL crudo llega sin serializar al buffer y postgres.js lanza
+  // TypeError antes de tocar Postgres (defecto vivo a935989: opciones 400
+  // genérico). El texto ISO lo convierte Postgres a timestamptz.
   // Limpieza oportunista: los retos vencidos no se vuelven a usar.
   try {
-    await db.execute(sql`DELETE FROM webauthn_challenges WHERE expires_at < ${new Date()}`);
+    await db.execute(sql`DELETE FROM webauthn_challenges WHERE expires_at < ${new Date().toISOString()}`);
   } catch {
     // Si la tabla aún no existe, el INSERT de abajo lo dirá.
   }
   await db.execute(
-    sql`INSERT INTO webauthn_challenges (user_id, kind, challenge, expires_at) VALUES (${userId}, ${kind}, ${challenge}, ${expiresAt})`,
+    sql`INSERT INTO webauthn_challenges (user_id, kind, challenge, expires_at) VALUES (${userId}, ${kind}, ${challenge}, ${expiresAt.toISOString()})`,
   );
   return challenge;
 }
