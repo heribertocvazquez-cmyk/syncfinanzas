@@ -56,6 +56,7 @@ import { applicableBudget, HELP_FAQS, dynamicHelpFaqs, findHelpAnswer, frequentQ
 import { applyMovementChange, type MovementChange, type SavedMovement } from "./lib/optimisticOverview";
 import { api, fetchSession, signOut } from "./api";
 import { PdfViewer } from "./components/PdfViewer";
+import { PasskeySettings } from "./components/PasskeySettings";
 import guiaResumenPdf from "./assets/guia-resumen-registro.pdf";
 import guiaPlanificacionPdf from "./assets/guia-planificacion.pdf";
 import guiaDecisionesPdf from "./assets/guia-decisiones-patrimonio.pdf";
@@ -662,6 +663,11 @@ export function App(){
   // Aceptación de los documentos legales (la puerta ya la pidió al entrar;
   // aquí solo se muestra la fecha de aceptación en Documentos legales).
   const legalQuery=useQuery({queryKey:["legalAcceptance"],queryFn:()=>api.getLegalAcceptance({})});
+  // Llaves de acceso (passkeys): Face ID / huella en vez de contraseña.
+  // Si falta correr supabase/add-passkey-credentials.sql, tableMissing:true.
+  const passkeysQuery=useQuery({queryKey:["passkeys"],queryFn:()=>api.listPasskeys({})});
+  const [revokePasskeyId,setRevokePasskeyId]=useState<number|null>(null);
+  const revokePasskeyMut=useMutation({mutationFn:async(id:number)=>await api.revokePasskey({id}),onSuccess:()=>qc.invalidateQueries({queryKey:["passkeys"]}),onSettled:()=>setRevokePasskeyId(null)});
   const unreadCount=notifQuery.data?.unreadCount??0;
   // Avisos que se pintan en la campanilla: las opiniones de testers ya
   // revisadas no se listan, ni los avisos «Nuevo participante en la
@@ -4253,7 +4259,7 @@ export function App(){
             <CollapsibleCard
               toggleLabel="la seguridad de su información"
               title={<h3 className="font-display font-bold text-lg">Seguridad de su información</h3>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">7 puntos</p>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">8 puntos</p>}
               below={<button type="button" aria-label="Cerrar sesión en este dispositivo" className="rounded-full border px-3 py-2 text-sm font-bold mt-3" onClick={()=>{ void signOut().then(()=>window.location.reload()); }}>Cerrar sesión en este dispositivo</button>}
             >
               <ul className="list-disc ml-5 text-sm space-y-1.5 mt-2 text-[var(--dim)]">
@@ -4263,6 +4269,7 @@ export function App(){
                 <li>Límite de peticiones por minuto.</li>
                 <li>Sin claves en el código.</li>
                 <li>Bloqueo con PIN en este dispositivo (opcional).</li>
+                <li>Acceso con Face ID o huella en este dispositivo (opcional).</li>
                 <li>Cierre de sesión en este dispositivo.</li>
               </ul>
             </CollapsibleCard>
@@ -4296,6 +4303,21 @@ export function App(){
                 </div>
               )}
               {pinMsg && <p className="text-sm text-[var(--green)] mt-2">{pinMsg}</p>}
+            </CollapsibleCard>
+            <CollapsibleCard
+              toggleLabel="el acceso con Face ID / huella"
+              title={<h3 className="font-display font-bold text-lg">Acceso con Face ID / huella</h3>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">{passkeysQuery.data ? `${passkeysQuery.data.passkeys.length} ${passkeysQuery.data.passkeys.length===1?"llave":"llaves"}` : "Sin llaves"}</p>}
+            >
+              <PasskeySettings
+                passkeys={passkeysQuery.data?.passkeys ?? []}
+                loading={passkeysQuery.isPending}
+                loadError={passkeysQuery.isError}
+                tableMissing={passkeysQuery.data?.tableMissing ?? false}
+                revokingId={revokePasskeyId}
+                onRevoke={(id)=>{ setRevokePasskeyId(id); revokePasskeyMut.mutate(id); }}
+                onAdded={()=>qc.invalidateQueries({queryKey:["passkeys"]})}
+              />
             </CollapsibleCard>
           </section>
         )}

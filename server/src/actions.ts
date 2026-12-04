@@ -15,6 +15,16 @@ import { fmtDateEs, notifyTandaNoReadAuthorization, notifyTandaOrganizer, notify
 import { supabaseAdmin } from "./supabase.js";
 import { findHouseholdCodeToken, findHouseholdGenericToken, GENERIC_HOUSEHOLD_INVITE_TTL_DAYS, isHouseholdCodeToken, isHouseholdGenericToken, issueHouseholdCodeToken, issueInviteToken, inviteUrl, markToken, markTokensForInvitation, normalizeHouseholdCode, replaceHouseholdGenericTokens, resolveInviteToken, tokenIsUsable, type InviteKind } from "./invites.js";
 import { mailConfigured, sendInviteEmail } from "./mail.js";
+import type { RegistrationResponseJSON } from "@simplewebauthn/server";
+import {
+  buildRegistrationOptions,
+  checkCurrentPassword,
+  deleteCredential,
+  isMissingTableError,
+  listUserCredentials,
+  registrationResponseSchema,
+  verifyRegistration,
+} from "./webauthn.js";
 
 const vis = z.enum(["private", "shared"]);
 const okRes = z.object({ ok: z.literal(true), id: z.number().optional() });
@@ -3779,6 +3789,71 @@ export const Actions = {
     async handler(ctx) {
       const saved = await saveLegalAcceptance(ctx.db, ctx.user.id);
       return { ok: true as const, saved };
+    },
+  }),
+
+  // Acceso con llave de acceso (passkey / WebAuthn, 2026-12-03): Face ID
+  // o huella en vez de contraseña. La llave privada vive en el teléfono;
+  // el servidor guarda solo la llave pública, el id de la credencial y el
+  // contador. Sin hogar: el despachador las deja pasar solo con estar
+  // autenticado, como las legales. Sin el SQL
+  // (supabase/add-passkey-credentials.sql), las lecturas devuelven
+  // tableMissing y los registros saved:false, en vez de romper.
+  passkeyRegistrationOptions: defineAction({
+    description: "Registration options for a new passkey (Face ID / fingerprint). Returns tableMissing:true if supabase/add-passkey-credentials.sql hasn't been run yet.",
+    request: z.object({}),
+    response: z.object({ options: z.unknown(), tableMissing: z.boolean() }),
+    async handler(ctx) {
+      const { options, tableMissing } = await buildRegistrationOptions(ctx.db, ctx.user);
+      return { options, tableMissing };
+    },
+  }),
+  passkeyRegistrationVerify: defineAction({
+    description: "Verifies a passkey registration response and stores the public key. Requires the current password once. Returns saved:false if the SQL file hasn't been run yet.",
+    request: z.object({ response: registrationResponseSchema, deviceName: z.string().min(1).max(60), password: z.string().min(1) }),
+    response: z.object({ ok: z.literal(true), saved: z.boolean(), deviceName: z.string() }),
+    async handler(ctx, args) {
+      await rateLimitDb(`passkey-register:${ctx.user.id}`, 10, 60_000);
+      await checkCurrentPassword(ctx.db, ctx.user.email, args.password);
+      let result;
+      try {
+        result = await verifyRegistration(ctx.db, ctx.user, args.response as unknown as RegistrationResponseJSON, args.deviceName);
+      } catch (err) {
+        if (isMissingTableError(err)) return { ok: true as const, saved: false, deviceName: args.deviceName.trim() };
+        throw err;
+      }
+      return { ok: true as const, saved: true, deviceName: result.deviceName };
+    },
+  }),
+  listPasskeys: defineAction({
+    description: "Lists the signed-in user's registered passkeys (device name + registration date). Empty with tableMissing:true if the SQL file hasn't been run yet.",
+    request: z.object({}),
+    response: z.object({ passkeys: z.array(z.object({ id: z.number(), deviceName: z.string(), createdAt: z.string() })), tableMissing: z.boolean() }),
+    async handler(ctx) {
+      let rows;
+      try {
+        rows = await listUserCredentials(ctx.db, ctx.user.id);
+      } catch (err) {
+        if (isMissingTableError(err)) return { passkeys: [], tableMissing: true };
+        throw err;
+      }
+      return { passkeys: rows.map((r) => ({ id: r.id, deviceName: r.deviceName, createdAt: new Date(r.createdAt).toISOString() })), tableMissing: false };
+    },
+  }),
+  revokePasskey: defineAction({
+    description: "Deletes one of the signed-in user's registered passkeys.",
+    request: z.object({ id: z.number() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      let deleted;
+      try {
+        deleted = await deleteCredential(ctx.db, ctx.user.id, args.id);
+      } catch (err) {
+        if (isMissingTableError(err)) throw new Error("Falta correr supabase/add-passkey-credentials.sql en casa. La app sigue funcionando igual.");
+        throw err;
+      }
+      if (!deleted) throw new Error("No se encontró esa llave de acceso.");
+      return { ok: true as const };
     },
   }),
 

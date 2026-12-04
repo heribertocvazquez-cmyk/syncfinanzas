@@ -10,6 +10,12 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, initialRecoverySignal, parseRecoveryHash } from "../supabase";
 import { fetchSession } from "../api";
 import { WelcomeVidaFinanciera } from "./WelcomeVidaFinanciera";
+import {
+  loginWithPasskey,
+  passkeyErrorMessage,
+  passkeysSupported,
+  platformAuthenticatorAvailable,
+} from "../lib/passkeys";
 
 export function passwordChecks(password: string): { ok: boolean; message: string } {
   if (password.length < 12) return { ok: false, message: "Mínimo 12 caracteres." };
@@ -72,6 +78,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyError, setPasskeyError] = useState("");
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   // Bienvenida «Aquí empieza su vida financiera»: solo se muestra cuando
   // la cuenta se creó en ESTA sesión (el registro recién completado). El
@@ -260,6 +268,25 @@ export function AuthGate({ children }: { children: ReactNode }) {
   };
   const check = passwordChecks(password);
 
+  // Entrada con Face ID / huella: sin correo ni contraseña. La llave
+  // privada nunca sale del teléfono; si algo falla, la contraseña sigue
+  // siendo la entrada normal.
+  const loginPasskey = async () => {
+    setPasskeyError("");
+    setPasskeyBusy(true);
+    try {
+      if (!(await platformAuthenticatorAvailable())) {
+        throw new Error("Este dispositivo no tiene Face ID ni huella disponibles.");
+      }
+      await loginWithPasskey();
+      setSession(true);
+    } catch (err) {
+      setPasskeyError(passkeyErrorMessage(err));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
   return (
     <main className="min-h-screen flex items-start sm:items-center justify-center p-4 bg-[var(--bg)] text-[var(--text)]">
       <div className="w-full max-w-md bg-[var(--surface)] border border-[var(--border)] rounded-3xl p-6 mt-8 sm:mt-0">
@@ -359,6 +386,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
             {busy ? "Espere…" : titles[mode]}
           </button>
         </form>
+        {mode === "login" && passkeysSupported() && (
+          <div className="mt-4">
+            <div className="flex items-center gap-3 text-xs text-[var(--dim)]" aria-hidden="true">
+              <span className="flex-1 border-t border-[var(--border)]" />
+              <span>o entre sin contraseña</span>
+              <span className="flex-1 border-t border-[var(--border)]" />
+            </div>
+            <button
+              type="button"
+              disabled={busy || passkeyBusy}
+              onClick={() => void loginPasskey()}
+              className="mt-3 w-full rounded-full border px-5 py-3 font-bold disabled:opacity-50"
+            >
+              {passkeyBusy ? "Espere…" : "Entrar con Face ID / huella"}
+            </button>
+            {passkeyError && <p className="text-sm text-[var(--red)] mt-2" role="alert">{passkeyError}</p>}
+          </div>
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-4 text-sm">
           {mode === "login" && (
             <>
