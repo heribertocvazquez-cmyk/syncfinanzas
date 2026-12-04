@@ -2029,7 +2029,24 @@ export function App(){
   useEffect(()=>{ if(!persAccount && cashDefaultId) setPersAccount(cashDefaultId); },[persAccount, cashDefaultId]);
   // Al cambiar el mes que muestra el tablero, la lista de Inicio vuelve a mostrar solo los 5 más recientes.
   useEffect(()=>{ setShowAllHomeMovs(false); },[data?.summary?.currentMonth]);
-  if(q.isPending) return <LoadingSplash />;
+  // NAVIDAD 2026 (revertir en enero, ver REVERTIR-NAVIDAD-2026.md): el
+  // splash de entrada se ve mínimo 5 s para que el estilo navideño se
+  // aprecie, aunque la carga termine antes. La carga NO se frena: los
+  // datos siguen cargando en paralelo y el splash solo se queda en
+  // pantalla. Si la carga tarda más de 5 s, el splash se quita en
+  // cuanto termina (sin espera extra). El temporizador arranca la
+  // primera vez que la consulta está pendiente y no se reinicia en los
+  // cambios de mes: ahí el splash se quita al terminar la carga, como
+  // antes. Sin limpieza del temporizador: es de un solo disparo y en
+  // React 18+ el setState tras desmontar no hace nada.
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false);
+  const splashShownRef = useRef(false);
+  useEffect(() => {
+    if (!q.isPending || splashShownRef.current) return;
+    splashShownRef.current = true;
+    window.setTimeout(() => setSplashMinElapsed(true), 5000);
+  }, [q.isPending]);
+  if (q.isPending || !splashMinElapsed) return <LoadingSplash />;
   if(q.error) return <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-6"><div className="max-w-xl mx-auto">{renderTokenInviteBanner()}<p className="text-[var(--red)] mt-4">No se pudo cargar. {String(q.error)}</p><button className={btnPrimary+" mt-3"} onClick={()=>q.refetch()}>Reintentar</button></div></div>;
   if(!data) return null;
 
