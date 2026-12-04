@@ -6,9 +6,10 @@
 //    la ve ni la almacena.
 // Si la persona ya tiene sesión, muestra la aplicación. También gestiona
 // el restablecimiento de contraseña (enlace por correo) y el cierre de sesión.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase, initialRecoverySignal, parseRecoveryHash } from "../supabase";
 import { fetchSession } from "../api";
+import { useAutofillAutoSubmit } from "../lib/autofillLogin";
 import { WelcomeVidaFinanciera } from "./WelcomeVidaFinanciera";
 import {
   loginWithPasskey,
@@ -96,6 +97,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
       // Sin almacenamiento disponible: nada que anotar.
     }
   };
+
+  // Auto-envío tras autollenado (solo inicio de sesión): cuando el
+  // teléfono rellena correo y clave (Face ID), la app entra directa sin
+  // tocar «Iniciar sesión». Envía por el mismo camino del formulario
+  // (requestSubmit -> onSubmit); no toca el botón de passkeys.
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const autoSubmit = useAutofillAutoSubmit({
+    enabled: mode === "login",
+    busy,
+    submitForm: () => {
+      formRef.current?.requestSubmit();
+    },
+  });
 
   // La sesión vive en la cookie segura del servidor (punto 10): se
   // consulta a GET /api/session. El cliente ya no guarda el token en
@@ -330,7 +344,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           </div>
         )}
         <h2 className="font-display font-bold text-lg mt-5">{titles[mode]}</h2>
-        <form onSubmit={submit} className="mt-4 space-y-3">
+        <form ref={formRef} onSubmit={submit} className="mt-4 space-y-3 sf-autofill-login">
           {mode !== "recovery" && (
             <label className="block text-sm font-semibold">
               Correo electrónico
@@ -341,6 +355,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onAnimationStart={autoSubmit.handleAnimationStart("email")}
+                onInput={autoSubmit.handleInput("email")}
                 placeholder="usted@correo.com"
               />
             </label>
@@ -355,6 +371,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onAnimationStart={autoSubmit.handleAnimationStart("password")}
+                onInput={autoSubmit.handleInput("password")}
                 placeholder={mode === "recovery" ? "Escriba su contraseña nueva" : "Mínimo 12 caracteres"}
               />
             </label>

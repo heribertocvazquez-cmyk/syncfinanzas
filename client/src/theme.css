@@ -268,3 +268,21 @@ input,select,textarea { font-size:16px; }
   .sf-nebula-a, .sf-nebula-b, .sf-nebula-c, .sf-stars, .sf-stars-b { animation: none; }
   .sf-nebula-xmas, .sf-xmas-flake, .sf-xmas-flake svg { animation: none; }
 }
+/* AUTO-ENVÍO TRAS AUTOLLENADO (2026-12-04): el navegador avisa con
+   `animationstart` cuando rellena un campo (iOS: «Rellenar contraseña»
+   con Face ID; Chrome/Android igual). Las animaciones son vacías: no
+   cambian nada visual, solo existen para detectar el rellenado. La de
+   cancelación avisa cuando el campo deja de estar autollenado (la
+   persona borra o edita el valor). Solo se aplica al formulario de
+   acceso (`.sf-autofill-login`), no a toda la app. No va en el bloque
+   de `prefers-reduced-motion`: es funcional, no decorativa, y no se ve. */
+@keyframes sf-autofill-start { from { } to { } }
+@keyframes sf-autofill-cancel { from { } to { } }
+.sf-autofill-login input:-webkit-autofill {
+  animation-name: sf-autofill-start;
+  animation-duration: 0.01s;
+}
+.sf-autofill-login input:not(:-webkit-autofill) {
+  animation-name: sf-autofill-cancel;
+  animation-duration: 0.01s;
+}
