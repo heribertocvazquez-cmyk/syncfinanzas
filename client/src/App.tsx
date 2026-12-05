@@ -34,7 +34,7 @@ import { CurrencyPicker } from "./components/CurrencyPicker";
 import { Label, inputCls, btnPrimary, btnGold, btnGhost, btnDanger, Empty } from "./lib/uiShared";
 import { OcrDetail } from "./components/OcrDetail";
 import { AnalisisTab } from "./components/AnalisisTab";
-import { AnalisisInicioCard } from "./components/AnalisisInicioCard";
+import { AnalisisInicioButton } from "./components/AnalisisInicioButton";
 import { MovementTaxSection, taxFromRate } from "./components/MovementTaxSection";
 import { LoadingSplash } from "./components/LoadingSplash";
 import { TandasModule } from "./components/TandasModule";
@@ -3111,6 +3111,14 @@ export function App(){
         {!appInstalled && !installDismissed && <div className="mb-3"><InstallCard installed={appInstalled} onInstall={handleInstallClick} onDismiss={dismissInstall} /></div>}
         {effTab==="inicio" && (
           <section>
+            {/* Botón compacto «Análisis financiero» primero en Inicio
+                (2026-12-05, previo aprobado por Heriberto): una sola
+                fila con borde turquesa grueso, arriba de todo; al
+                tocarlo se abre el pop-up con el detalle. La tarjeta
+                grande que vivía después del héroe deja de existir. */}
+            <div className="mb-4 md:mb-6">
+              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goTab("analisis")} />
+            </div>
             {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
                 tarjeta persistente, sin botón de cierre, hasta crear la
                 primera cuenta. */}
@@ -3190,10 +3198,6 @@ export function App(){
               {activeGoalPlans.length>0 && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
               {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
             </button>
-
-            <div className="mt-4 md:mt-6">
-              <AnalisisInicioCard householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goTab("analisis")} />
-            </div>
 
             {data.totalMovements>0 && (
             <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
