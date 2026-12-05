@@ -256,7 +256,7 @@ export function FacturasSection({ householdId, data, onChanged }: {
   const coveragePct = inv.count > 0 ? Math.round((inv.linkedCount / inv.count) * 100) : 0;
 
   return (
-    <div className="rounded-xl border border-[var(--border)] p-3 space-y-3">
+    <div id="facturas" className="rounded-xl border border-[var(--border)] p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p className="font-bold">Facturas</p>
         {showList && <button type="button" onClick={() => setShowList(false)} className="px-3 py-1.5 rounded-full border border-[var(--border)] text-sm">Volver al resumen</button>}

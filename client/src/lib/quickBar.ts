@@ -25,7 +25,7 @@ const KNOWN_SHORTCUT_IDS: ReadonlySet<string> = new Set([
   "inicio", "personal", "tandas", "movimientos", "cuentas", "categorias",
   "presupuestos", "fondos", "aportaciones", "metas", "acuerdos",
   "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador",
-  "legales", "nuevo-gasto",
+  "legales", "analisis", "nuevo-gasto",
 ]);
 
 export function isKnownQuickShortcutId(x: unknown): x is QuickShortcutId {

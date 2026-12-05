@@ -34,6 +34,7 @@ import { CurrencyPicker } from "./components/CurrencyPicker";
 import { Label, inputCls, btnPrimary, btnGold, btnGhost, btnDanger, Empty } from "./lib/uiShared";
 import { OcrDetail } from "./components/OcrDetail";
 import { AnalisisTab } from "./components/AnalisisTab";
+import { AnalisisInicioCard } from "./components/AnalisisInicioCard";
 import { MovementTaxSection, taxFromRate } from "./components/MovementTaxSection";
 import { LoadingSplash } from "./components/LoadingSplash";
 import { TandasModule } from "./components/TandasModule";
@@ -3190,6 +3191,10 @@ export function App(){
               {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
             </button>
 
+            <div className="mt-4 md:mt-6">
+              <AnalisisInicioCard householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goTab("analisis")} />
+            </div>
+
             {data.totalMovements>0 && (
             <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
               <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
@@ -3782,7 +3787,7 @@ export function App(){
 
         {effTab==="analisis" && data?.household && (
           <section>
-            <AnalisisTab householdId={data.household.id} />
+            <AnalisisTab householdId={data.household.id} onGoMovements={() => goTab("movimientos")} />
           </section>
         )}
 

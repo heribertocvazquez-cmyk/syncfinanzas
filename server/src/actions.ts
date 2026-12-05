@@ -3558,7 +3558,7 @@ export const Actions = {
   // reversiones (un gasto reversado deja de contar su IVA, igual que
   // deja de contar su gasto).
   getFinancialAnalysis: defineAction({
-    description: "Monthly financial analysis with VAT (IVA): income, expense, net, set-aside and remaining for the requested month, VAT paid and coverage, VAT by category, a 12-month series (income, expense, VAT) and the month's budgets with their VAT.",
+    description: "Monthly financial analysis with VAT (IVA): income, expense, net, set-aside and remaining for the requested month, VAT paid and coverage, VAT by category, a 12-month series (income, expense, VAT), the previous month's expense and VAT by category (prevByCategory, for the 'category that rose most' suggestion) and the month's budgets with their VAT.",
     request: z.object({ householdId: z.number().int().positive(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }),
     response: z.object({
       ok: z.literal(true),
@@ -3579,6 +3579,7 @@ export const Actions = {
       }),
       summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number() }),
       byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number(), invoiceTax: z.number() })),
+      prevByCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number() })),
       series: z.array(z.object({ month: z.string(), label: z.string(), income: z.number(), expense: z.number(), tax: z.number() })),
       budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), name: z.string(), subcategory: z.string().nullable(), amount: z.number(), spent: z.number(), remaining: z.number(), pct: z.number(), tax: z.number() })),
     }),
@@ -3712,6 +3713,16 @@ export const Actions = {
       const byCategory = catRows
         .map(r => ({ categoryId: r.category_id as number | null, name: r.category_id == null ? "Sin categoría" : (catName.get(r.category_id as number) ?? "Sin categoría"), expense: round2(r2n(r.expense)), tax: taxAvailable ? round2(r2n(r.tax)) : 0, invoiceTax: invoiceTaxByCategory.get(r.category_id as number | null) ?? 0 }))
         .filter(c => c.expense > 0);
+      // Gasto e IVA por categoría del mes anterior (una consulta agrupada
+      // más, misma forma que byCategory y mismo filtro de visibilidad):
+      // solo la necesita la regla 5 de las sugerencias (la categoría que
+      // más subió); sin este dato el cliente no puede calcularla.
+      const prevMonth = seriesMonths.length >= 2 ? seriesMonths[seriesMonths.length - 2]! : args.month;
+      const prevMonthStart = `${prevMonth}-01`;
+      const prevCatRows = rowsOfSql<AnalysisCategoryRow>(await db.execute(sql`SELECT category_id, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${prevMonthStart} AND date < ${monthStart} AND ${activeSql} AND ${visSql} GROUP BY category_id ORDER BY tax DESC, expense DESC`));
+      const prevByCategory = prevCatRows
+        .map(r => ({ categoryId: r.category_id as number | null, name: r.category_id == null ? "Sin categoría" : (catName.get(r.category_id as number) ?? "Sin categoría"), expense: round2(r2n(r.expense)), tax: taxAvailable ? round2(r2n(r.tax)) : 0 }))
+        .filter(c => c.expense > 0);
       // Serie de 12 meses (una consulta agrupada por mes).
       const seriesRows = rowsOfSql<AnalysisSeriesRow>(await db.execute(sql`SELECT substr(date, 1, 7) AS month, COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${seriesStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY substr(date, 1, 7) ORDER BY month`));
       const seriesByMonth = new Map<string, { income: number; expense: number; tax: number }>();
@@ -3806,6 +3817,7 @@ export const Actions = {
           prevMonthTax: round2(prev.tax),
         },
         byCategory,
+        prevByCategory,
         series,
         budgets,
       };

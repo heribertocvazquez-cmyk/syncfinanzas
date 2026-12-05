@@ -5,11 +5,15 @@
 // «Te queda del mes», presupuestos, tandas ni fondos: solo se muestra.
 // Datos viejos sin IVA: no se estima nada; se muestra la cobertura
 // («12 de 20 gastos con IVA registrado») y, sin IVA en el mes, la
-// tarjeta «Sin IVA registrado».
+// tarjeta «Sin IVA registrado». Al final de Resumen, la sección
+// «Sugerencias»: hasta 3 visibles + «Ver todas (N)», calculadas en el
+// cliente con computeSuggestions a partir de la misma respuesta.
+// Las sugerencias viven solo aquí: nada va a la campana.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { money2 } from "../lib/format";
+import { computeSuggestions, type AnalysisSuggestion } from "../lib/analysisSuggestions";
 import { FacturasSection } from "./InvoiceSection";
 
 export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos";
@@ -45,10 +49,11 @@ function pctDelta(now: number, prev: number): string | null {
   return `${p > 0 ? "+" : ""}${p}%`;
 }
 
-export function AnalisisTab({ householdId }: { householdId: number }) {
+export function AnalisisTab({ householdId, onGoMovements }: { householdId: number; onGoMovements?: () => void }) {
   const [month, setMonth] = useState(todayMonth);
   const [view, setView] = useState<AnalysisView>("resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
+  const [showAllSug, setShowAllSug] = useState(false);
   const q = useQuery({
     queryKey: ["analisis", householdId, month],
     queryFn: () => api.getFinancialAnalysis({ householdId, month }),
@@ -59,6 +64,33 @@ export function AnalisisTab({ householdId }: { householdId: number }) {
   const last3 = d ? d.series.slice(-3) : [];
   const maxSeries = d ? Math.max(1, ...d.series.map((m) => Math.max(m.income, m.expense))) : 1;
   const maxTax = d ? Math.max(1, ...d.series.map((m) => m.tax)) : 1;
+  const suggestions = d ? computeSuggestions(d) : [];
+  const visibleSuggestions = showAllSug ? suggestions : suggestions.slice(0, 3);
+  // Detalle de una categoría fuera de las 3 primeras (la acción de una
+  // sugerencia puede apuntar a ella): se muestra bajo la lista.
+  const detailCatOutside = d && detailCat !== null && !top3.some((c) => c.categoryId === detailCat)
+    ? d.byCategory.find((c) => c.categoryId === detailCat)
+    : undefined;
+  const handleSuggestion = (sg: AnalysisSuggestion) => {
+    switch (sg.target.kind) {
+      case "presupuestos":
+        setView("presupuestos");
+        break;
+      case "iva-facturas":
+        setView("iva");
+        window.setTimeout(() => { document.getElementById("facturas")?.scrollIntoView?.(); }, 60);
+        break;
+      case "categoria":
+        setDetailCat(sg.target.categoryId);
+        break;
+      case "movimientos":
+        onGoMovements?.();
+        break;
+      case "tendencias":
+        setView("tendencias");
+        break;
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -135,6 +167,9 @@ export function AnalisisTab({ householdId }: { householdId: number }) {
                 </li>
               ))}
             </ul>
+            {detailCatOutside && (
+              <p className="text-xs text-[var(--dim)] mt-2">De lo gastado en {detailCatOutside.name}, {money2(detailCatOutside.tax)} fue IVA ({detailCatOutside.expense > 0 ? Math.round(detailCatOutside.tax / detailCatOutside.expense * 10000) / 100 : 0}% del gasto de la categoría).</p>
+            )}
           </div>
 
           {d.budgets.length > 0 && (
@@ -156,6 +191,30 @@ export function AnalisisTab({ householdId }: { householdId: number }) {
             <p className="font-bold">Variación vs el mes anterior</p>
             <p className="text-sm mt-1">Gastos: {money2(s.expense)} frente a {money2(s.prevMonthExpense)}{pctDelta(s.expense, s.prevMonthExpense) ? ` (${pctDelta(s.expense, s.prevMonthExpense)})` : ""}</p>
             {d.taxAvailable && <p className="text-sm">IVA: {money2(s.tax)} frente a {money2(s.prevMonthTax)}{pctDelta(s.tax, s.prevMonthTax) ? ` (${pctDelta(s.tax, s.prevMonthTax)})` : ""}</p>}
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Sugerencias</p>
+            {suggestions.length === 0 ? (
+              <p className="text-sm text-[var(--dim)] mt-1">Este mes no hay sugerencias nuevas.</p>
+            ) : (
+              <>
+                <ul className="mt-2 space-y-3">
+                  {visibleSuggestions.map((sg) => (
+                    <li key={sg.id} className="text-sm">
+                      <p className="font-semibold">{sg.title}</p>
+                      <p className="text-[var(--dim)]">{sg.detail}</p>
+                      <button type="button" onClick={() => handleSuggestion(sg)} className="font-bold text-[var(--accent)]">{sg.actionLabel}</button>
+                    </li>
+                  ))}
+                </ul>
+                {suggestions.length > 3 && (
+                  <button type="button" onClick={() => setShowAllSug((v) => !v)} className="mt-2 text-sm font-bold text-[var(--accent)]">
+                    {showAllSug ? "Ver menos" : `Ver todas (${suggestions.length})`}
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
