@@ -7,7 +7,7 @@ import {
   parseMpExternalReference,
   requireMpToken,
 } from "./mercadopago.js";
-import { and, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getRate, listStoredRates, toHousehold } from "./exchange.js";
 import { randomUUID } from "node:crypto";
 import * as schema from "./schema.js";
@@ -632,7 +632,7 @@ const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cu
 // por separado: su versión queda registrada junto a las de los 3
 // documentos, en la misma fila de aceptación.
 export const LEGAL_DOC_VERSIONS = {
-  privacy: "v1-2026-11-16",
+  privacy: "v2-2026-12-05",
   terms: "v1-2026-11-16",
   refunds: "v1-2026-11-16",
   notice: "v2-2026-11-24",
@@ -2428,6 +2428,113 @@ async function syncTandaPaymentMovement(ctx: Ctx, input: {
   await writePaymentMovementLink(db, paymentId, mv.id);
   await logActivity(ctx, mvHouseholdId, "Pago de tanda descontado", `${concept} · $${equivalent}`);
   return mv.id;
+}
+
+// Borrado completo de un hogar (2026-12-05, extraído de resetAllData
+// sin cambiar su comportamiento): borra todos los registros del hogar,
+// sus fotos guardadas, sus perfiles, sus membresías y el hogar mismo.
+// Lo usan resetAllData («Reiniciar la aplicación», que conserva la
+// sesión) y deleteMyAccount (borrado de cuenta, que además borra la
+// cuenta de acceso). El orden importa: los avisos (FK a households) van
+// antes del hogar, o el borrado falla con 23503.
+async function deleteHouseholdCompletely(db: Ctx["db"], blobs: Ctx["blobs"], hid: number): Promise<void> {
+  // Los votos de acuerdos no llevan householdId: se eliminan por cada acuerdo del hogar.
+  const ags = await db.select().from(schema.agreements).where(eq(schema.agreements.householdId, hid));
+  for (const a of ags) await db.delete(schema.agreementVotes).where(eq(schema.agreementVotes.agreementId, a.id));
+
+  await db.delete(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid));
+  try { await db.delete(schema.tandaFines).where(eq(schema.tandaFines.householdId, hid)); await db.delete(schema.tandaVotes).where(eq(schema.tandaVotes.householdId, hid)); await db.delete(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.householdId, hid)); await db.delete(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)); } catch { /* tablas v3 aún no creadas */ }
+  await db.delete(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid));
+  await db.delete(schema.tandaInvitations).where(eq(schema.tandaInvitations.householdId, hid));
+  await db.delete(schema.organizerRatings).where(eq(schema.organizerRatings.householdId, hid));
+  await db.delete(schema.tandas).where(eq(schema.tandas.householdId, hid));
+  await db.delete(schema.movements).where(eq(schema.movements.householdId, hid));
+  try { await db.delete(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)); } catch { /* tabla aún no creada */ }
+  try { await db.delete(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.householdId, hid)); } catch { /* tabla aún no creada */ }
+  try { const ccs = await db.select({ id: schema.cashCounts.id }).from(schema.cashCounts).where(eq(schema.cashCounts.householdId, hid)); for (const c of ccs) await db.delete(schema.cashCountLines).where(eq(schema.cashCountLines.countId, c.id)); await db.delete(schema.cashCounts).where(eq(schema.cashCounts.householdId, hid)); } catch { /* tablas aún no creadas */ }
+  await db.delete(schema.fundMovements).where(eq(schema.fundMovements.householdId, hid));
+  await db.delete(schema.funds).where(eq(schema.funds.householdId, hid));
+  await db.delete(schema.budgets).where(eq(schema.budgets.householdId, hid));
+  await db.delete(schema.goals).where(eq(schema.goals.householdId, hid));
+  await db.delete(schema.agreements).where(eq(schema.agreements.householdId, hid));
+  await db.delete(schema.patrimonyItems).where(eq(schema.patrimonyItems.householdId, hid));
+  await db.delete(schema.accounts).where(eq(schema.accounts.householdId, hid));
+  await db.delete(schema.invitations).where(eq(schema.invitations.householdId, hid));
+  await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.householdId, hid));
+  await db.delete(schema.categories).where(eq(schema.categories.householdId, hid));
+  await db.delete(schema.activityLog).where(eq(schema.activityLog.householdId, hid));
+  // Los avisos del hogar (tabla notifications, FK a households): se
+  // borran antes del hogar, o el borrado del hogar falla con 23503.
+  // Si la tabla aún no existe (falta correr notifications.sql), el
+  // reinicio sigue igual que antes: sin avisos que borrar.
+  try { await db.delete(schema.notifications).where(eq(schema.notifications.householdId, hid)); } catch { /* tabla aún no creada */ }
+
+  // Las fotografías guardadas (comprobantes de movimientos y comprobantes de pago de tandas)
+  // también se eliminan: el reinicio es completo, sin archivos huérfanos.
+  for (const prefix of [`receipts/${hid}/`, `tanda-proofs/${hid}/`]) {
+    try { const metas = await blobs.list(prefix); for (const m of metas) { try { await blobs.delete(m.key); } catch { /* el archivo ya no existía */ } } } catch { /* sin archivos que eliminar */ }
+  }
+
+  // Al final se borra el hogar completo: todos los perfiles, la membresía
+  // y el hogar.
+  await db.delete(schema.profiles).where(eq(schema.profiles.householdId, hid));
+  await db.delete(schema.householdMembers).where(eq(schema.householdMembers.householdId, hid));
+  await db.delete(schema.households).where(eq(schema.households.id, hid));
+}
+
+// Salida de un usuario de un hogar COMPARTIDO al borrar su cuenta
+// (2026-12-05): el hogar y los datos compartidos se quedan; solo se
+// van los datos personales del que se va. Regla documentada:
+//  - Si quien se va es el administrador, el rol pasa a otro miembro
+//    adulto (el más antiguo); si no hay adultos con perfil, al miembro
+//    con perfil más antiguo. Si ningún otro miembro tiene perfil, el
+//    hogar queda sin administrador (huérfano, como los que deja la
+//    limpieza de cuentas); nunca se promueve a un invitado solo de
+//    tanda, que ni siquiera ve el hogar. El dueño (ownerUserId) pasa al
+//    nuevo administrador solo cuando quien se va era el dueño.
+//  - Se borran: su membresía, sus perfiles del hogar, sus cuentas
+//    PRIVADAS y sus movimientos PRIVADOS, y sus avisos del hogar.
+//  - Se quedan: movimientos, cuentas, presupuestos, fondos, metas,
+//    tandas, patrimonio, acuerdos y categorías COMPARTIDOS (son del
+//    hogar, no suyos), las reglas de categoría (configuración del
+//    hogar) y su participación en tandas por correo (el organizador
+//    puede excluirlo; borrarla rompería el orden de la tanda).
+//  - Sus perfiles de invitado solo de tanda en OTROS hogares no se
+//    tocan: no es miembro de esos hogares y su perfil es parte de los
+//    datos compartidos de ese hogar.
+async function leaveHousehold(db: Ctx["db"], hid: number, userId: string, selfRole: "admin" | "member"): Promise<void> {
+  const myProfiles = await db.select().from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, userId)));
+  const myProfileIds = myProfiles.map((p) => p.id);
+  const others = await db.select().from(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, hid), ne(schema.householdMembers.userId, userId)));
+  if (selfRole === "admin" && others.length > 0) {
+    const withKind: { member: (typeof others)[number]; kind: string | null }[] = [];
+    for (const o of others) {
+      const prof = o.profileId
+        ? (await db.select().from(schema.profiles).where(eq(schema.profiles.id, o.profileId)).limit(1))[0]
+        : (await db.select().from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, o.userId))).limit(1))[0];
+      withKind.push({ member: o, kind: prof?.kind ?? null });
+    }
+    const nextAdmin = withKind.find((x) => x.kind === "adult")?.member ?? withKind.find((x) => x.kind !== null)?.member ?? null;
+    if (nextAdmin) {
+      await db.update(schema.householdMembers).set({ role: "admin" }).where(eq(schema.householdMembers.id, nextAdmin.id));
+      if (nextAdmin.profileId) await db.update(schema.profiles).set({ role: "admin" }).where(eq(schema.profiles.id, nextAdmin.profileId));
+      const hh = (await db.select().from(schema.households).where(eq(schema.households.id, hid)).limit(1))[0];
+      if (hh?.ownerUserId === userId) await db.update(schema.households).set({ ownerUserId: nextAdmin.userId }).where(eq(schema.households.id, hid));
+    }
+  }
+  if (myProfileIds.length > 0) {
+    const myPrivateAccounts = await db.select().from(schema.accounts).where(and(eq(schema.accounts.householdId, hid), eq(schema.accounts.visibility, "private"), inArray(schema.accounts.ownerProfileId, myProfileIds)));
+    const myPrivateAccountIds = myPrivateAccounts.map((a) => a.id);
+    if (myPrivateAccountIds.length > 0) {
+      await db.delete(schema.movements).where(and(eq(schema.movements.householdId, hid), or(and(inArray(schema.movements.profileId, myProfileIds), eq(schema.movements.visibility, "private")), inArray(schema.movements.accountId, myPrivateAccountIds))));
+    } else {
+      await db.delete(schema.movements).where(and(eq(schema.movements.householdId, hid), inArray(schema.movements.profileId, myProfileIds), eq(schema.movements.visibility, "private")));
+    }
+    if (myPrivateAccountIds.length > 0) await db.delete(schema.accounts).where(inArray(schema.accounts.id, myPrivateAccountIds));
+    await db.delete(schema.profiles).where(inArray(schema.profiles.id, myProfileIds));
+  }
+  try { await db.delete(schema.notifications).where(and(eq(schema.notifications.householdId, hid), eq(schema.notifications.userId, userId))); } catch { /* tabla aún no creada */ }
+  await db.delete(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, hid), eq(schema.householdMembers.userId, userId)));
 }
 
 export const Actions = {
@@ -6231,53 +6338,66 @@ export const Actions = {
       const hid = args.householdId;
       const hhRows = await db.select().from(schema.households).where(eq(schema.households.id, hid));
       if (!hhRows[0]) throw new Error("No se encontró el hogar indicado.");
-
-      // Los votos de acuerdos no llevan householdId: se eliminan por cada acuerdo del hogar.
-      const ags = await db.select().from(schema.agreements).where(eq(schema.agreements.householdId, hid));
-      for (const a of ags) await db.delete(schema.agreementVotes).where(eq(schema.agreementVotes.agreementId, a.id));
-
-      await db.delete(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid));
-      try { await db.delete(schema.tandaFines).where(eq(schema.tandaFines.householdId, hid)); await db.delete(schema.tandaVotes).where(eq(schema.tandaVotes.householdId, hid)); await db.delete(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.householdId, hid)); await db.delete(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)); } catch { /* tablas v3 aún no creadas */ }
-      await db.delete(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid));
-      await db.delete(schema.tandaInvitations).where(eq(schema.tandaInvitations.householdId, hid));
-      await db.delete(schema.organizerRatings).where(eq(schema.organizerRatings.householdId, hid));
-      await db.delete(schema.tandas).where(eq(schema.tandas.householdId, hid));
-      await db.delete(schema.movements).where(eq(schema.movements.householdId, hid));
-      try { await db.delete(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)); } catch { /* tabla aún no creada */ }
-      try { await db.delete(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.householdId, hid)); } catch { /* tabla aún no creada */ }
-      try { const ccs = await db.select({ id: schema.cashCounts.id }).from(schema.cashCounts).where(eq(schema.cashCounts.householdId, hid)); for (const c of ccs) await db.delete(schema.cashCountLines).where(eq(schema.cashCountLines.countId, c.id)); await db.delete(schema.cashCounts).where(eq(schema.cashCounts.householdId, hid)); } catch { /* tablas aún no creadas */ }
-      await db.delete(schema.fundMovements).where(eq(schema.fundMovements.householdId, hid));
-      await db.delete(schema.funds).where(eq(schema.funds.householdId, hid));
-      await db.delete(schema.budgets).where(eq(schema.budgets.householdId, hid));
-      await db.delete(schema.goals).where(eq(schema.goals.householdId, hid));
-      await db.delete(schema.agreements).where(eq(schema.agreements.householdId, hid));
-      await db.delete(schema.patrimonyItems).where(eq(schema.patrimonyItems.householdId, hid));
-      await db.delete(schema.accounts).where(eq(schema.accounts.householdId, hid));
-      await db.delete(schema.invitations).where(eq(schema.invitations.householdId, hid));
-      await db.delete(schema.invitationTokens).where(eq(schema.invitationTokens.householdId, hid));
-      await db.delete(schema.categories).where(eq(schema.categories.householdId, hid));
-      await db.delete(schema.activityLog).where(eq(schema.activityLog.householdId, hid));
-      // Los avisos del hogar (tabla notifications, FK a households): se
-      // borran antes del hogar, o el borrado del hogar falla con 23503.
-      // Si la tabla aún no existe (falta correr notifications.sql), el
-      // reinicio sigue igual que antes: sin avisos que borrar.
-      try { await db.delete(schema.notifications).where(eq(schema.notifications.householdId, hid)); } catch { /* tabla aún no creada */ }
-
-      // Las fotografías guardadas (comprobantes de movimientos y comprobantes de pago de tandas)
-      // también se eliminan: el reinicio es completo, sin archivos huérfanos.
-      for (const prefix of [`receipts/${hid}/`, `tanda-proofs/${hid}/`]) {
-        try { const metas = await ctx.blobs.list(prefix); for (const m of metas) { try { await ctx.blobs.delete(m.key); } catch { /* el archivo ya no existía */ } } } catch { /* sin archivos que eliminar */ }
-      }
-
-      // Al final se borra el hogar completo: todos los perfiles, la membresía
-      // y el hogar. El usuario conserva solo su sesión y vuelve a la pantalla
-      // inicial para elegir de nuevo Personal o Familiar.
-      await db.delete(schema.profiles).where(eq(schema.profiles.householdId, hid));
-      await db.delete(schema.householdMembers).where(eq(schema.householdMembers.householdId, hid));
-      await db.delete(schema.households).where(eq(schema.households.id, hid));
+      await deleteHouseholdCompletely(db, ctx.blobs, hid);
 
       ctx.invalidateQueries();
       return { ok: true, id: hid };
+    },
+  }),
+
+  // Borrado de cuenta de usuario (Apple 5.1.1(v), 2026-12-05): la opción
+  // «Eliminar mi cuenta» de Configuración → Seguridad. Exige la
+  // contraseña actual (mismo re-chequeo que el alta de passkey, con el
+  // mismo bloqueo de 5 fallos / 15 minutos) y borra, en este orden:
+  //  1. Por cada hogar del usuario: si es el único miembro, el hogar
+  //     completo (deleteHouseholdCompletely, igual que «Reiniciar la
+  //     aplicación»); si hay más miembros, solo sale del hogar
+  //     (leaveHousehold) sin tocar los datos compartidos.
+  //  2. Sus filas personales sin hogar: aceptaciones legales, eventos de
+  //     uso, llaves y retos de passkey, y su bloqueo de contraseña.
+  //  3. Su cuenta de acceso en Supabase Auth (admin.deleteUser).
+  // El orden es deliberado: si el borrado de Auth falla, los datos ya
+  // están borrados pero la cuenta sigue existiendo y el usuario puede
+  // reintentarlo (la segunda vez ya no hay hogares que borrar); al
+  // revés, un fallo en la base dejaría datos huérfanos sin cuenta que
+  // los reclame. El cliente cierra la sesión y vuelve al inicio tras
+  // el borrado; entrar después con ese correo falla. Sin SQL nuevo: las
+  // tablas ya existen (las de SQL directo se borran con try/catch, como
+  // el resto del archivo).
+  deleteMyAccount: defineAction({
+    description: "Deletes the signed-in user's account and all their personal data: their households (completely if they are the only member, or just their membership and private data if the household has other members), their legal acceptances, usage events, passkeys and password lockout, and their Supabase Auth account. Requires the current password. Irreversible.",
+    request: z.object({ password: z.string().min(1) }),
+    response: z.object({ ok: z.literal(true), householdsDeleted: z.number(), householdsLeft: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; householdsDeleted: number; householdsLeft: number }> {
+      await rateLimitDb(`delete-my-account:${ctx.user.id}`, 10, 60_000);
+      await checkCurrentPassword(ctx.db, ctx.user.email, args.password);
+      const db = ctx.db;
+      const userId = ctx.user.id;
+      const memberships = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.userId, userId));
+      let householdsDeleted = 0;
+      let householdsLeft = 0;
+      for (const m of memberships) {
+        const others = await db.select().from(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, m.householdId), ne(schema.householdMembers.userId, userId)));
+        if (others.length === 0) {
+          await deleteHouseholdCompletely(db, ctx.blobs, m.householdId);
+          householdsDeleted++;
+        } else {
+          await leaveHousehold(db, m.householdId, userId, m.role as "admin" | "member");
+          householdsLeft++;
+        }
+      }
+      // Filas personales sin hogar (tablas de SQL directo: si alguna aún
+      // no existe, se ignora como en el resto del archivo).
+      try { await db.execute(sql`DELETE FROM legal_acceptances WHERE user_id = ${userId}`); } catch { /* tabla aún no creada */ }
+      try { await db.execute(sql`DELETE FROM usage_events WHERE user_id = ${userId}`); } catch { /* tabla aún no creada */ }
+      try { await db.execute(sql`DELETE FROM webauthn_credentials WHERE user_id = ${userId}`); } catch { /* tabla aún no creada */ }
+      try { await db.execute(sql`DELETE FROM webauthn_challenges WHERE user_id = ${userId}`); } catch { /* tabla aún no creada */ }
+      await db.delete(schema.authLockouts).where(eq(schema.authLockouts.email, ctx.user.email));
+      const admin = supabaseAdmin();
+      const { error } = await admin.auth.admin.deleteUser(userId);
+      if (error) throw new Error("No se pudo borrar su cuenta. Inténtelo de nuevo.");
+      ctx.invalidateQueries();
+      return { ok: true as const, householdsDeleted, householdsLeft };
     },
   }),
 

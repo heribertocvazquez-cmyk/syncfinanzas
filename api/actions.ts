@@ -261,10 +261,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } else if (actionName === "createGeneralInvitation") {
       // Invitación general (cuenta personal): no pertenece a ningún hogar;
       // solo exige estar autenticado.
-    } else if (actionName === "getLegalAcceptance" || actionName === "acceptLegalDocuments" || actionName === "passkeyRegistrationOptions" || actionName === "passkeyRegistrationVerify" || actionName === "listPasskeys" || actionName === "revokePasskey") {
-      // Aceptación legal por usuario y llaves de acceso (passkeys): no
-      // pertenecen a ningún hogar; solo exigen estar autenticado. La
-      // propia acción lee/escribe por user.id.
+    } else if (actionName === "getLegalAcceptance" || actionName === "acceptLegalDocuments" || actionName === "passkeyRegistrationOptions" || actionName === "passkeyRegistrationVerify" || actionName === "listPasskeys" || actionName === "revokePasskey" || actionName === "deleteMyAccount") {
+      // Aceptación legal por usuario, llaves de acceso (passkeys) y
+      // borrado de la cuenta de usuario: no pertenecen a ningún hogar;
+      // solo exigen estar autenticado. La propia acción lee/escribe por
+      // user.id.
     } else if (actionName === "resendInvitation") {
       const kind = rawArgs.kind as string | undefined;
       const invitationId = rawArgs.invitationId as number | undefined;

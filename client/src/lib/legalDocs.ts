@@ -14,7 +14,7 @@
 // aceptación. Su versión queda registrada junto a las de los 3 documentos,
 // en la misma fila de aceptación.
 
-export const LEGAL_DOC_VERSION = "v1-2026-11-16";
+export const LEGAL_DOC_VERSION = "v2-2026-12-05";
 export const LEGAL_NOTICE_VERSION = "v2-2026-11-24";
 export const LEGAL_DOC_BADGE = "Borrador 2026-11-16 — pendiente de revisión de un abogado";
 
@@ -83,7 +83,7 @@ El servicio es para personas adultas. Si usted registra como dependiente a un hi
 
 Usted puede ejercer sus derechos de Acceso, Rectificación, Cancelación y Oposición (ARCO), así como revocar su consentimiento, escribiendo al correo del punto 1 e indicando su nombre, su correo registrado y qué derecho quiere ejercer. El responsable debe responder en los plazos que marca la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP). **[POR DEFINIR con el abogado: plazos exactos y medio de respuesta.]**
 
-La cancelación de sus datos incluye el borrado de su cuenta de acceso y de todos los datos de su hogar. Hoy el borrado completo se atiende por ese correo; el borrado desde la app (botón de borrado de cuenta) está pendiente de implementarse. El reinicio de datos disponible en Hogar borra los datos del hogar, pero no la cuenta de acceso.
+La cancelación de sus datos incluye el borrado de su cuenta de acceso y de todos los datos de su hogar. Usted puede borrar su cuenta desde la app, en Configuración → Seguridad → «Eliminar mi cuenta», con su contraseña actual; el borrado es inmediato y permanente. También puede pedirlo por ese correo. El reinicio de datos disponible en Hogar borra los datos del hogar, pero no la cuenta de acceso.
 
 ## 8. Cambios a este aviso
 

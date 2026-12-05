@@ -1486,7 +1486,12 @@ export function App(){
   const demo=useMutation({mutationFn:async()=>await api.loadDemo({householdId:data!.household!.id}),onSuccess:inv});
   // Reinicio completo de la aplicación (botón dentro del menú desplegable de módulos)
   const [resetStep,setResetStep]=useState(0); const [resetWord,setResetWord]=useState(""); const [resetDone,setResetDone]=useState(false);
+  const [delAccountOpen,setDelAccountOpen]=useState(false); const [delAccountPassword,setDelAccountPassword]=useState("");
   const resetAll=useMutation({mutationFn:async()=>await api.resetAllData({householdId:data!.household!.id}),onSuccess:()=>{ inv(); setResetDone(true); setResetStep(0); setResetWord(""); setMenuOpen(false); setTab("inicio"); pickProfile(null); clearStoredHousehold(); setActiveHouseholdId(null); setObStep(0); setObError(""); setHhName("Mi hogar"); setOwnerName(""); setOwnerLast(""); setOwnerIncome(""); setModeModalShown(false); setModeModalOpen(false); setGuestLanded(false); setShowHouseholdForm(false); setFirstGuideOpen(false); setChartsSeen(false); try{ localStorage.removeItem("sf-install-dismissed"); localStorage.removeItem("sf-first-guide-pending"); localStorage.removeItem("sf-guide-charts-seen"); localStorage.removeItem("sf-pin-hash"); sessionStorage.removeItem("sf-pin-unlocked"); localStorage.removeItem("sf-periodic-alerts-date"); }catch{} }});
+  // Borrado de cuenta de usuario (2026-12-05, Apple 5.1.1(v)): tras
+  // borrar, se cierra la sesión y se vuelve al inicio; entrar después
+  // con ese correo ya no funciona.
+  const deleteMyAccount=useMutation({mutationFn:async(password:string)=>await api.deleteMyAccount({password}),onSuccess:async()=>{ await signOut(); window.location.reload(); }});
   // personal
   const [salaryInput,setSalaryInput]=useState(""); const [persAmt,setPersAmt]=useState(""); const [persConcept,setPersConcept]=useState(""); const [persCat,setPersCat]=useState(""); const [persAccount,setPersAccount]=useState(""); const [persAccountError,setPersAccountError]=useState(""); const [persStep,setPersStep]=useState(1);
   const saveSalary=useMutation({mutationFn:async()=>await api.updatePersonalSalary({householdId:data!.household!.id,salary:Number(salaryInput)||0}),onSuccess:inv});
@@ -4318,6 +4323,30 @@ export function App(){
                 onRevoke={(id)=>{ setRevokePasskeyId(id); revokePasskeyMut.mutate(id); }}
                 onAdded={()=>qc.invalidateQueries({queryKey:["passkeys"]})}
               />
+            </CollapsibleCard>
+            <CollapsibleCard
+              toggleLabel="el borrado de su cuenta"
+              title={<h3 className="font-display font-bold text-lg text-[var(--red)]">Eliminar mi cuenta</h3>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">Borra su cuenta y sus datos de forma permanente</p>}
+            >
+              <p className="text-sm text-[var(--dim)] mt-1">Se borra su cuenta de acceso y todos sus datos personales: si es la única persona de su hogar, se borra el hogar completo; si hay más personas, usted sale del hogar y se borran sus datos privados (lo compartido se queda). También se borran sus aceptaciones legales y sus llaves de Face ID o huella. No se puede recuperar.</p>
+              <p className="text-sm text-[var(--dim)] mt-2">Esto no es lo mismo que «Reiniciar la aplicación»: al reiniciar se borran los datos del hogar pero su cuenta sigue existiendo; al eliminar su cuenta, usted ya no podrá entrar con ese correo.</p>
+              {!delAccountOpen ? (
+                <button type="button" aria-label="Eliminar mi cuenta" className="rounded-full border border-[var(--red)] text-[var(--red)] px-3 py-2 text-sm font-bold mt-3" onClick={()=>{ setDelAccountOpen(true); setDelAccountPassword(""); }}>Eliminar mi cuenta</button>
+              ) : (
+                <div className="mt-3 bg-[var(--surface)] border border-[var(--red)] rounded-2xl p-4 sm:p-5 space-y-3" role="dialog" aria-label="Confirmación para eliminar su cuenta">
+                  <p className="text-sm">Se borrará su cuenta de acceso y todos sus datos personales, de forma permanente y sin vuelta atrás. Para confirmar, escriba su contraseña actual.</p>
+                  <div>
+                    <Label htmlFor="delete-account-password">Contraseña actual</Label>
+                    <input id="delete-account-password" aria-label="Contraseña actual para eliminar su cuenta" type="password" autoComplete="current-password" className={inputCls} value={delAccountPassword} onChange={e=>setDelAccountPassword(e.target.value)} />
+                  </div>
+                  {deleteMyAccount.error && <p className="text-sm text-[var(--red)]" role="alert">{String(deleteMyAccount.error)}</p>}
+                  <div className="flex gap-2 flex-wrap">
+                    <button type="button" aria-label="Confirmar: sí, eliminar mi cuenta" className="rounded-full border border-[var(--red)] text-[var(--red)] px-5 py-2.5 text-sm font-bold disabled:opacity-50" disabled={!delAccountPassword || deleteMyAccount.isPending} onClick={()=>deleteMyAccount.mutate(delAccountPassword)}>{deleteMyAccount.isPending?"Eliminando…":"Sí, eliminar mi cuenta"}</button>
+                    <button type="button" aria-label="Cancelar la eliminación de su cuenta" className={btnGhost} onClick={()=>{ setDelAccountOpen(false); setDelAccountPassword(""); }}>Cancelar</button>
+                  </div>
+                </div>
+              )}
             </CollapsibleCard>
           </section>
         )}
