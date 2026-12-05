@@ -17,6 +17,14 @@
 export const LEGAL_DOC_VERSION = "v2-2026-12-05";
 export const LEGAL_NOTICE_VERSION = "v2-2026-11-24";
 export const LEGAL_DOC_BADGE = "Borrador 2026-11-16 — pendiente de revisión de un abogado";
+// La etiqueta del aviso sigue la versión de aceptación (LEGAL_DOC_VERSION):
+// el aviso subió a v2 el 2026-12-05 (borrado de cuenta desde la app, §7),
+// así que su etiqueta dice v2-2026-12-05 y no la fecha vieja. La etiqueta
+// es solo presentación: no cambia la versión de aceptación (que vive en
+// server/src/actions.ts, LEGAL_DOC_VERSIONS) ni el contenido del aviso,
+// que sigue siendo un borrador pendiente de la abogada. Términos y
+// reembolsos siguen en v1-2026-11-16 y usan LEGAL_DOC_BADGE.
+export const LEGAL_PRIVACY_BADGE = `Borrador ${LEGAL_DOC_VERSION} — pendiente de revisión de un abogado`;
 
 export interface LegalDoc {
   id: "privacy" | "terms" | "refunds";
@@ -29,7 +37,7 @@ export const LEGAL_DOCS: LegalDoc[] = [
   {
     id: "privacy",
     title: "Aviso de privacidad",
-    badge: LEGAL_DOC_BADGE,
+    badge: LEGAL_PRIVACY_BADGE,
     body: `# BORRADOR — Aviso de privacidad de SyncFinanzas
 
 > **BORRADOR — PENDIENTE DE REVISIÓN DE UN ABOGADO.** Este texto NO es el aviso definitivo ni debe publicarse tal cual. Es el punto de partida para que un abogado lo revise y valide la versión final en México, sobre todo por tratarse de datos financieros y de derechos ARCO. Las partes entre corchetes \`[POR DEFINIR]\` son decisiones que faltan.
