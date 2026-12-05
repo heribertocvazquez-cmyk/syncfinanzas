@@ -84,6 +84,11 @@ export type ReceiptRead = {
   store: string | null; date: string | null; total: number | null;
   subtotal: number | null; rfc: string | null; payment: string | null;
   items: ReceiptItem[]; itemsSum: number | null; sumsMatch: boolean | null;
+  // Total derivado de la suma de los artículos (2026-12-05): cuando el
+  // ticket no trae línea de total ni los respaldos encuentran importe,
+  // pero se leyeron al menos 2 artículos. La interfaz ya pide confirmar
+  // el importe antes de guardar, esa es la salvaguarda.
+  totalFromItems: boolean;
   suggestedCategoryLabel: string | null;
   // IVA leído del ticket (2026-12-05): importe sumado de las líneas de
   // IVA y tasa cuando la línea la dice (16, 8, 0 o nulo). «IVA $0.00»
@@ -94,8 +99,15 @@ export type ReceiptRead = {
 const MONTHS_ES: Record<string, string> = { ene: "01", feb: "02", mar: "03", abr: "04", may: "05", jun: "06", jul: "07", ago: "08", sep: "09", oct: "10", nov: "11", dic: "12" };
 
 // Importes dentro de una línea: "1,234.56", "$450.00" o "450".
+// Con moneyOnly, la línea debe traer un importe con decimales: un
+// importe con 1–2 decimales solo vale cuando lleva signo $ («$108.5»,
+// el total vertical de un ticket), porque un número suelto con un
+// decimal («VERSION 2.5», «1.5 KG») no es un importe; un entero con $
+// solo vale con separador de miles («$ 1,000»), así un fragmento
+// suelto («$ 4») no se toma por total. Sin signo $, solo valen dos
+// decimales, como antes.
 function amountsIn(line: string, moneyOnly = false): number[] {
-  if (moneyOnly && !/[$]|\d+\.\d{2}/.test(line)) return [];
+  if (moneyOnly && !/\$\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2})|\d+\.\d{2}/.test(line)) return [];
   const out: number[] = [];
   const re = /\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/g;
   let m: RegExpExecArray | null;
@@ -294,7 +306,27 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
   // línea arriba («$ 238») sin decimales y sin línea de «total», y el
   // servicio pagado (CFE, Telmex) es la línea que sigue al importe.
   const isPaymentReceipt = /comprobante de pago/.test(normText(text));
+  // Artículos: líneas con importe al final, que no sean totales, impuestos
+  // ni pago. Igual que en el previo. Se leen ANTES que el total porque
+  // el total puede derivarse de su suma cuando no hay línea de total.
+  const itemSkip = /total|iva|impuesto|cambio|efectivo|tarjeta|recib|saldo|puntos|redondeo|descuento|monto|importe|folio|clave|rastreo|cuenta|beneficiario|ordenante|concepto|banco|fecha|hora|operacion|spei/i;
+  const items: ReceiptItem[] = [];
+  for (const l of lines) {
+    if (itemSkip.test(l)) continue;
+    const amts = decimalAmounts(l);
+    if (amts.length === 0) continue;
+    const name = l
+      .replace(/[\s$]*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\s*$/, "")
+      .replace(/[\s$]*\d+,\d{2}\s*$/, "")
+      .trim();
+    if (name.length < 3 || !/[A-Za-zÁÉÍÓÚÑ]/i.test(name)) continue;
+    if (/^\d+$/.test(name)) continue;
+    items.push({ name: name.replace(/\s{2,}/g, " "), amount: amts[amts.length - 1]! });
+    if (items.length >= 40) break;
+  }
+  const itemsSum = items.length > 0 ? items.reduce((a, i) => a + i.amount, 0) : null;
   let total: number | null = null;
+  let totalFromItems = false;
   // La línea de total es la que dice "total" sin ser "subtotal".
   const totalLines = lines.filter((l) => {
     const n = normText(l);
@@ -365,6 +397,24 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
           const v = dollarOnlyAmount(l);
           if (v != null) { best = v; break; }
         }
+      }
+    }
+    // Sin línea de total ni respaldo: la suma de los artículos, solo
+    // cuando se leyeron al menos 2 (con uno podría haber más sin leer).
+    if (best === 0 && items.length >= 2 && itemsSum != null && itemsSum > 0) {
+      best = itemsSum;
+      totalFromItems = true;
+    }
+    // Último recurso: el mayor importe con $ de todo el texto, con
+    // 1–2 decimales (el total vertical «$108.5» de un ticket sin línea
+    // de total, leído en una línea suelta). Solo valen líneas con el
+    // signo $: un importe de artículo («CONCHA 20.50») no es el total.
+    // Una fecha no es un importe.
+    if (best === 0) {
+      for (const l of lines) {
+        if (/\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}/.test(l)) continue;
+        if (!/\$\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2})/.test(l)) continue;
+        for (const a of amountsIn(l)) if (a > best && a < 1000000) best = a;
       }
     }
     total = best > 0 ? best : null;
@@ -513,27 +563,9 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
   const payment = nt.includes("efectivo") ? "Efectivo"
     : /tarjeta|credito|debito|visa|mastercard/.test(nt) ? "Tarjeta"
     : /transferencia|spei/.test(nt) ? "Transferencia" : null;
-  // Artículos: líneas con importe al final, que no sean totales, impuestos
-  // ni pago. Igual que en el previo.
-  const itemSkip = /total|iva|impuesto|cambio|efectivo|tarjeta|recib|saldo|puntos|redondeo|descuento|monto|importe|folio|clave|rastreo|cuenta|beneficiario|ordenante|concepto|banco|fecha|hora|operacion|spei/i;
-  const items: ReceiptItem[] = [];
-  for (const l of lines) {
-    if (itemSkip.test(l)) continue;
-    const amts = decimalAmounts(l);
-    if (amts.length === 0) continue;
-    const name = l
-      .replace(/[\s$]*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\s*$/, "")
-      .replace(/[\s$]*\d+,\d{2}\s*$/, "")
-      .trim();
-    if (name.length < 3 || !/[A-Za-zÁÉÍÓÚÑ]/i.test(name)) continue;
-    if (/^\d+$/.test(name)) continue;
-    items.push({ name: name.replace(/\s{2,}/g, " "), amount: amts[amts.length - 1]! });
-    if (items.length >= 40) break;
-  }
-  const itemsSum = items.length > 0 ? items.reduce((a, i) => a + i.amount, 0) : null;
   const sumsMatch = itemsSum != null && total != null ? Math.abs(itemsSum - total) <= 0.51 : null;
   const suggestedCategoryLabel = suggestTicketCategoryLabel(text);
-  return { store, date, total, subtotal, rfc, payment, items, itemsSum, sumsMatch, suggestedCategoryLabel, ivaAmount, ivaRate };
+  return { store, date, total, subtotal, rfc, payment, items, itemsSum, sumsMatch, totalFromItems, suggestedCategoryLabel, ivaAmount, ivaRate };
 }
 
 // ---- Dictado por voz (texto del reconocimiento de voz) ----

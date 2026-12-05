@@ -49,6 +49,15 @@
 // comprobación rápida de WebAssembly antes de la escalera para que un
 // bloqueo así falle de inmediato con su motivo, en vez de colgarse.
 
+// El analizador corre sobre cada texto leído para elegir por utilidad
+// (total > fecha > artículos), no por puntaje OCR: un texto puede
+// puntuar «usable» y no traer nada útil (BON PANE: 391 caracteres,
+// puntaje 138, sin total, sin fecha, sin artículos), y el texto que sí
+// trae el total puede ser solo «$108.5» (6 caracteres, puntaje 4).
+// smart.ts no importa de ocr.ts, así que no hay importación circular.
+import { parseReceiptText } from "./smart";
+import type { ReceiptRead } from "./smart";
+
 export type OcrProgress = { status: string; progress: number; downloadedMB?: number; totalMB?: number };
 
 // Causa del fallo, para que la app diga el motivo real en vez del texto
@@ -211,6 +220,123 @@ export async function preprocessReceiptImage(imageSrc: string): Promise<string> 
   return canvas.toDataURL("image/jpeg", 0.92);
 }
 
+// ---- Girar la foto 90° (texto vertical, como un total al margen) ----
+
+// Gira los píxeles de un canvas 90° en sentido horario o antihorario.
+// Función pura sobre los datos RGBA, para probarla sin navegador: un
+// ticket fotografiado de lado trae el texto vertical y girarlo lo deja
+// horizontal. Ancho y alto se intercambian. Horario: nuevo(x',y') =
+// viejo(y', alto-1-x'); antihorario: nuevo(x',y') = viejo(ancho-1-y', x').
+export function rotatePixels90(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  direction: "cw" | "ccw",
+): { data: Uint8ClampedArray; width: number; height: number } {
+  const out = new Uint8ClampedArray(data.length);
+  const newWidth = height;
+  const newHeight = width;
+  for (let y = 0; y < newHeight; y++) {
+    for (let x = 0; x < newWidth; x++) {
+      const sx = direction === "cw" ? y : width - 1 - y;
+      const sy = direction === "cw" ? height - 1 - x : x;
+      const si = (sy * width + sx) * 4;
+      const di = (y * newWidth + x) * 4;
+      out[di] = data[si]!;
+      out[di + 1] = data[si + 1]!;
+      out[di + 2] = data[si + 2]!;
+      out[di + 3] = data[si + 3]!;
+    }
+  }
+  return { data: out, width: newWidth, height: newHeight };
+}
+
+// Gira la foto 90° en sentido horario o antihorario y devuelve una data
+// URL JPEG, con la misma técnica de canvas que preprocessReceiptImage.
+// En canvas, rotate() con ángulo positivo gira en sentido horario (el
+// eje Y apunta hacia abajo).
+export async function rotateReceiptImage(imageSrc: string, direction: "cw" | "ccw"): Promise<string> {
+  const img = new Image();
+  await new Promise<void>((res, rej) => {
+    img.onload = () => res();
+    img.onerror = () => rej(new Error("No se pudo cargar la imagen para girarla."));
+    img.src = imageSrc;
+  });
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) throw new Error("No se pudo medir la imagen para girarla.");
+  const canvas = document.createElement("canvas");
+  canvas.width = h;
+  canvas.height = w;
+  const cx = canvas.getContext("2d");
+  if (!cx) throw new Error("No fue posible girar la imagen en este dispositivo.");
+  cx.translate(h / 2, w / 2);
+  cx.rotate(direction === "cw" ? Math.PI / 2 : -Math.PI / 2);
+  cx.drawImage(img, -w / 2, -h / 2, w, h);
+  return canvas.toDataURL("image/jpeg", 0.92);
+}
+
+// ---- Recortes: el total puede ir vertical al margen y la página
+// completa no lo segmenta ----
+
+// Rectángulo de recorte en fracciones (0..1) de la foto, para que no
+// dependa de la resolución.
+export type CropRect = { x: number; y: number; w: number; h: number };
+
+// Bandas centrales de los lados: ahí cae el sello vertical de un
+// ticket (BON PANE: el sello «$108.5 PAGADO» va al margen izquierdo,
+// tercio central). La banda es estrecha a propósito: si el recorte
+// incluye la palabra «PAGADO», la «P» se fusiona con el 5 y el OCR lee
+// «108.55»; solo los dígitos dan «$108.5» exacto.
+export const CROP_LEFT_MIDDLE: CropRect = { x: 0, y: 0.33, w: 0.45, h: 0.34 };
+export const CROP_RIGHT_MIDDLE: CropRect = { x: 0.55, y: 0.33, w: 0.45, h: 0.34 };
+
+// Recorta los píxeles de un canvas a un rectángulo en fracciones.
+// Función pura sobre los datos RGBA, para probarla sin navegador.
+export function cropPixels(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  rect: CropRect,
+): { data: Uint8ClampedArray; width: number; height: number } {
+  const sx = Math.max(0, Math.floor(rect.x * width));
+  const sy = Math.max(0, Math.floor(rect.y * height));
+  const sw = Math.max(1, Math.min(width - sx, Math.floor(rect.w * width)));
+  const sh = Math.max(1, Math.min(height - sy, Math.floor(rect.h * height)));
+  const out = new Uint8ClampedArray(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    const si = ((sy + y) * width + sx) * 4;
+    const di = y * sw * 4;
+    out.set(data.subarray(si, si + sw * 4), di);
+  }
+  return { data: out, width: sw, height: sh };
+}
+
+// Recorta la foto a un rectángulo en fracciones y devuelve una data URL
+// JPEG, con la misma técnica de canvas que preprocessReceiptImage.
+export async function cropReceiptImage(imageSrc: string, rect: CropRect): Promise<string> {
+  const img = new Image();
+  await new Promise<void>((res, rej) => {
+    img.onload = () => res();
+    img.onerror = () => rej(new Error("No se pudo cargar la imagen para recortarla."));
+    img.src = imageSrc;
+  });
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) throw new Error("No se pudo medir la imagen para recortarla.");
+  const sx = Math.max(0, Math.floor(rect.x * w));
+  const sy = Math.max(0, Math.floor(rect.y * h));
+  const sw = Math.max(1, Math.min(w - sx, Math.floor(rect.w * w)));
+  const sh = Math.max(1, Math.min(h - sy, Math.floor(rect.h * h)));
+  const canvas = document.createElement("canvas");
+  canvas.width = sw;
+  canvas.height = sh;
+  const cx = canvas.getContext("2d");
+  if (!cx) throw new Error("No fue posible recortar la imagen en este dispositivo.");
+  cx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return canvas.toDataURL("image/jpeg", 0.92);
+}
+
 // Calidad de un texto leído: palabras reales + dígitos + señales de
 // importe y fecha. Sirve para quedarse con el mejor intento de lectura.
 export function scoreOcrText(text: string): number {
@@ -222,6 +348,27 @@ export function scoreOcrText(text: string): number {
   return score;
 }
 
+// Utilidad del ANÁLISIS de un texto leído: lo que la persona necesita
+// para registrar el gasto. El total manda (sin total no hay importe que
+// prellenar); luego la fecha; luego los artículos (que además pueden
+// derivar el total cuando hay al menos 2). Un texto con total vale más
+// que cualquier texto sin total, por muchos dígitos que traiga: el sello
+// «$108.5» son solo 6 caracteres, puntaje OCR 4, y es el texto que
+// importa. Pero un total DERIVADO de la suma de artículos vale menos
+// que un total LEÍDO (línea de total, último tercio o importe suelto):
+// en texto girado basura, dos líneas espurias pueden sumar un total
+// falso (BON PANE, intento 5 girado: 2 artículos inventados suman
+// 10.30) y ese total falso no debe parar el ciclo ni ganarle al total
+// real que trae un recorte. Función pura sobre el análisis, para
+// probarla sin navegador.
+export function scoreReceiptAnalysis(parsed: ReceiptRead): number {
+  let score = 0;
+  if (parsed.total != null) score += parsed.totalFromItems ? 60 : 100;
+  if (parsed.date != null) score += 40;
+  score += Math.min(parsed.items.length, 10) * 5;
+  return score;
+}
+
 // Un texto sirve para analizarlo: trae varias palabras o un importe.
 export function isUsableOcrText(text: string): boolean {
   return scoreOcrText(text) >= 20;
@@ -229,37 +376,72 @@ export function isUsableOcrText(text: string): boolean {
 
 type PsmMode = NonNullable<Parameters<TesseractWorker["setParameters"]>[0]["tessedit_pageseg_mode"]>;
 
-// Lee la foto con reintentos: primero como viene (PSM automático, el
-// comportamiento actual); si el texto no sirve, reintenta con la foto
-// preparada (ampliada, grises, contraste) en PSM 6 y luego en PSM 11, y
-// se queda con el mejor texto. Si un intento falla (el lector se cae con
-// esa imagen), se sigue con el siguiente en vez de fallar de inmediato;
-// solo si ningún intento devuelve texto se lanza el error de lectura.
+// Lee la foto con reintentos y se queda con el texto cuyo ANÁLISIS es
+// mejor, no con el de mayor puntaje OCR: un texto puede puntuar
+// «usable» (391 caracteres, puntaje 138 en BON PANE) y no traer total,
+// fecha ni artículos, y el texto que sí trae el total puede ser solo
+// «$108.5» (6 caracteres, puntaje 4). Tras cada intento se corre el
+// analizador sobre el texto; el ciclo se detiene ANTES solo cuando el
+// mejor análisis trae un total LEÍDO (no derivado de la suma de
+// artículos: un total derivado no para el ciclo, porque en texto girado
+// dos líneas espurias pueden sumar un total falso) — si el intento 1 ya
+// da total leído, se detiene ahí como hoy (la mayoría de los tickets se
+// lee en el intento 1) y la vía rápida no cambia. Si no hay total
+// original PSM 3, preparada PSM 6 y PSM 11, preparada girada 90° en
+// ambos sentidos en PSM 6 y, al final, recortes de las bandas centrales
+// de los lados girados 90° en PSM 11 (el sello vertical de un ticket no
+// se segmenta en la página completa: solo aislado se lee «$108.5»).
+// Al final, si el texto ganador trae total pero no fecha y otro intento
+// sí trae fecha, se juntan ambos textos para que el formulario prellene
+// importe y fecha. Si un intento falla, se sigue con el siguiente; solo
+// si ningún intento devuelve texto se lanza el error de lectura.
 // Los modos PSM vienen del módulo cargado en forma dinámica (mod.PSM)
 // para no meter tesseract.js en el paquete inicial.
-async function recognizeWithRetries(
+export async function recognizeWithRetries(
   worker: TesseractWorker,
   imageSrc: string,
   emit: (p: OcrProgress) => void,
   attemptLog: string[],
   psmEnum: TesseractModule["PSM"],
 ): Promise<string> {
-  let bestText = "";
-  let bestScore = -1;
+  type Candidate = { text: string; ocrScore: number; analysis: number; parsed: ReceiptRead; index: number };
+  const candidates: Candidate[] = [];
+  let best: Candidate | null = null;
+  const consider = (text: string, index: number): Candidate => {
+    const parsed = parseReceiptText(text);
+    return { text, ocrScore: scoreOcrText(text), analysis: scoreReceiptAnalysis(parsed), parsed, index };
+  };
   let preparedSrc: string | null = null;
   const prepare = async (): Promise<string> => {
     if (preparedSrc == null) preparedSrc = await preprocessReceiptImage(imageSrc);
     return preparedSrc;
   };
+  const rotatePrepared = async (direction: "cw" | "ccw"): Promise<string> => {
+    const prepared = await prepare();
+    return rotateReceiptImage(prepared, direction);
+  };
+  const cropRotated = async (rect: CropRect, direction: "cw" | "ccw"): Promise<string> => {
+    const cropped = await cropReceiptImage(imageSrc, rect);
+    return rotateReceiptImage(cropped, direction);
+  };
   const attempts: { label: string; psm: PsmMode; src: () => Promise<string> }[] = [
     { label: "original PSM 3", psm: psmEnum.AUTO, src: async () => imageSrc },
     { label: "preparada PSM 6", psm: psmEnum.SINGLE_BLOCK, src: prepare },
     { label: "preparada PSM 11", psm: psmEnum.SPARSE_TEXT, src: prepare },
+    { label: "preparada girada 90° horario PSM 6", psm: psmEnum.SINGLE_BLOCK, src: () => rotatePrepared("cw") },
+    { label: "preparada girada 90° antihorario PSM 6", psm: psmEnum.SINGLE_BLOCK, src: () => rotatePrepared("ccw") },
+    { label: "banda izquierda-central girada 90° antihorario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_LEFT_MIDDLE, "ccw") },
+    { label: "banda derecha-central girada 90° antihorario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_RIGHT_MIDDLE, "ccw") },
+    { label: "banda izquierda-central girada 90° horario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_LEFT_MIDDLE, "cw") },
+    { label: "banda derecha-central girada 90° horario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_RIGHT_MIDDLE, "cw") },
   ];
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i]!;
     if (i > 0) {
-      if (isUsableOcrText(bestText)) break;
+      // Solo un total LEÍDO para el ciclo: un total derivado de la suma
+      // de artículos no basta (dos líneas espurias en texto girado
+      // pueden sumar un total falso y tapar el total real del recorte).
+      if (best != null && best.parsed.total != null && !best.parsed.totalFromItems) break;
       emit({ status: "retry-read", progress: 0 });
     }
     let src: string;
@@ -273,20 +455,35 @@ async function recognizeWithRetries(
       await worker.setParameters({ tessedit_pageseg_mode: attempt.psm });
       const { data } = await worker.recognize(src);
       const text = data.text || "";
-      const score = scoreOcrText(text);
-      attemptLog.push(`${attempt.label}: ${text.trim().length} caracteres, puntaje ${score}`);
-      if (score > bestScore) {
-        bestScore = score;
-        bestText = text;
-      }
+      const c = consider(text, i);
+      candidates.push(c);
+      if (!best || c.analysis > best.analysis || (c.analysis === best.analysis && c.ocrScore > best.ocrScore)) best = c;
+      attemptLog.push(
+        `${attempt.label}: ${text.trim().length} caracteres, puntaje ${c.ocrScore}, análisis ${c.analysis} (total ${c.parsed.total ?? "null"}, fecha ${c.parsed.date ?? "null"}, artículos ${c.parsed.items.length})`,
+      );
     } catch (err) {
       attemptLog.push(`${attempt.label}: falló (${serializeErr(err)})`);
     }
   }
-  if (!bestText.trim()) {
+  if (best == null || !best.text.trim()) {
     throw new OcrError("read", "No se pudo leer el texto del comprobante.", attemptLog.join(" | "));
   }
-  return bestText;
+  // El ganador trae el total; si le falta la fecha y otro intento sí la
+  // trae, se juntan ambos textos para que el formulario prellene importe
+  // y fecha. El total manda: el texto con total siempre gana al de solo
+  // fecha, así que el ganador es el del total.
+  if (best.parsed.total != null && best.parsed.date == null) {
+    let dateCand: Candidate | null = null;
+    for (const c of candidates) {
+      if (c.index === best.index || c.parsed.date == null) continue;
+      if (!dateCand || c.analysis > dateCand.analysis || (c.analysis === dateCand.analysis && c.ocrScore > dateCand.ocrScore)) dateCand = c;
+    }
+    if (dateCand != null) {
+      attemptLog.push(`se juntó el texto con fecha del intento ${dateCand.index + 1} para completar el total`);
+      return `${best.text}\n${dateCand.text}`;
+    }
+  }
+  return best.text;
 }
 
 export const OCR_WORKER_PATH = "/tesseract/worker.min.js";
