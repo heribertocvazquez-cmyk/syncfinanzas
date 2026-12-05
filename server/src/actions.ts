@@ -404,28 +404,32 @@ export type InvoiceRow = {
   movementId: number | null; linkedAt: string | null; createdByProfileId: number | null; createdAt: string | null;
 };
 const INVOICE_COLUMNS = "id, household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id, created_at";
+// postgres.js devuelve el bigint (int8) como TEXTO: id, household_id,
+// movement_id y created_by_profile_id pueden llegar como "1" (mismo
+// defecto que revocar passkeys, dfd8786); toInvoiceRow los convierte
+// a número para que las comparaciones === y los Map/Set no fallen.
 type InvoiceDbRow = {
-  id: number; household_id: number; uuid: string; issued_date: string | Date;
+  id: number | string; household_id: number | string; uuid: string; issued_date: string | Date;
   issuer_rfc: string; issuer_name: string | null; receiver_rfc: string; receiver_name: string | null;
   cfdi_type: string; serie: string | null; folio: string | null;
   subtotal: number; discount: number; total: number; currency: string;
   vat_amount: number; vat_withheld: number; ieps_amount: number;
   cfdi_use: string | null; payment_form: string | null; payment_method: string | null;
   concepts_count: number; first_concept: string | null;
-  movement_id: number | null; linked_at: string | Date | null; created_by_profile_id: number | null; created_at: string | Date | null;
+  movement_id: number | string | null; linked_at: string | Date | null; created_by_profile_id: number | string | null; created_at: string | Date | null;
 };
 function toInvoiceRow(r: InvoiceDbRow): InvoiceRow {
   const dstr = (v: string | Date | null): string | null => (v == null ? null : (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10)));
   return {
-    id: r.id, householdId: r.household_id, uuid: r.uuid, issuedDate: dstr(r.issued_date) ?? "",
+    id: Number(r.id), householdId: Number(r.household_id), uuid: r.uuid, issuedDate: dstr(r.issued_date) ?? "",
     issuerRfc: r.issuer_rfc, issuerName: r.issuer_name, receiverRfc: r.receiver_rfc, receiverName: r.receiver_name,
     cfdiType: r.cfdi_type, serie: r.serie, folio: r.folio,
     subtotal: r.subtotal, discount: r.discount, total: r.total, currency: r.currency,
     vatAmount: r.vat_amount, vatWithheld: r.vat_withheld, iepsAmount: r.ieps_amount,
     cfdiUse: r.cfdi_use, paymentForm: r.payment_form, paymentMethod: r.payment_method,
     conceptsCount: r.concepts_count, firstConcept: r.first_concept,
-    movementId: r.movement_id, linkedAt: r.linked_at == null ? null : (r.linked_at instanceof Date ? r.linked_at.toISOString() : String(r.linked_at)),
-    createdByProfileId: r.created_by_profile_id,
+    movementId: r.movement_id == null ? null : Number(r.movement_id), linkedAt: r.linked_at == null ? null : (r.linked_at instanceof Date ? r.linked_at.toISOString() : String(r.linked_at)),
+    createdByProfileId: r.created_by_profile_id == null ? null : Number(r.created_by_profile_id),
     createdAt: r.created_at == null ? null : (r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at)),
   };
 }
@@ -3847,7 +3851,8 @@ export const Actions = {
             checkInvoiceAmountMatch(movement, inv.total);
           }
           const res = (await db.execute(sql`INSERT INTO invoices (household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id) VALUES (${hid}, ${inv.uuid}, ${inv.issuedDate}, ${inv.issuerRfc}, ${inv.issuerName}, ${inv.receiverRfc}, ${inv.receiverName}, ${inv.cfdiType}, ${inv.serie}, ${inv.folio}, ${inv.subtotal}, ${inv.discount}, ${inv.total}, ${inv.currency}, ${inv.vatAmount}, ${inv.vatWithheld}, ${inv.iepsAmount}, ${inv.cfdiUse}, ${inv.paymentForm}, ${inv.paymentMethod}, ${inv.conceptsCount}, ${inv.firstConcept}, ${movementId}, ${movementId != null ? new Date().toISOString() : null}, ${creatorId}) RETURNING id`)) as unknown as { rows?: { id: number }[] } | { id: number }[];
-          const newId = rowsOfSql<{ id: number }>(res)[0]?.id ?? null;
+          const rawNewId = rowsOfSql<{ id: number | string }>(res)[0]?.id ?? null;
+          const newId = rawNewId == null ? null : Number(rawNewId);
           batchUuids.add(key);
           let taxApplied = true;
           if (movementId != null && newId != null) taxApplied = await applyInvoiceTaxToMovement(db, movementId, inv.vatAmount, inv.taxRate);
