@@ -45,6 +45,10 @@ export interface SavedMovement {
   date: string; // YYYY-MM-DD
   visibility: string;
   profileId: number | null;
+  // IVA registrado del gasto (2026-12-05): tasa (16/8/0) e importe en
+  // moneda del hogar; nulos cuando no se registró. Solo en gastos.
+  taxRate: number | null;
+  taxAmount: number | null;
 }
 
 export type MovementChange =

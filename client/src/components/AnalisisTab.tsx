@@ -1,0 +1,260 @@
+// Pestaña «Análisis» (2026-12-05): análisis financiero con IVA del mes.
+// Cuatro vistas: Resumen del mes, IVA, Tendencias (12 meses) y
+// Presupuestos. Los importes vienen del servidor (getFinancialAnalysis)
+// en moneda del hogar; el IVA nunca entra en saldos, Disponible,
+// «Te queda del mes», presupuestos, tandas ni fondos: solo se muestra.
+// Datos viejos sin IVA: no se estima nada; se muestra la cobertura
+// («12 de 20 gastos con IVA registrado») y, sin IVA en el mes, la
+// tarjeta «Sin IVA registrado».
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../api";
+import { money2 } from "../lib/format";
+import { FacturasSection } from "./InvoiceSection";
+
+export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos";
+
+const VIEWS: { id: AnalysisView; label: string }[] = [
+  { id: "resumen", label: "Resumen del mes" },
+  { id: "iva", label: "IVA" },
+  { id: "tendencias", label: "Tendencias" },
+  { id: "presupuestos", label: "Presupuestos" },
+];
+
+function todayMonth(): string {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`;
+}
+function fmtMonth(ym: string): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const s = new Date(y, (m || 1) - 1, 1).toLocaleDateString("es-MX", { month: "long", year: "numeric" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function fmtMonthShort(ym: string): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, 1).toLocaleDateString("es-MX", { month: "short", year: "numeric" });
+}
+function shiftMonth(ym: string, delta: number): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function pctDelta(now: number, prev: number): string | null {
+  if (!prev) return null;
+  const p = Math.round(((now - prev) / prev) * 1000) / 10;
+  return `${p > 0 ? "+" : ""}${p}%`;
+}
+
+export function AnalisisTab({ householdId }: { householdId: number }) {
+  const [month, setMonth] = useState(todayMonth);
+  const [view, setView] = useState<AnalysisView>("resumen");
+  const [detailCat, setDetailCat] = useState<number | null>(null);
+  const q = useQuery({
+    queryKey: ["analisis", householdId, month],
+    queryFn: () => api.getFinancialAnalysis({ householdId, month }),
+  });
+  const d = q.data;
+  const s = d?.summary;
+  const top3 = d ? d.byCategory.slice(0, 3) : [];
+  const last3 = d ? d.series.slice(-3) : [];
+  const maxSeries = d ? Math.max(1, ...d.series.map((m) => Math.max(m.income, m.expense))) : 1;
+  const maxTax = d ? Math.max(1, ...d.series.map((m) => m.tax)) : 1;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-bold">Análisis</h2>
+        <div className="flex items-center gap-1">
+          <button type="button" aria-label="Mes anterior" onClick={() => setMonth((m) => shiftMonth(m, -1))} className="w-9 h-9 rounded-full border border-[var(--border)] font-bold text-lg leading-none">‹</button>
+          <span className="min-w-28 text-center font-bold">{d ? fmtMonth(d.month) : fmtMonth(month)}</span>
+          <button type="button" aria-label="Mes siguiente" onClick={() => setMonth((m) => shiftMonth(m, 1))} className="w-9 h-9 rounded-full border border-[var(--border)] font-bold text-lg leading-none">›</button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Vistas del análisis">
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            role="tab"
+            aria-selected={view === v.id}
+            onClick={() => { setView(v.id); setDetailCat(null); }}
+            className={`px-3 py-1.5 rounded-full border text-sm ${view === v.id ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] font-bold" : "border-[var(--border)]"}`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+
+      {q.isPending && <p className="text-sm text-[var(--dim)]">Cargando análisis…</p>}
+      {q.isError && (
+        <div className="rounded-xl border border-[var(--border)] p-3">
+          <p className="text-sm">No se pudo cargar el análisis. Inténtelo de nuevo.</p>
+          <button type="button" onClick={() => void q.refetch()} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Reintentar</button>
+        </div>
+      )}
+
+      {d && !d.taxAvailable && (
+        <p className="rounded-xl border border-[var(--gold)] bg-[var(--surface2)] p-3 text-sm font-bold" role="note">
+          IVA no disponible: falta aplicar la migración en la base de datos (add-movements-iva.sql).
+        </p>
+      )}
+
+      {d && s && view === "resumen" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Ingresos</p><p className="font-bold">{money2(s.income)}</p></div>
+            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Gastos</p><p className="font-bold">{money2(s.expense)}</p></div>
+            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Neto</p><p className="font-bold">{money2(s.net)}</p></div>
+            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Te queda del mes</p><p className="font-bold">{money2(s.remaining)}</p></div>
+          </div>
+
+          {d.taxAvailable && (
+            <div className="rounded-xl border border-[var(--gold)] p-3">
+              <p className="text-xs text-[var(--dim)]">IVA pagado</p>
+              <p className="font-bold text-lg">{money2(s.tax)}</p>
+              <p className="text-sm text-[var(--dim)]">
+                {s.taxPctOfExpense}% del gasto · {s.withTaxCount} de {s.totalExpenseCount} gastos con IVA registrado ({money2(s.withTaxAmount)}) · {s.withoutTaxCount} sin IVA ({money2(s.withoutTaxAmount)})
+              </p>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Por categoría</p>
+            {top3.length === 0 && <p className="text-sm text-[var(--dim)] mt-1">Sin gastos en el mes.</p>}
+            <ul className="mt-2 space-y-2">
+              {top3.map((c) => (
+                <li key={c.categoryId ?? 0}>
+                  <button type="button" aria-expanded={detailCat === c.categoryId} onClick={() => setDetailCat((cur) => (cur === c.categoryId ? null : c.categoryId))} className="w-full text-left">
+                    <span className="flex justify-between gap-2 text-sm"><span className="font-semibold">{c.name}</span><span>{money2(c.expense)}</span></span>
+                    <span className="flex justify-between gap-2 text-xs text-[var(--dim)]"><span>IVA</span><span>{money2(c.tax)}</span></span>
+                  </button>
+                  {detailCat === c.categoryId && (
+                    <p className="text-xs text-[var(--dim)] mt-1">De lo gastado en {c.name}, {money2(c.tax)} fue IVA ({c.expense > 0 ? Math.round(c.tax / c.expense * 10000) / 100 : 0}% del gasto de la categoría).</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {d.budgets.length > 0 && (
+            <div className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">Presupuestos</p>
+              <ul className="mt-2 space-y-2">
+                {d.budgets.map((b) => (
+                  <li key={b.id} className="text-sm">
+                    <span className="flex justify-between gap-2"><span className="font-semibold">{b.name}</span><span>{money2(b.spent)} de {money2(b.amount)}</span></span>
+                    <span className="mt-1 block h-2 rounded-full bg-[var(--surface2)] overflow-hidden"><span className="block h-full bg-[var(--accent)]" style={{ width: `${Math.min(100, b.pct)}%` }} /></span>
+                    {d.taxAvailable && b.tax > 0 && <span className="text-xs text-[var(--dim)]">de lo gastado, {money2(b.tax)} fue IVA</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Variación vs el mes anterior</p>
+            <p className="text-sm mt-1">Gastos: {money2(s.expense)} frente a {money2(s.prevMonthExpense)}{pctDelta(s.expense, s.prevMonthExpense) ? ` (${pctDelta(s.expense, s.prevMonthExpense)})` : ""}</p>
+            {d.taxAvailable && <p className="text-sm">IVA: {money2(s.tax)} frente a {money2(s.prevMonthTax)}{pctDelta(s.tax, s.prevMonthTax) ? ` (${pctDelta(s.tax, s.prevMonthTax)})` : ""}</p>}
+          </div>
+        </div>
+      )}
+
+      {d && s && view === "iva" && (
+        <div className="space-y-4">
+          {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
+            <div className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">Sin IVA registrado</p>
+              <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
+              <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o lea el comprobante.</p>
+            </div>
+          ) : (
+            <>
+              <div className="rounded-xl border border-[var(--border)] p-3">
+                <p className="font-bold">IVA pagado · últimos 3 meses</p>
+                <div className="mt-3 flex items-end gap-3 h-28">
+                  {last3.map((m) => (
+                    <div key={m.month} className="flex-1 flex flex-col items-center gap-1">
+                      <span className="text-xs font-bold">{money2(m.tax)}</span>
+                      <div className="w-full max-w-10 rounded-t bg-[var(--gold)]" style={{ height: `${Math.max(4, (m.tax / maxTax) * 80)}px` }} />
+                      <span className="text-xs text-[var(--dim)]">{fmtMonthShort(m.month)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--border)] p-3">
+                <p className="font-bold">IVA por categoría</p>
+                <table className="w-full mt-2 text-sm">
+                  <thead><tr className="text-left text-[var(--dim)]"><th className="font-semibold py-1">Categoría</th><th className="font-semibold py-1 text-right">Gasto</th><th className="font-semibold py-1 text-right">IVA</th>{d.invoicesAvailable && <th className="font-semibold py-1 text-right">IVA en facturas</th>}</tr></thead>
+                  <tbody>
+                    {d.byCategory.map((c) => (
+                      <tr key={c.categoryId ?? 0} className="border-t border-[var(--border)]"><td className="py-1">{c.name}</td><td className="py-1 text-right">{money2(c.expense)}</td><td className="py-1 text-right font-semibold">{money2(c.tax)}</td>{d.invoicesAvailable && <td className="py-1 text-right">{money2(c.invoiceTax)}</td>}</tr>
+                    ))}
+                    {d.invoicesAvailable && d.invoices.unlinkedCount > 0 && (
+                      <tr className="border-t border-[var(--border)]"><td className="py-1">Sin ligar</td><td className="py-1 text-right">—</td><td className="py-1 text-right">—</td><td className="py-1 text-right font-semibold">{money2(d.invoices.unlinkedVat)}</td></tr>
+                    )}
+                    <tr className="border-t-2 border-[var(--border)] font-bold"><td className="py-1">Total</td><td className="py-1 text-right">{money2(s.expense)}</td><td className="py-1 text-right">{money2(s.tax)}</td>{d.invoicesAvailable && <td className="py-1 text-right">{money2(d.invoices.creditableVat)}</td>}</tr>
+                  </tbody>
+                </table>
+                <p className="text-xs text-[var(--dim)] mt-2">En gasolina el IVA se toma de la línea del ticket, no del 16% del subtotal: el litro ya trae IVA e IEPS.</p>
+              </div>
+            </>
+          )}
+          <FacturasSection householdId={householdId} data={d} onChanged={() => void q.refetch()} />
+        </div>
+      )}
+
+      {d && view === "tendencias" && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Ingresos, gastos y neto · 12 meses</p>
+            <div className="mt-3 flex items-end gap-1.5 h-36 overflow-x-auto">
+              {d.series.map((m) => (
+                <button
+                  key={m.month}
+                  type="button"
+                  aria-label={`Ver ${fmtMonth(m.month)}`}
+                  onClick={() => { setMonth(m.month); setView("resumen"); }}
+                  className="flex-1 min-w-8 flex flex-col items-center gap-1"
+                >
+                  <span className="text-[10px] font-bold">{m.month === month ? "●" : ""}</span>
+                  <div className="flex items-end gap-0.5 h-24">
+                    <div className="w-2.5 rounded-t bg-[var(--accent)]" style={{ height: `${Math.max(2, (m.income / maxSeries) * 90)}px` }} title={`Ingresos ${money2(m.income)}`} />
+                    <div className="w-2.5 rounded-t bg-[var(--red)]" style={{ height: `${Math.max(2, (m.expense / maxSeries) * 90)}px` }} title={`Gastos ${money2(m.expense)}`} />
+                  </div>
+                  <span className="text-[10px] text-[var(--dim)]">{fmtMonthShort(m.month)}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-[var(--dim)] mt-2"><span className="text-[var(--accent)]">■</span> Ingresos · <span className="text-[var(--red)]">■</span> Gastos · toque un mes para ver su detalle.</p>
+          </div>
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">IVA · 12 meses</p>
+            <div className="mt-3 flex items-end gap-1.5 h-28 overflow-x-auto">
+              {d.series.map((m) => (
+                <div key={m.month} className="flex-1 min-w-8 flex flex-col items-center gap-1">
+                  <div className="w-4 rounded-t bg-[var(--gold)]" style={{ height: `${Math.max(2, (m.tax / maxTax) * 80)}px` }} title={`IVA ${money2(m.tax)}`} />
+                  <span className="text-[10px] text-[var(--dim)]">{fmtMonthShort(m.month)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {d && view === "presupuestos" && (
+        <div className="space-y-3">
+          {d.budgets.length === 0 && <p className="text-sm text-[var(--dim)]">Sin presupuestos en el mes.</p>}
+          {d.budgets.map((b) => (
+            <div key={b.id} className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">{b.name}</p>
+              <p className="text-sm mt-1">{money2(b.spent)} de {money2(b.amount)} · {b.pct}%</p>
+              <span className="mt-1 block h-2 rounded-full bg-[var(--surface2)] overflow-hidden"><span className="block h-full bg-[var(--accent)]" style={{ width: `${Math.min(100, b.pct)}%` }} /></span>
+              {d.taxAvailable && b.tax > 0 && <p className="text-sm text-[var(--dim)] mt-1">de lo gastado, {money2(b.tax)} fue IVA</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

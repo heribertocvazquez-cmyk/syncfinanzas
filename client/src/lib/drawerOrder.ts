@@ -8,17 +8,18 @@ import type { Tab } from "../App";
 // dueño) y Configuración al final, arriba de Mike. Dentro de cada grupo
 // los módulos van en orden alfabético (español, sin distinguir acentos),
 // SALVO Mi dinero, que va por importancia según Heriberto (2026-11-18):
-// Inicio, Personal, Hogar, Cuentas, Movimientos (ver MI_DINERO_ORDER).
+// Inicio, Personal, Hogar, Cuentas, Movimientos, Análisis (2026-12-05),
+// Gastos recurrentes (ver MI_DINERO_ORDER).
 // El orden se aplica al pintar (ver orderDrawerTabs). Hogar va en Mi
 // dinero; Guía de uso va en Configuración, junto a Vista.
 export const DRAWER_GROUPS: { title: string; tabs: Tab[] }[] = [
-  { title: "Mi dinero", tabs: ["inicio", "personal", "movimientos", "cuentas", "hogar", "recurrentes"] },
+  { title: "Mi dinero", tabs: ["inicio", "personal", "movimientos", "analisis", "cuentas", "hogar", "recurrentes"] },
   { title: "Planes y tandas", tabs: ["presupuestos", "metas", "fondos", "aportaciones", "tandas"] },
   { title: "Ajustes", tabs: ["patrimonio", "acuerdos", "categorias", "perfiles"] },
 ];
 
 /** Orden por importancia del grupo Mi dinero, decidido por Heriberto (2026-11-18). */
-export const MI_DINERO_ORDER: Tab[] = ["inicio", "personal", "hogar", "cuentas", "movimientos", "recurrentes"];
+export const MI_DINERO_ORDER: Tab[] = ["inicio", "personal", "hogar", "cuentas", "movimientos", "analisis", "recurrentes"];
 
 /**
  * Ordena los módulos de un grupo del cajón: Mi dinero va en el orden

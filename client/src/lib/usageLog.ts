@@ -15,7 +15,7 @@ export const USAGE_MODULES = [
   "inicio", "personal", "tandas", "movimientos", "cuentas", "categorias",
   "presupuestos", "fondos", "aportaciones", "metas", "acuerdos",
   "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador",
-  "legales", "recurrentes",
+  "legales", "recurrentes", "analisis",
 ] as const;
 export type UsageModule = (typeof USAGE_MODULES)[number];
 
@@ -28,6 +28,7 @@ export const USAGE_ACTIONS = [
   "guardar_fondo",
   "aportar_meta",
   "retirar_meta",
+  "subir_facturas",
 ] as const;
 export type UsageAction = (typeof USAGE_ACTIONS)[number];
 
@@ -51,6 +52,7 @@ export const USAGE_MODULE_LABEL: Record<UsageModule, string> = {
   desarrollador: "Desarrollador",
   legales: "Documentos legales",
   recurrentes: "Gastos recurrentes",
+  analisis: "Análisis",
 };
 
 export const USAGE_ACTION_LABEL: Record<UsageAction, string> = {
@@ -62,6 +64,7 @@ export const USAGE_ACTION_LABEL: Record<UsageAction, string> = {
   guardar_fondo: "Guardar fondo",
   aportar_meta: "Aportar a meta",
   retirar_meta: "Retirar de meta",
+  subir_facturas: "Subir facturas",
 };
 
 export function usageModuleLabel(module: string): string {

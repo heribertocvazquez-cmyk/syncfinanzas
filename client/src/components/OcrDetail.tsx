@@ -18,6 +18,7 @@ export function OcrDetail({ detail }: { detail: ReceiptRead }) {
         {detail.rfc && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">RFC</dt><dd className="font-semibold text-right">{detail.rfc}</dd></div>}
         {detail.payment && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Forma de pago</dt><dd className="font-semibold text-right">{detail.payment}</dd></div>}
         {detail.subtotal != null && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Subtotal</dt><dd className="font-semibold text-right">{money2(detail.subtotal)}</dd></div>}
+        {detail.ivaAmount != null && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">IVA{detail.ivaRate != null ? ` (${detail.ivaRate}%)` : ""}</dt><dd className="font-semibold text-right">{money2(detail.ivaAmount)}</dd></div>}
         <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Total</dt><dd className="font-semibold text-right">{money2(detail.total ?? 0)}{detail.sumsMatch === false && <span className="ml-1 font-bold text-[var(--red)]">· Por revisar</span>}</dd></div>
       </dl>
       {detail.items.length > 0 && (

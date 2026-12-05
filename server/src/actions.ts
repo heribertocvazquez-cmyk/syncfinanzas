@@ -344,6 +344,180 @@ async function writeMovementFx(db: Ctx["db"], movementId: number, fx: MovementFx
     return true;
   } catch { return false; }
 }
+// ---- IVA de un gasto (supabase/add-movements-iva.sql, 2026-12-05) ----
+// movements.tax_rate (16/8/0/NULL; 0 = exento, distinto de NULL) y
+// movements.tax_amount (moneda del hogar, NULL = sin registrar). El IVA
+// es una parte del importe ya registrado, no un cargo extra: ningún
+// total, saldo ni presupuesto cambia por él. Las columnas NO están en el
+// esquema Drizzle (lección Drizzle): acceso por SQL directo con listas
+// explícitas, tolerante — sin el SQL, las lecturas devuelven vacío y las
+// escrituras false, y la app sigue como hoy.
+export type MovementTax = { taxRate: number | null; taxAmount: number | null };
+async function readMovementTax(db: Ctx["db"], householdId: number): Promise<Map<number, MovementTax>> {
+  const out = new Map<number, MovementTax>();
+  try {
+    const res = (await db.execute(sql`SELECT id, tax_rate, tax_amount FROM movements WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number; tax_rate: number | null; tax_amount: number | null }[] } | { id: number; tax_rate: number | null; tax_amount: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const r of rows) out.set(r.id, { taxRate: r.tax_rate, taxAmount: r.tax_amount });
+  } catch { /* columnas aún no creadas */ }
+  return out;
+}
+async function writeMovementTax(db: Ctx["db"], movementId: number, tax: MovementTax): Promise<boolean> {
+  try {
+    await db.execute(sql`UPDATE movements SET tax_rate = ${tax.taxRate}, tax_amount = ${tax.taxAmount} WHERE id = ${movementId}`);
+    return true;
+  } catch { return false; }
+}
+// ¿Existen las columnas de IVA? Una sola sonda: si la consulta falla, el
+// SQL aún no se corrió y el módulo muestra «IVA no disponible» en vez de
+// romperse (misma degradación que budget_id/split_group_id).
+async function taxColumnsExist(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT tax_rate, tax_amount FROM movements WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
+// IVA de un importe con tasa, redondeado a centavos: el IVA es la parte
+// del total que corresponde a la tasa (total − total/(1+tasa/100)).
+// Ejemplo: $1,000.00 al 16% → subtotal $862.07, IVA $137.93.
+const taxFromRate = (amount: number, rate: number): number => round2(amount - amount / (1 + rate / 100));
+// ---- Facturas (CFDI) recibidas (supabase/add-invoices.sql, 2026-12-05) ----
+// Tabla invoices: solo los campos extraídos de cada XML de CFDI 4.0 que
+// el usuario sube. El XML crudo, los sellos y los certificados NO se
+// guardan ni se envían al servidor: el XML se lee en el teléfono y solo
+// viajan los campos extraídos. La tabla NO está en el esquema Drizzle
+// (lección Drizzle): acceso por SQL directo con listas explícitas,
+// tolerante — sin el SQL, las lecturas devuelven vacío y las escrituras
+// fallan con mensaje formal, y la app sigue como hoy. El ligado vive en
+// invoices.movement_id (movements no cambia); la tasa del XML NO se
+// guarda en la factura (la SQL no tiene columna): al ligar en la subida
+// se escribe en el gasto, y al ligar después la tasa queda nula (solo se
+// conoce el importe del documento).
+export type InvoiceRow = {
+  id: number; householdId: number; uuid: string; issuedDate: string;
+  issuerRfc: string; issuerName: string | null; receiverRfc: string; receiverName: string | null;
+  cfdiType: string; serie: string | null; folio: string | null;
+  subtotal: number; discount: number; total: number; currency: string;
+  vatAmount: number; vatWithheld: number; iepsAmount: number;
+  cfdiUse: string | null; paymentForm: string | null; paymentMethod: string | null;
+  conceptsCount: number; firstConcept: string | null;
+  movementId: number | null; linkedAt: string | null; createdByProfileId: number | null; createdAt: string | null;
+};
+const INVOICE_COLUMNS = "id, household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id, created_at";
+type InvoiceDbRow = {
+  id: number; household_id: number; uuid: string; issued_date: string | Date;
+  issuer_rfc: string; issuer_name: string | null; receiver_rfc: string; receiver_name: string | null;
+  cfdi_type: string; serie: string | null; folio: string | null;
+  subtotal: number; discount: number; total: number; currency: string;
+  vat_amount: number; vat_withheld: number; ieps_amount: number;
+  cfdi_use: string | null; payment_form: string | null; payment_method: string | null;
+  concepts_count: number; first_concept: string | null;
+  movement_id: number | null; linked_at: string | Date | null; created_by_profile_id: number | null; created_at: string | Date | null;
+};
+function toInvoiceRow(r: InvoiceDbRow): InvoiceRow {
+  const dstr = (v: string | Date | null): string | null => (v == null ? null : (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10)));
+  return {
+    id: r.id, householdId: r.household_id, uuid: r.uuid, issuedDate: dstr(r.issued_date) ?? "",
+    issuerRfc: r.issuer_rfc, issuerName: r.issuer_name, receiverRfc: r.receiver_rfc, receiverName: r.receiver_name,
+    cfdiType: r.cfdi_type, serie: r.serie, folio: r.folio,
+    subtotal: r.subtotal, discount: r.discount, total: r.total, currency: r.currency,
+    vatAmount: r.vat_amount, vatWithheld: r.vat_withheld, iepsAmount: r.ieps_amount,
+    cfdiUse: r.cfdi_use, paymentForm: r.payment_form, paymentMethod: r.payment_method,
+    conceptsCount: r.concepts_count, firstConcept: r.first_concept,
+    movementId: r.movement_id, linkedAt: r.linked_at == null ? null : (r.linked_at instanceof Date ? r.linked_at.toISOString() : String(r.linked_at)),
+    createdByProfileId: r.created_by_profile_id,
+    createdAt: r.created_at == null ? null : (r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at)),
+  };
+}
+async function invoicesTableExists(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT id FROM invoices WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
+async function readInvoices(db: Ctx["db"], householdId: number): Promise<InvoiceRow[]> {
+  try {
+    const res = (await db.execute(sql`SELECT ${sql.raw(INVOICE_COLUMNS)} FROM invoices WHERE household_id = ${householdId} ORDER BY issued_date DESC, id DESC`)) as unknown as { rows?: InvoiceDbRow[] } | InvoiceDbRow[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    return rows.map(toInvoiceRow);
+  } catch { return []; }
+}
+// Campos extraídos de un CFDI que el cliente envía: exactamente los del
+// §3 de la especificación, nada más. .strict() rechaza cualquier clave
+// extra (el XML crudo, los sellos): la acción no acepta cargas que los
+// incluyan.
+const invoiceInputSchema = z.object({
+  uuid: z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/),
+  issuedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  issuerRfc: z.string().min(12).max(13),
+  issuerName: z.string().max(250).nullable(),
+  receiverRfc: z.string().min(12).max(13),
+  receiverName: z.string().max(250).nullable(),
+  cfdiType: z.literal("I"),
+  serie: z.string().max(25).nullable(),
+  folio: z.string().max(20).nullable(),
+  subtotal: z.number().nonnegative().max(100_000_000),
+  discount: z.number().nonnegative().max(100_000_000),
+  total: z.number().positive().max(100_000_000),
+  currency: z.literal("MXN"),
+  vatAmount: z.number().nonnegative().max(100_000_000),
+  vatWithheld: z.number().nonnegative().max(100_000_000),
+  iepsAmount: z.number().nonnegative().max(100_000_000),
+  taxRate: z.union([z.literal(16), z.literal(8), z.literal(0), z.null()]),
+  cfdiUse: z.string().max(10).nullable(),
+  paymentForm: z.string().max(10).nullable(),
+  paymentMethod: z.string().max(10).nullable(),
+  conceptsCount: z.number().int().min(0).max(10000),
+  firstConcept: z.string().max(500).nullable(),
+  movementId: z.number().int().positive().nullable(),
+}).strict();
+type InvoiceInput = z.infer<typeof invoiceInputSchema>;
+// Valida que un gasto pueda ligarse a una factura: mismo hogar, tipo
+// expense, sin reversión ni reversado, sin ser parte de un gasto dividido
+// y sin otra factura ligada (uno a uno en v1). La visibilidad se comprueba
+// aparte con requireMovementVisibleRow.
+async function validateInvoiceLink(db: Ctx["db"], householdId: number, movementId: number): Promise<typeof schema.movements.$inferSelect> {
+  const rows = await db.select().from(schema.movements).where(eq(schema.movements.id, movementId)).limit(1);
+  const m = rows[0];
+  if (!m || m.householdId !== householdId) throw new Error("El gasto indicado no pertenece a este hogar.");
+  if (m.type !== "expense") throw new Error("Solo se pueden ligar gastos.");
+  if (m.reversalOfId != null) throw new Error("Una reversión no se puede ligar a una factura.");
+  const reversed = await db.select({ id: schema.movements.id }).from(schema.movements).where(eq(schema.movements.reversalOfId, movementId)).limit(1);
+  if (reversed.length > 0) throw new Error("Ese gasto ya fue reversado.");
+  const gid = await readMovementSplitGroupId(db, movementId);
+  if (gid) throw new Error("Una parte de un gasto dividido no se puede ligar a una factura.");
+  const linked = await readInvoices(db, householdId);
+  if (linked.some((inv) => inv.movementId === movementId)) throw new Error("Ese gasto ya tiene una factura ligada.");
+  return m;
+}
+function checkInvoiceAmountMatch(movement: { amount: number }, total: number): void {
+  if (Math.abs(movement.amount - total) > 0.01) throw new Error("El importe del gasto no coincide con el total de la factura.");
+}
+// Al ligar, la factura manda: el IVA del gasto pasa a ser el IVA de la
+// factura (nunca se suma). La tasa se guarda solo si se conoce (al
+// guardar con el XML); al ligar después queda nula.
+async function applyInvoiceTaxToMovement(db: Ctx["db"], movementId: number, vatAmount: number, taxRate: number | null): Promise<boolean> {
+  const rows = await db.select({ amount: schema.movements.amount }).from(schema.movements).where(eq(schema.movements.id, movementId)).limit(1);
+  const amount = rows[0]?.amount;
+  if (amount == null) throw new Error("El gasto indicado no existe.");
+  if (!(vatAmount >= 0 && vatAmount < amount)) throw new Error("El IVA de la factura debe ser menor que el importe del gasto.");
+  return await writeMovementTax(db, movementId, { taxRate, taxAmount: round2(vatAmount) });
+}
+function invoicesMissingError(): Error {
+  return new Error("Las facturas no están disponibles: falta aplicar la migración add-invoices.sql.");
+}
+// Filas de una consulta SQL directa: postgres.js devuelve { rows } y
+// pg-mem un arreglo; el mismo patrón que el resto del archivo.
+function rowsOfSql<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  const rows = (res as { rows?: T[] } | null)?.rows;
+  return rows ?? [];
+}
+// Filas de las consultas agrupadas de getFinancialAnalysis: los importes
+// llegan como número (double precision) y los conteos como número.
+type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number };
+type AnalysisCategoryRow = { category_id: number | null; expense: number; tax: number };
+type AnalysisSeriesRow = { month: string; income: number; expense: number; tax: number };
 export type AccountFx = { currency: string | null; initialBalanceOriginal: number | null };
 async function readAccountFx(db: Ctx["db"], householdId: number): Promise<Map<number, AccountFx>> {
   const out = new Map<number, AccountFx>();
@@ -575,45 +749,45 @@ const capturedAtMs = (m: { createdAt: Date | string | number | null }): number |
 // gasto aplica a un presupuesto, cuenta ahí aunque esté fuera de su
 // ventana. Los gastos viejos sin asignar se reclaman según las ventanas;
 // si ninguno los reclama, quedan en el general.
+// El presupuesto al que cuenta UN gasto (conteo único: cada gasto
+// cuenta como máximo en un presupuesto). Misma regla en los tres pasos;
+// la usa computeBudgetSpents para el gastado y getFinancialAnalysis
+// para el IVA de cada presupuesto, sin duplicar la lógica.
+function claimBudgetForMovement(m: { categoryId: number | null; subcategory: string | null; date: string; type: string; budgetId?: number | null; createdAt: Date | string | number | null }, budgets: BudgetCalc[]): number | null {
+  if (m.type !== "expense" && m.type !== "debt_payment") return null;
+  const month = m.date.slice(0, 7);
+  // 1. Asignación explícita (si sigue valiendo). budgetId -1 es la
+  // exclusión explícita («gastos generales»): no cuenta en ningún
+  // presupuesto aunque coincida con uno por categoría y mes.
+  if (m.budgetId === -1) return null;
+  if (m.budgetId != null) {
+    const assigned = budgets.find(b => b.id === m.budgetId);
+    if (assigned && assigned.categoryId === m.categoryId && assigned.month === month && (assigned.subcategory == null || m.subcategory === assigned.subcategory)) return assigned.id;
+    // Asignación vieja: cae en las reglas de reclamo.
+  }
+  // 2. Reclamo del presupuesto de subcategoría (sin asignar, en ventana).
+  if (m.subcategory != null) {
+    const sub = budgets.find(b => b.categoryId === m.categoryId && b.month === month && b.subcategory != null && b.subcategory === m.subcategory);
+    if (sub) {
+      const cutoff = budgetCutoffOf(sub);
+      const at = capturedAtMs(m);
+      if (cutoff == null || (at != null && at >= cutoff)) return sub.id;
+    }
+  }
+  // 3. Presupuesto general: lo no reclamado, dentro de su ventana.
+  const gen = budgets.find(b => b.categoryId === m.categoryId && b.month === month && b.subcategory == null);
+  if (gen) {
+    const cutoff = budgetCutoffOf(gen);
+    const at = capturedAtMs(m);
+    if (cutoff == null || (at != null && at >= cutoff)) return gen.id;
+  }
+  return null;
+}
 function computeBudgetSpents(movs: { categoryId: number | null; subcategory: string | null; date: string; type: string; amount: number; createdAt: Date | string | number | null; budgetId?: number | null }[], budgets: BudgetCalc[]): Map<number, number> {
   const spent = new Map<number, number>(budgets.map(b => [b.id, 0]));
-  const byId = new Map(budgets.map(b => [b.id, b]));
   for (const m of movs) {
-    if (m.type !== "expense" && m.type !== "debt_payment") continue;
-    const month = m.date.slice(0, 7);
-    // 1. Asignación explícita (si sigue valiendo). budgetId -1 es la
-    // exclusión explícita («gastos generales»): no cuenta en ningún
-    // presupuesto aunque coincida con uno por categoría y mes.
-    if (m.budgetId === -1) continue;
-    if (m.budgetId != null) {
-      const assigned = byId.get(m.budgetId);
-      if (assigned && assigned.categoryId === m.categoryId && assigned.month === month && (assigned.subcategory == null || m.subcategory === assigned.subcategory)) {
-        spent.set(assigned.id, Math.round(((spent.get(assigned.id) ?? 0) + m.amount) * 100) / 100);
-        continue;
-      }
-      // Asignación vieja: cae en las reglas de reclamo.
-    }
-    // 2. Reclamo del presupuesto de subcategoría (sin asignar, en ventana).
-    if (m.subcategory != null) {
-      const sub = budgets.find(b => b.categoryId === m.categoryId && b.month === month && b.subcategory != null && b.subcategory === m.subcategory);
-      if (sub) {
-        const cutoff = budgetCutoffOf(sub);
-        const at = capturedAtMs(m);
-        if (cutoff == null || (at != null && at >= cutoff)) {
-          spent.set(sub.id, Math.round(((spent.get(sub.id) ?? 0) + m.amount) * 100) / 100);
-          continue;
-        }
-      }
-    }
-    // 3. Presupuesto general: lo no reclamado, dentro de su ventana.
-    const gen = budgets.find(b => b.categoryId === m.categoryId && b.month === month && b.subcategory == null);
-    if (gen) {
-      const cutoff = budgetCutoffOf(gen);
-      const at = capturedAtMs(m);
-      if (cutoff == null || (at != null && at >= cutoff)) {
-        spent.set(gen.id, Math.round(((spent.get(gen.id) ?? 0) + m.amount) * 100) / 100);
-      }
-    }
+    const claimed = claimBudgetForMovement(m, budgets);
+    if (claimed != null) spent.set(claimed, Math.round(((spent.get(claimed) ?? 0) + m.amount) * 100) / 100);
   }
   return spent;
 }
@@ -622,8 +796,8 @@ function computeBudgetSpents(movs: { categoryId: number | null; subcategory: str
 // que protege a los testers (solo módulo y botón, nunca importes ni
 // contenido). Debe mantenerse igual que USAGE_MODULES/USAGE_ACTIONS en
 // client/src/lib/usageLog.ts.
-const USAGE_MODULES: string[] = ["inicio", "personal", "tandas", "movimientos", "cuentas", "categorias", "presupuestos", "fondos", "aportaciones", "metas", "acuerdos", "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador", "legales", "recurrentes"];
-const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta"];
+const USAGE_MODULES: string[] = ["inicio", "personal", "tandas", "movimientos", "cuentas", "categorias", "presupuestos", "fondos", "aportaciones", "metas", "acuerdos", "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador", "legales", "recurrentes", "analisis"];
+const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta", "subir_facturas"];
 // Versiones vigentes de los documentos legales y del apartado «Versión de
 // prueba». La aceptación de un usuario vale solo si coincide con las
 // cuatro: si cambia la versión de algún documento (o del apartado), la
@@ -1872,7 +2046,7 @@ const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAd
 // Esquema de una fila de movimiento (lo comparten getOverview y
 // listMovements): un movimiento es siempre el mismo objeto, venga del
 // mes visible o de una página del historial.
-const movementRowSchema = z.object({ id: z.number(), type: z.string(), amount: z.number(), concept: z.string(), accountId: z.number().nullable(), toAccountId: z.number().nullable(), categoryId: z.number().nullable(), subcategory: z.string().nullable(), budgetId: z.number().nullable(), splitGroupId: z.string().nullable(), originalAmount: z.number().nullable(), originalCurrency: z.string().nullable(), exchangeRate: z.number().nullable(), exchangeRateDate: z.string().nullable(), transferToAmount: z.number().nullable(), date: z.string(), createdAt: z.string().nullable().optional(), visibility: z.string(), profileId: z.number().nullable(), receiptUrl: z.string().nullable(), reversalOfId: z.number().nullable(), isReversed: z.boolean(), mine: z.boolean() });
+const movementRowSchema = z.object({ id: z.number(), type: z.string(), amount: z.number(), concept: z.string(), accountId: z.number().nullable(), toAccountId: z.number().nullable(), categoryId: z.number().nullable(), subcategory: z.string().nullable(), budgetId: z.number().nullable(), splitGroupId: z.string().nullable(), originalAmount: z.number().nullable(), originalCurrency: z.string().nullable(), exchangeRate: z.number().nullable(), exchangeRateDate: z.string().nullable(), transferToAmount: z.number().nullable(), taxRate: z.number().nullable(), taxAmount: z.number().nullable(), date: z.string(), createdAt: z.string().nullable().optional(), visibility: z.string(), profileId: z.number().nullable(), receiptUrl: z.string().nullable(), reversalOfId: z.number().nullable(), isReversed: z.boolean(), mine: z.boolean() });
 type MovementRow = z.infer<typeof movementRowSchema>;
 
 // Normalización de concepto: la MISMA que el cliente (smart.ts normText
@@ -1907,8 +2081,8 @@ async function signedUrls(ctx: Ctx, keys: (string | null | undefined)[]): Promis
 // resuelta (o null). `urls` debe venir de signedUrls sobre las mismas
 // filas, en el mismo orden. `mine` marca si el perfil del movimiento es
 // del usuario que consulta (lo usa el cliente para el filtro por perfil).
-function toMovementRows(rows: (typeof schema.movements.$inferSelect)[], urls: (string | null)[], reversedIds: Set<number>, myProfileIds: Set<number>, budgetIds?: Map<number, number>, splitGroups?: Map<number, string>, fx?: Map<number, MovementFx>): MovementRow[] {
-  return rows.map((m, i) => ({ id: m.id, type: m.type, amount: m.amount, concept: m.concept, accountId: m.accountId ?? null, toAccountId: m.toAccountId ?? null, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null, budgetId: budgetIds?.get(m.id) ?? null, splitGroupId: splitGroups?.get(m.id) ?? null, originalAmount: fx?.get(m.id)?.originalAmount ?? null, originalCurrency: fx?.get(m.id)?.originalCurrency ?? null, exchangeRate: fx?.get(m.id)?.exchangeRate ?? null, exchangeRateDate: fx?.get(m.id)?.exchangeRateDate ?? null, transferToAmount: fx?.get(m.id)?.transferToAmount ?? null, date: m.date, createdAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : (m.createdAt != null ? String(m.createdAt) : null), visibility: m.visibility, profileId: m.profileId ?? null, receiptUrl: urls[i] ?? null, reversalOfId: m.reversalOfId ?? null, isReversed: reversedIds.has(m.id), mine: m.profileId != null && myProfileIds.has(m.profileId) }));
+function toMovementRows(rows: (typeof schema.movements.$inferSelect)[], urls: (string | null)[], reversedIds: Set<number>, myProfileIds: Set<number>, budgetIds?: Map<number, number>, splitGroups?: Map<number, string>, fx?: Map<number, MovementFx>, tax?: Map<number, MovementTax>): MovementRow[] {
+  return rows.map((m, i) => ({ id: m.id, type: m.type, amount: m.amount, concept: m.concept, accountId: m.accountId ?? null, toAccountId: m.toAccountId ?? null, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null, budgetId: budgetIds?.get(m.id) ?? null, splitGroupId: splitGroups?.get(m.id) ?? null, originalAmount: fx?.get(m.id)?.originalAmount ?? null, originalCurrency: fx?.get(m.id)?.originalCurrency ?? null, exchangeRate: fx?.get(m.id)?.exchangeRate ?? null, exchangeRateDate: fx?.get(m.id)?.exchangeRateDate ?? null, transferToAmount: fx?.get(m.id)?.transferToAmount ?? null, taxRate: tax?.get(m.id)?.taxRate ?? null, taxAmount: tax?.get(m.id)?.taxAmount ?? null, date: m.date, createdAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : (m.createdAt != null ? String(m.createdAt) : null), visibility: m.visibility, profileId: m.profileId ?? null, receiptUrl: urls[i] ?? null, reversalOfId: m.reversalOfId ?? null, isReversed: reversedIds.has(m.id), mine: m.profileId != null && myProfileIds.has(m.profileId) }));
 }
 
 // ---- Vista de una tanda (la misma que getOverview arma por hogar) ----
@@ -2848,6 +3022,11 @@ export const Actions = {
         } catch { /* columnas aún no creadas */ }
       }
       const accFx = accountsR.length > 0 ? await readAccountFx(db, hid) : new Map<number, AccountFx>();
+      // IVA (add-movements-iva.sql): lectura aparte, tolerante — si las
+      // columnas no existen, el mapa queda vacío y las filas traen nulos,
+      // sin tocar la consulta combinada de conversión/presupuesto/grupo
+      // (que seguiría funcionando como hoy).
+      const mvTax = movsR.length > 0 ? await readMovementTax(db, hid) : new Map<number, MovementTax>();
       const fundFx = fundMovsR.length > 0 ? await readFundMovementFx(db, hid) : new Map<number, number>();
       const storedRates = await listStoredRates(db);
       // Latencia (punto 3): qué invitaciones tienen enlace se resuelve
@@ -3118,7 +3297,7 @@ export const Actions = {
       const scopedTargets = visibleMovs.filter(m=>targetIds.has(m.id) && !scopedIds.has(m.id));
       const scopedAll = [...scopedRows, ...scopedTargets].sort((a,b)=> b.date.localeCompare(a.date) || b.id-a.id);
       const scopedUrls = await signedUrls(ctx, scopedAll.map(m=>m.receiptBlobKey));
-      const movementsOut = toMovementRows(scopedAll, scopedUrls, reversedIds, myProfileIds, movementBudgetIds, movementSplitGroups, mvFx);
+      const movementsOut = toMovementRows(scopedAll, scopedUrls, reversedIds, myProfileIds, movementBudgetIds, movementSplitGroups, mvFx, mvTax);
       const totalMovements = visibleMovs.length;
       const monthsWithMovements = [...new Set(visibleMovs.map(m=>m.date.slice(0,7)))].sort().reverse();
       const cashCandidates = accountsR.filter(a=>a.type==="cash" || a.name.trim().toLowerCase()==="efectivo");
@@ -3351,9 +3530,440 @@ export const Actions = {
       const mvBudgetIdsList = await readMovementBudgetIds(db, hid);
       const mvSplitGroupsList = await readMovementSplitGroups(db, hid);
       const mvFxList = await readMovementFx(db, hid);
-      const rowsOut = toMovementRows(pageRows, urls.slice(0, pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList);
-      const linkedOut = toMovementRows(linkedRows, urls.slice(pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList);
+      const mvTaxList = await readMovementTax(db, hid);
+      const rowsOut = toMovementRows(pageRows, urls.slice(0, pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList);
+      const linkedOut = toMovementRows(linkedRows, urls.slice(pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList);
       return { rows: rowsOut, linked: linkedOut, nextCursor, total, incomeTotal, expenseTotal };
+    },
+  }),
+
+  // Análisis financiero con IVA (2026-12-05): resumen del mes, IVA por
+  // categoría, serie de 12 meses y presupuestos del mes con su IVA.
+  // getOverview NO se toca (el arreglo de latencia bf3df5d se cuida no
+  // engordándolo): esta acción hace sus propias consultas agrupadas en
+  // SQL (una por serie, una por categoría), no bucles por movimiento en
+  // JavaScript. Respeta la visibilidad (un Privado de otro miembro no se
+  // ve ni se suma, igual que en Movimientos) y el límite global de
+  // 120/min por usuario lo aplica el despachador. El IVA nunca entra en
+  // saldos, Disponible, «Te queda del mes» ni presupuestos: es una parte
+  // del importe ya registrado, que ahora se ve por separado.
+  // Sin las columnas de IVA (falta correr add-movements-iva.sql),
+  // taxAvailable es false y el cliente muestra «IVA no disponible» en
+  // vez de romperse; las cifras de ingreso/gasto siguen correctas.
+  // El conjunto activo es el mismo que monthExpense: sin reversados ni
+  // reversiones (un gasto reversado deja de contar su IVA, igual que
+  // deja de contar su gasto).
+  getFinancialAnalysis: defineAction({
+    description: "Monthly financial analysis with VAT (IVA): income, expense, net, set-aside and remaining for the requested month, VAT paid and coverage, VAT by category, a 12-month series (income, expense, VAT) and the month's budgets with their VAT.",
+    request: z.object({ householdId: z.number().int().positive(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }),
+    response: z.object({
+      ok: z.literal(true),
+      month: z.string(),
+      currency: z.string(),
+      taxAvailable: z.boolean(),
+      invoicesAvailable: z.boolean(),
+      invoices: z.object({
+        count: z.number(), creditableVat: z.number(), transferredVat: z.number(), withheldVat: z.number(), ieps: z.number(),
+        linkedCount: z.number(), unlinkedCount: z.number(), unlinkedVat: z.number(),
+        expensesWithoutInvoiceVat: z.number(), expensesWithoutInvoiceCount: z.number(),
+        list: z.array(z.object({
+          id: z.number(), uuid: z.string(), issuerName: z.string(), issuerRfc: z.string(), receiverRfc: z.string(),
+          issuedDate: z.string(), total: z.number(), vatAmount: z.number(), vatWithheld: z.number(), iepsAmount: z.number(),
+          firstConcept: z.string().nullable(), movementId: z.number().nullable(),
+          linkedConcept: z.string().nullable(), linkedPrivate: z.boolean(),
+        })),
+      }),
+      summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number() }),
+      byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number(), invoiceTax: z.number() })),
+      series: z.array(z.object({ month: z.string(), label: z.string(), income: z.number(), expense: z.number(), tax: z.number() })),
+      budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), name: z.string(), subcategory: z.string().nullable(), amount: z.number(), spent: z.number(), remaining: z.number(), pct: z.number(), tax: z.number() })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      const [y, mo] = args.month.split("-").map(Number);
+      const monthStart = `${args.month}-01`;
+      const nextMonth = new Date(y!, mo!, 1);
+      const monthEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
+      // Serie de 12 meses: el mes pedido es el último.
+      const seriesMonths: string[] = [];
+      for (let k = 11; k >= 0; k--) {
+        const d = new Date(y!, mo! - 1 - k, 1);
+        seriesMonths.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+      }
+      const seriesStart = `${seriesMonths[0]}-01`;
+      const profilesR = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, hid));
+      const myProfileIds = new Set(profilesR.filter(p => p.userId === ctx.user.id).map(p => p.id));
+      const isAdmin = ctx.userRole === "admin";
+      // Visibilidad en SQL: el administrador ve todo; los demás solo lo
+      // compartido y sus privados (misma regla que listMovements).
+      const visSql = isAdmin
+        ? sql`TRUE`
+        : myProfileIds.size > 0
+          ? sql`(visibility = 'shared' OR profile_id IN (${sql.join([...myProfileIds].map(id => sql`${id}`), sql`, `)}))`
+          : sql`visibility = 'shared'`;
+      const activeSql = sql`reversal_of_id IS NULL AND id NOT IN (SELECT reversal_of_id FROM movements WHERE household_id = ${hid} AND reversal_of_id IS NOT NULL)`;
+      const taxAvailable = await taxColumnsExist(db, hid);
+      // Suma de IVA en SQL (o 0 sin las columnas): solo IVA registrado,
+      // nunca estimado; el exento (tasa 0, importe 0.00) cuenta como
+      // «con IVA registrado».
+      const taxSumSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NOT NULL THEN tax_amount ELSE 0 END), 0)`
+        : sql`0`;
+      const r2n = (v: unknown): number => (typeof v === "number" ? v : Number(v ?? 0));
+      // Sin las columnas, ninguna expresión puede mencionar tax_amount
+      // (la consulta fallaría): los conteos con/sin IVA se resuelven
+      // aquí mismo, y sin columnas todo el gasto queda «sin IVA
+      // registrado».
+      const withTaxCountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NOT NULL THEN 1 ELSE 0 END), 0)`
+        : sql`0`;
+      const withTaxAmountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NOT NULL THEN amount ELSE 0 END), 0)`
+        : sql`0`;
+      const withoutTaxCountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NULL THEN 1 ELSE 0 END), 0)`
+        : sql`COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0)`;
+      const withoutTaxAmountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NULL THEN amount ELSE 0 END), 0)`
+        : sql`COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0)`;
+      // Resumen del mes (una consulta agrupada).
+      const monthRows = rowsOfSql<AnalysisMonthRow>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0) AS expense_count, ${taxSumSql} AS tax, ${withTaxCountSql} AS with_tax_count, ${withTaxAmountSql} AS with_tax_amount, ${withoutTaxCountSql} AS without_tax_count, ${withoutTaxAmountSql} AS without_tax_amount FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
+      const mRow: AnalysisMonthRow = monthRows[0] ?? { income: 0, expense: 0, expense_count: 0, tax: 0, with_tax_count: 0, with_tax_amount: 0, without_tax_count: 0, without_tax_amount: 0 };
+      const monthIncomeSql = r2n(mRow.income);
+      const monthExpenseSql = r2n(mRow.expense);
+      const withTaxCount = Math.round(r2n(mRow.with_tax_count));
+      const withTaxAmount = round2(r2n(mRow.with_tax_amount));
+      const withoutTaxCount = Math.round(r2n(mRow.without_tax_count));
+      const withoutTaxAmount = round2(r2n(mRow.without_tax_amount));
+      const monthTax = round2(r2n(mRow.tax));
+      // IVA por categoría del mes (una consulta agrupada).
+      const catRows = rowsOfSql<AnalysisCategoryRow>(await db.execute(sql`SELECT category_id, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY category_id ORDER BY tax DESC, expense DESC`));
+      const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
+      const catName = new Map(catsR.map(c => [c.id, c.name]));
+      // Facturas del mes (subida de facturas, 2026-12-05): el IVA
+      // acreditable sale de las facturas recibidas; el IVA registrado
+      // sale de los gastos; la comparación es el punto. Sin la tabla
+      // invoices, todo queda en cero y la sección muestra «Facturas no
+      // disponibles». Las facturas son documentos del hogar: su IVA se
+      // suma aunque el gasto ligado sea privado de otro miembro (en ese
+      // caso el listado no muestra el concepto ni el importe del gasto).
+      const invoicesAvailable = await invoicesTableExists(db, hid);
+      const allInvoices = invoicesAvailable ? await readInvoices(db, hid) : [];
+      const monthInvoices = allInvoices.filter((inv) => inv.issuedDate.startsWith(args.month));
+      const allLinkedMovementIds = new Set(allInvoices.filter((inv) => inv.movementId != null).map((inv) => inv.movementId as number));
+      const monthLinkedIds = [...new Set(monthInvoices.filter((inv) => inv.movementId != null).map((inv) => inv.movementId as number))];
+      const monthLinkedMovs = monthLinkedIds.length > 0
+        ? await db.select().from(schema.movements).where(inArray(schema.movements.id, monthLinkedIds))
+        : [];
+      const monthLinkedById = new Map(monthLinkedMovs.map((m) => [m.id, m]));
+      const canSeeLinked = (m: { visibility: string; profileId: number | null }): boolean =>
+        isAdmin || m.visibility === "shared" || (m.profileId != null && myProfileIds.has(m.profileId));
+      const invoiceTaxByCategory = new Map<number | null, number>();
+      let invCreditable = 0, invTransferred = 0, invWithheld = 0, invIeps = 0, invLinked = 0, invUnlinkedVat = 0;
+      for (const inv of monthInvoices) {
+        const creditable = round2(inv.vatAmount - inv.vatWithheld);
+        invTransferred = round2(invTransferred + inv.vatAmount);
+        invWithheld = round2(invWithheld + inv.vatWithheld);
+        invIeps = round2(invIeps + inv.iepsAmount);
+        invCreditable = round2(invCreditable + creditable);
+        if (inv.movementId != null) {
+          invLinked++;
+          const m = monthLinkedById.get(inv.movementId);
+          if (m) invoiceTaxByCategory.set(m.categoryId ?? null, round2((invoiceTaxByCategory.get(m.categoryId ?? null) ?? 0) + creditable));
+        } else {
+          invUnlinkedVat = round2(invUnlinkedVat + creditable);
+        }
+      }
+      // Gastos del mes con IVA registrado y sin ninguna factura ligada
+      // (la factura ligada puede ser de otro mes: manda el ligado, no
+      // la fecha de la factura).
+      let expensesWithoutInvoiceVat = 0;
+      let expensesWithoutInvoiceCount = 0;
+      if (taxAvailable) {
+        const monthMovsR = await db.select().from(schema.movements).where(and(eq(schema.movements.householdId, hid), gte(schema.movements.date, monthStart), lt(schema.movements.date, monthEnd)));
+        const reversedIds = new Set(monthMovsR.filter((mm) => mm.reversalOfId != null).map((mm) => mm.reversalOfId as number));
+        const taxMapAll = await readMovementTax(db, hid);
+        for (const mm of monthMovsR) {
+          if (mm.type !== "expense" || mm.reversalOfId != null || reversedIds.has(mm.id)) continue;
+          if (!(isAdmin || mm.visibility === "shared" || (mm.profileId != null && myProfileIds.has(mm.profileId)))) continue;
+          if (allLinkedMovementIds.has(mm.id)) continue;
+          const t = taxMapAll.get(mm.id)?.taxAmount;
+          if (t == null) continue;
+          expensesWithoutInvoiceVat = round2(expensesWithoutInvoiceVat + t);
+          expensesWithoutInvoiceCount++;
+        }
+      }
+      const invoiceList = monthInvoices.map((inv) => {
+        const m = inv.movementId != null ? monthLinkedById.get(inv.movementId) : undefined;
+        const linkedPrivate = m != null && !canSeeLinked(m);
+        return {
+          id: inv.id, uuid: inv.uuid, issuerName: inv.issuerName ?? "", issuerRfc: inv.issuerRfc, receiverRfc: inv.receiverRfc,
+          issuedDate: inv.issuedDate, total: inv.total, vatAmount: inv.vatAmount, vatWithheld: inv.vatWithheld, iepsAmount: inv.iepsAmount,
+          firstConcept: inv.firstConcept, movementId: inv.movementId,
+          linkedConcept: m == null ? null : (linkedPrivate ? null : m.concept),
+          linkedPrivate,
+        };
+      });
+      const byCategory = catRows
+        .map(r => ({ categoryId: r.category_id as number | null, name: r.category_id == null ? "Sin categoría" : (catName.get(r.category_id as number) ?? "Sin categoría"), expense: round2(r2n(r.expense)), tax: taxAvailable ? round2(r2n(r.tax)) : 0, invoiceTax: invoiceTaxByCategory.get(r.category_id as number | null) ?? 0 }))
+        .filter(c => c.expense > 0);
+      // Serie de 12 meses (una consulta agrupada por mes).
+      const seriesRows = rowsOfSql<AnalysisSeriesRow>(await db.execute(sql`SELECT substr(date, 1, 7) AS month, COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${seriesStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY substr(date, 1, 7) ORDER BY month`));
+      const seriesByMonth = new Map<string, { income: number; expense: number; tax: number }>();
+      for (const r of seriesRows) seriesByMonth.set(String(r.month), { income: r2n(r.income), expense: r2n(r.expense), tax: taxAvailable ? r2n(r.tax) : 0 });
+      // El saldo inicial cuenta como ingreso en el mes en que se creó la
+      // cuenta (misma regla que monthlySeries de Inicio).
+      const accountsR = await db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid));
+      const initByMonth = new Map<string, number>();
+      for (const a of accountsR) {
+        const ym = createdMonthOf(a.createdAt);
+        if (ym != null) initByMonth.set(ym, round2((initByMonth.get(ym) ?? 0) + a.initialBalance));
+      }
+      const monthLabel = (ym: string) => { const [yy = 2026, mm = 1] = ym.split("-").map(Number); return new Date(yy, (mm || 1) - 1, 1).toLocaleDateString("es-MX", { month: "short" }); };
+      const series = seriesMonths.map(ym => {
+        const s = seriesByMonth.get(ym) ?? { income: 0, expense: 0, tax: 0 };
+        const init = initByMonth.get(ym) ?? 0;
+        return { month: ym, label: monthLabel(ym), income: round2(s.income + init), expense: round2(s.expense), tax: round2(s.tax) };
+      });
+      const monthInit = initByMonth.get(args.month) ?? 0;
+      const monthIncome = round2(monthIncomeSql + monthInit);
+      const monthExpense = round2(monthExpenseSql);
+      // Apartado del mes: aportes netos a fondos con fecha del mes, sin
+      // el «Saldo inicial de la meta» (misma regla que monthSetAside).
+      const fundMovsR = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.householdId, hid));
+      const setAside = Math.round(fundMovsR.filter(f => f.date.startsWith(args.month) && f.note !== "Saldo inicial de la meta").reduce((s, f) => s + (f.type === "contribution" ? f.amount : -f.amount), 0) * 100) / 100;
+      // Presupuestos del mes con su IVA: el gastado sale de
+      // computeBudgetSpents (conteo único, sin duplicar lógica) y el IVA
+      // suma el tax_amount de los gastos que cuentan en cada presupuesto
+      // (misma asignación, vía claimBudgetForMovement).
+      const budgetsR = await db.select().from(schema.budgets).where(eq(schema.budgets.householdId, hid));
+      const monthBudgets = budgetsR.filter(b => b.month === args.month);
+      let budgets: { id: number; categoryId: number; name: string; subcategory: string | null; amount: number; spent: number; remaining: number; pct: number; tax: number }[] = [];
+      if (monthBudgets.length > 0) {
+        const extras = await readBudgetExtras(db, hid);
+        const startDates = await readBudgetStartDates(db, hid);
+        const monthMovsR = await db.select().from(schema.movements).where(and(eq(schema.movements.householdId, hid), gte(schema.movements.date, monthStart), lt(schema.movements.date, monthEnd)));
+        const reversedIds = new Set(monthMovsR.filter(mm => mm.reversalOfId != null).map(mm => mm.reversalOfId as number));
+        const canSee = (mm: { visibility: string; profileId: number | null }): boolean => isAdmin || mm.visibility === "shared" || (mm.profileId != null && myProfileIds.has(mm.profileId));
+        const activeMonthMovs = monthMovsR.filter(mm => canSee(mm) && mm.reversalOfId == null && !reversedIds.has(mm.id));
+        const budgetIds = await readMovementBudgetIds(db, hid);
+        const taxMap = await readMovementTax(db, hid);
+        const withBudget = activeMonthMovs.map(mm => ({ ...mm, budgetId: budgetIds.get(mm.id) ?? null }));
+        const budgetsCalc: BudgetCalc[] = monthBudgets.map(b => ({ id: b.id, categoryId: b.categoryId, month: b.month, ...(extras.get(b.id) ?? { subcategory: null, includePrior: true, createdAt: null }), startDate: startDates.get(b.id) ?? null }));
+        const spents = computeBudgetSpents(withBudget, budgetsCalc);
+        const taxByBudget = new Map<number, number>();
+        for (const mm of withBudget) {
+          const t = taxMap.get(mm.id)?.taxAmount;
+          if (t == null) continue;
+          const claimed = claimBudgetForMovement(mm, budgetsCalc);
+          if (claimed != null) taxByBudget.set(claimed, round2((taxByBudget.get(claimed) ?? 0) + t));
+        }
+        budgets = monthBudgets.map(b => {
+          const spent = spents.get(b.id) ?? 0;
+          return { id: b.id, categoryId: b.categoryId, name: catName.get(b.categoryId) ?? "Sin categoría", subcategory: extras.get(b.id)?.subcategory ?? null, amount: b.amount, spent: round2(spent), remaining: round2(b.amount - spent), pct: b.amount > 0 ? Math.round(spent / b.amount * 100) : 0, tax: taxByBudget.get(b.id) ?? 0 };
+        });
+      }
+      const prev = series.length >= 2 ? series[series.length - 2]! : { expense: 0, tax: 0 };
+      const currency = await householdCurrencyOf(db, hid);
+      return {
+        ok: true as const,
+        month: args.month,
+        currency,
+        taxAvailable,
+        invoicesAvailable,
+        invoices: {
+          count: monthInvoices.length,
+          creditableVat: invCreditable,
+          transferredVat: invTransferred,
+          withheldVat: invWithheld,
+          ieps: invIeps,
+          linkedCount: invLinked,
+          unlinkedCount: monthInvoices.length - invLinked,
+          unlinkedVat: invUnlinkedVat,
+          expensesWithoutInvoiceVat,
+          expensesWithoutInvoiceCount,
+          list: invoiceList,
+        },
+        summary: {
+          income: monthIncome,
+          expense: monthExpense,
+          net: round2(monthIncome - monthExpense),
+          setAside,
+          remaining: round2(monthIncome - monthExpense - setAside),
+          tax: monthTax,
+          taxPctOfExpense: monthExpense > 0 ? Math.round(monthTax / monthExpense * 10000) / 100 : 0,
+          withTaxCount,
+          withTaxAmount,
+          withoutTaxCount,
+          withoutTaxAmount,
+          totalExpenseCount: Math.round(r2n(mRow.expense_count)),
+          prevMonthExpense: round2(prev.expense),
+          prevMonthTax: round2(prev.tax),
+        },
+        byCategory,
+        series,
+        budgets,
+      };
+    },
+  }),
+
+  // Subida de facturas (CFDI) dentro del módulo de Análisis (2026-12-05).
+  // El XML se lee en el teléfono y solo viajan los campos extraídos; el
+  // servidor nunca ve el XML crudo (el esquema .strict() rechaza
+  // cualquier clave extra). Sin la tabla invoices (falta correr
+  // add-invoices.sql), las acciones fallan con mensaje formal en vez de
+  // romperse. El ligado es uno a uno en v1 y siempre lo confirma quien
+  // sube: nada se liga solo.
+  saveInvoices: defineAction({
+    description: "Saves a batch of extracted CFDI 4.0 invoice fields (never the raw XML) into the household, optionally linking each to an expense. The invoice rules over the expense VAT when linked. Returns a per-file result (saved / duplicate / error).",
+    request: z.object({ householdId: z.number().int().positive(), invoices: z.array(invoiceInputSchema).min(1).max(20) }),
+    response: z.object({ ok: z.literal(true), results: z.array(z.object({ index: z.number(), status: z.enum(["saved", "duplicate", "error"]), message: z.string().nullable(), invoiceId: z.number().nullable(), taxApplied: z.boolean() })) }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      const existing = await readInvoices(db, hid);
+      const existingUuids = new Map(existing.map((inv) => [inv.uuid.toLowerCase(), inv.id]));
+      const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, ctx.user.id)));
+      const creatorId = profs[0]?.id ?? null;
+      const results: { index: number; status: "saved" | "duplicate" | "error"; message: string | null; invoiceId: number | null; taxApplied: boolean }[] = [];
+      const batchUuids = new Set<string>();
+      for (let idx = 0; idx < args.invoices.length; idx++) {
+        const inv = args.invoices[idx] as InvoiceInput;
+        try {
+          const key = inv.uuid.toLowerCase();
+          if (existingUuids.has(key) || batchUuids.has(key)) {
+            results.push({ index: idx, status: "duplicate", message: "Esta factura ya está registrada", invoiceId: existingUuids.get(key) ?? null, taxApplied: false });
+            continue;
+          }
+          if (inv.discount > inv.subtotal + 0.005) throw new Error("El descuento no puede ser mayor que el subtotal.");
+          if (!(inv.vatAmount < inv.total)) throw new Error("El IVA de la factura debe ser menor que su total.");
+          if (inv.vatAmount + inv.vatWithheld > inv.total + 0.005) throw new Error("El IVA de la factura no cuadra con su total.");
+          let movementId: number | null = inv.movementId;
+          if (movementId != null) {
+            const movement = await validateInvoiceLink(db, hid, movementId);
+            await requireMovementVisibleRow(ctx, db, movement, hid);
+            checkInvoiceAmountMatch(movement, inv.total);
+          }
+          const res = (await db.execute(sql`INSERT INTO invoices (household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id) VALUES (${hid}, ${inv.uuid}, ${inv.issuedDate}, ${inv.issuerRfc}, ${inv.issuerName}, ${inv.receiverRfc}, ${inv.receiverName}, ${inv.cfdiType}, ${inv.serie}, ${inv.folio}, ${inv.subtotal}, ${inv.discount}, ${inv.total}, ${inv.currency}, ${inv.vatAmount}, ${inv.vatWithheld}, ${inv.iepsAmount}, ${inv.cfdiUse}, ${inv.paymentForm}, ${inv.paymentMethod}, ${inv.conceptsCount}, ${inv.firstConcept}, ${movementId}, ${movementId != null ? new Date().toISOString() : null}, ${creatorId}) RETURNING id`)) as unknown as { rows?: { id: number }[] } | { id: number }[];
+          const newId = rowsOfSql<{ id: number }>(res)[0]?.id ?? null;
+          batchUuids.add(key);
+          let taxApplied = true;
+          if (movementId != null && newId != null) taxApplied = await applyInvoiceTaxToMovement(db, movementId, inv.vatAmount, inv.taxRate);
+          results.push({ index: idx, status: "saved", message: null, invoiceId: newId, taxApplied });
+        } catch (e) {
+          results.push({ index: idx, status: "error", message: e instanceof Error ? e.message : "No se pudo guardar la factura.", invoiceId: null, taxApplied: false });
+        }
+      }
+      ctx.invalidateQueries();
+      return { ok: true as const, results };
+    },
+  }),
+
+  // Propuesta de ligado: el servidor busca candidatos entre los gastos
+  // visibles (monto exacto ±$0.01, fecha ±3 días, sin reversión ni parte
+  // dividida ni factura previa). La confirmación siempre es manual en el
+  // cliente: esta acción solo propone.
+  suggestInvoiceLinks: defineAction({
+    description: "Suggests expense candidates to link each invoice to, by exact amount (within $0.01) and date (within 3 days), among visible expenses without a linked invoice. Nothing is linked by this action.",
+    request: z.object({ householdId: z.number().int().positive(), invoices: z.array(z.object({ total: z.number().positive(), issuedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).min(1).max(20) }),
+    response: z.object({ ok: z.literal(true), suggestions: z.array(z.object({ candidates: z.array(z.object({ id: z.number(), concept: z.string(), amount: z.number(), date: z.string() })) })) }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      const profilesR = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, hid));
+      const myProfileIds = new Set(profilesR.filter((p) => p.userId === ctx.user.id).map((p) => p.id));
+      const isAdmin = ctx.userRole === "admin";
+      const linkedIds = new Set((await readInvoices(db, hid)).filter((inv) => inv.movementId != null).map((inv) => inv.movementId as number));
+      const splitGroups = await readMovementSplitGroups(db, hid);
+      const movsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid));
+      const reversedIds = new Set(movsR.filter((m) => m.reversalOfId != null).map((m) => m.reversalOfId as number));
+      const canSee = (m: { visibility: string; profileId: number | null }): boolean =>
+        isAdmin || m.visibility === "shared" || (m.profileId != null && myProfileIds.has(m.profileId));
+      const dayMs = 24 * 60 * 60 * 1000;
+      const dayNum = (d: string): number => {
+        const [y, mo, dd] = d.split("-").map(Number);
+        return Date.UTC(y ?? 2026, (mo ?? 1) - 1, dd ?? 1) / dayMs;
+      };
+      const suggestions = args.invoices.map((req) => {
+        const target = dayNum(req.issuedDate);
+        const candidates = movsR
+          .filter((m) => m.type === "expense" && m.reversalOfId == null && !reversedIds.has(m.id) && !splitGroups.has(m.id) && !linkedIds.has(m.id) && canSee(m) && Math.abs(m.amount - req.total) <= 0.01 && Math.abs(dayNum(m.date) - target) <= 3)
+          .map((m) => ({ id: m.id, concept: m.concept, amount: m.amount, date: m.date, diff: Math.abs(dayNum(m.date) - target) }))
+          .sort((a, b) => a.diff - b.diff || a.date.localeCompare(b.date) || a.id - b.id)
+          .map(({ id, concept, amount, date }) => ({ id, concept, amount, date }));
+        return { candidates };
+      });
+      return { ok: true as const, suggestions };
+    },
+  }),
+
+  // Liga después una factura sin ligar. La factura manda sobre el IVA
+  // del gasto; la tasa queda nula (el XML ya no está en el teléfono).
+  linkInvoice: defineAction({
+    description: "Links an unlinked invoice to an expense. The invoice VAT replaces the expense VAT; the rate is left null because the XML is no longer available. Manual linking only requires the amounts to match (within $0.01).",
+    request: z.object({ householdId: z.number().int().positive(), invoiceId: z.number().int().positive(), movementId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true), invoiceId: z.number(), taxApplied: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      const inv = (await readInvoices(db, hid)).find((x) => x.id === args.invoiceId);
+      if (!inv) throw new Error("Factura no encontrada.");
+      if (inv.movementId != null) throw new Error("Esa factura ya está ligada a un gasto. Deslíguela primero.");
+      const movement = await validateInvoiceLink(db, hid, args.movementId);
+      await requireMovementVisibleRow(ctx, db, movement, hid);
+      checkInvoiceAmountMatch(movement, inv.total);
+      await db.execute(sql`UPDATE invoices SET movement_id = ${args.movementId}, linked_at = ${new Date().toISOString()} WHERE id = ${args.invoiceId}`);
+      const taxApplied = await applyInvoiceTaxToMovement(db, args.movementId, inv.vatAmount, null);
+      ctx.invalidateQueries();
+      return { ok: true as const, invoiceId: args.invoiceId, taxApplied };
+    },
+  }),
+
+  // Quita el ligado. El gasto conserva su IVA (ya quedó confirmado desde
+  // el documento); si el ligado era erróneo, el IVA se corrige editando
+  // el gasto.
+  unlinkInvoice: defineAction({
+    description: "Unlinks an invoice from its expense. The expense keeps its VAT.",
+    request: z.object({ householdId: z.number().int().positive(), invoiceId: z.number().int().positive() }),
+    response: okRes,
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      const inv = (await readInvoices(db, hid)).find((x) => x.id === args.invoiceId);
+      if (!inv) throw new Error("Factura no encontrada.");
+      await db.execute(sql`UPDATE invoices SET movement_id = NULL, linked_at = NULL WHERE id = ${args.invoiceId}`);
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  // Borra el registro de la factura. La puede borrar el administrador del
+  // hogar o quien la subió (misma regla que el borrado de patrimonio). El
+  // gasto ligado conserva su IVA; la factura puede volver a subirse.
+  deleteInvoice: defineAction({
+    description: "Deletes an invoice record. Only the household admin or the profile that uploaded it can delete it. The linked expense keeps its VAT; the UUID can be uploaded again.",
+    request: z.object({ householdId: z.number().int().positive(), invoiceId: z.number().int().positive() }),
+    response: okRes,
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      const inv = (await readInvoices(db, hid)).find((x) => x.id === args.invoiceId);
+      if (!inv) throw new Error("Factura no encontrada.");
+      if (ctx.userRole !== "admin") {
+        const creator = inv.createdByProfileId;
+        if (creator == null) throw new Error("Solo el administrador del hogar o quien subió esta factura puede borrarla.");
+        const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, ctx.user.id)));
+        if (!profs.some((p) => p.id === creator)) throw new Error("Solo el administrador del hogar o quien subió esta factura puede borrarla.");
+      }
+      await db.execute(sql`DELETE FROM invoices WHERE id = ${args.invoiceId}`);
+      ctx.invalidateQueries();
+      return { ok: true as const };
     },
   }),
 
@@ -3651,9 +4261,9 @@ export const Actions = {
 
   saveMovement: defineAction({
     description: "Creates or updates a movement (income, expense, transfer, debt payment).",
-    request: z.object({ id: z.number().optional(), householdId: z.number(), type: z.enum(["income","expense","transfer","debt_payment"]), amount: z.number().positive().max(100_000_000), currency: z.enum(["MXN","USD","EUR"]).optional(), toAmount: z.number().positive().max(100_000_000).optional(), concept: z.string().min(1).max(200), accountId: z.number().nullable().optional(), toAccountId: z.number().nullable().optional(), categoryId: z.number().nullable().optional(), subcategory: z.string().max(60).optional(), budgetId: z.number().nullable().optional(), splits: z.array(z.object({ categoryId: z.number(), amount: z.number().positive().max(100_000_000), budgetId: z.number().nullable().optional() })).min(2).max(20).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), visibility: vis, profileId: z.number().nullable().optional(), receipt: z.object({ dataBase64: z.string().max(16_000_000), mimeType: z.string() }).optional() }),
-    response: z.object({ ok: z.literal(true), id: z.number().optional(), savedBudgetAssignment: z.boolean(), savedConversion: z.boolean(), splitGroupId: z.string().nullable().optional(), ids: z.array(z.number()).optional() }),
-    async handler(ctx,args): Promise<{ ok: true; id?: number; savedBudgetAssignment: boolean; savedConversion: boolean; splitGroupId?: string | null; ids?: number[] }>{ const db=ctx.db; let receiptBlobKey: string|null|undefined = undefined;
+    request: z.object({ id: z.number().optional(), householdId: z.number(), type: z.enum(["income","expense","transfer","debt_payment"]), amount: z.number().positive().max(100_000_000), currency: z.enum(["MXN","USD","EUR"]).optional(), toAmount: z.number().positive().max(100_000_000).optional(), concept: z.string().min(1).max(200), accountId: z.number().nullable().optional(), toAccountId: z.number().nullable().optional(), categoryId: z.number().nullable().optional(), subcategory: z.string().max(60).optional(), budgetId: z.number().nullable().optional(), taxRate: z.number().nullable().optional(), taxAmount: z.number().nullable().optional(), splits: z.array(z.object({ categoryId: z.number(), amount: z.number().positive().max(100_000_000), budgetId: z.number().nullable().optional() })).min(2).max(20).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), visibility: vis, profileId: z.number().nullable().optional(), receipt: z.object({ dataBase64: z.string().max(16_000_000), mimeType: z.string() }).optional() }),
+    response: z.object({ ok: z.literal(true), id: z.number().optional(), savedBudgetAssignment: z.boolean(), savedConversion: z.boolean(), savedTax: z.boolean(), splitGroupId: z.string().nullable().optional(), ids: z.array(z.number()).optional() }),
+    async handler(ctx,args): Promise<{ ok: true; id?: number; savedBudgetAssignment: boolean; savedConversion: boolean; savedTax: boolean; splitGroupId?: string | null; ids?: number[] }>{ const db=ctx.db; let receiptBlobKey: string|null|undefined = undefined;
       if (args.receipt) { const okTypes=["image/jpeg","image/png","image/webp"]; if (!okTypes.includes(args.receipt.mimeType)) throw new Error("La foto del comprobante debe estar en formato JPG, PNG o WebP."); const key=`receipts/${args.householdId}/${Date.now()}-${Math.floor(Math.random()*1e9)}`; const bytes=Buffer.from(args.receipt.dataBase64,"base64"); await ctx.blobs.put(key, bytes, { contentType: args.receipt.mimeType }); receiptBlobKey=key; }
       // Permisos por hogar: toda referencia (cuenta, categoría, perfil) debe pertenecer al mismo
       // hogar del movimiento; una referencia de otro hogar se rechaza en el servidor.
@@ -3681,7 +4291,8 @@ export const Actions = {
           const rate = frozen ?? await getRate(db, mvCurrency, hhCurrency);
           splitFx = { originalAmount: args.amount, originalCurrency: mvCurrency, exchangeRate: rate.rate, exchangeRateDate: rate.rateDate, transferToAmount: null };
         }
-        return await saveSplitMovement(ctx, { ...args, splits: args.splits }, receiptBlobKey ?? null, { movementCurrency: mvCurrency, householdCurrency: hhCurrency, fx: splitFx });
+        const splitRes = await saveSplitMovement(ctx, { ...args, splits: args.splits }, receiptBlobKey ?? null, { movementCurrency: mvCurrency, householdCurrency: hhCurrency, fx: splitFx });
+        return { ...splitRes, savedTax: true };
       }
       if (args.id) { const r = await requireMovementVisible(ctx, db, args.id, args.householdId); if (r.reversalOfId != null) throw new Error("Una reversión no puede editarse; forma parte del registro de auditoría."); }
       // Asignación a un presupuesto (pregunta al meter el gasto): si el
@@ -3725,7 +4336,38 @@ export const Actions = {
         return true;
       };
       const { equivalent, fx } = await resolveMovementConversion(db, { householdId: args.householdId, householdCurrency: hhCurrency, movementCurrency: mvCurrency, amount: args.amount, type: args.type, toAccountId: args.toAccountId ?? null, toAmount: args.toAmount ?? null, destCurrency, currencyProvided: args.currency != null, existingId: args.id });
-      const vals={householdId:args.householdId,type:args.type,amount:equivalent,concept:args.concept,accountId:args.accountId??null,toAccountId:args.toAccountId??null,categoryId:args.categoryId??null,subcategory:args.subcategory||null,date:args.date,visibility:args.visibility,profileId:args.profileId??null, ...(receiptBlobKey!==undefined?{receiptBlobKey}:{})}; if(args.id){ await db.update(schema.movements).set(vals).where(eq(schema.movements.id,args.id)); const savedAssignment = await storeAssignment(args.id); const savedConversion = fx ? await writeMovementFx(db, args.id, fx) : true; await logActivity(ctx, args.householdId, "Movimiento editado", `${args.concept} · $${args.amount}`); ctx.invalidateQueries(); return {ok:true as const,id:args.id,savedBudgetAssignment:savedAssignment,savedConversion}; } const [r]=await db.insert(schema.movements).values(vals).returning({id:schema.movements.id}); const savedAssignment = r?.id ? await storeAssignment(r.id) : true; const savedConversion = r?.id && fx ? await writeMovementFx(db, r.id, fx) : true; await logActivity(ctx, args.householdId, "Movimiento registrado", `${args.concept} · $${args.amount}`); if(r?.id) await checkMovementAlerts(ctx, { householdId: args.householdId, movementId: r.id, type: args.type, amount: equivalent, categoryId: args.categoryId ?? null, visibility: args.visibility, date: args.date }); ctx.invalidateQueries(); return {ok:true as const,id:r?.id,savedBudgetAssignment:savedAssignment,savedConversion}; },
+      // IVA (add-movements-iva.sql): solo gastos simples, nunca ingresos,
+      // traspasos ni pagos de deuda; los divididos no llevan IVA en v1
+      // (las partes nacen sin IVA) y las reversiones tampoco (se crean
+      // sin campos de IVA). La validación va ANTES de guardar, para no
+      // dejar el movimiento creado con un IVA imposible.
+      // - Solo viene la tasa: tax_amount se calcula del importe ya
+      //   convertido a moneda del hogar.
+      // - Viene el importe leído del comprobante: manda el ticket; con
+      //   conversión se trae a moneda del hogar con la misma proporción
+      //   del importe (el ticket es la fuente de verdad, también en otra
+      //   moneda). La tasa se guarda solo si el comprobante la decía.
+      // - Ambos nulos explícitos al editar: se limpia el IVA. Sin mandar
+      //   nada (otros formularios): se conserva lo guardado.
+      let taxToStore: MovementTax | null = null;
+      if (args.taxRate !== undefined || args.taxAmount !== undefined) {
+        if (args.type !== "expense") throw new Error("El IVA solo aplica a gastos");
+        if (args.taxRate != null && args.taxRate !== 16 && args.taxRate !== 8 && args.taxRate !== 0) throw new Error("La tasa de IVA debe ser 16%, 8% o 0% (exento).");
+        if (args.taxRate == null && args.taxAmount == null) {
+          taxToStore = { taxRate: null, taxAmount: null };
+        } else if (args.taxAmount != null) {
+          const stored = equivalent === args.amount ? round2(args.taxAmount) : round2(args.taxAmount * equivalent / args.amount);
+          if (!(stored >= 0 && stored < equivalent)) throw new Error("El IVA debe ser menor que el importe del gasto.");
+          taxToStore = { taxRate: args.taxRate ?? null, taxAmount: stored };
+        } else if (args.taxRate != null) {
+          taxToStore = { taxRate: args.taxRate, taxAmount: taxFromRate(equivalent, args.taxRate) };
+        }
+      }
+      const storeTax = async (movementId: number): Promise<boolean> => {
+        if (taxToStore == null) return true;
+        return await writeMovementTax(db, movementId, taxToStore);
+      };
+      const vals={householdId:args.householdId,type:args.type,amount:equivalent,concept:args.concept,accountId:args.accountId??null,toAccountId:args.toAccountId??null,categoryId:args.categoryId??null,subcategory:args.subcategory||null,date:args.date,visibility:args.visibility,profileId:args.profileId??null, ...(receiptBlobKey!==undefined?{receiptBlobKey}:{})}; if(args.id){ await db.update(schema.movements).set(vals).where(eq(schema.movements.id,args.id)); const savedAssignment = await storeAssignment(args.id); const savedConversion = fx ? await writeMovementFx(db, args.id, fx) : true; const savedTax = await storeTax(args.id); await logActivity(ctx, args.householdId, "Movimiento editado", `${args.concept} · $${args.amount}`); ctx.invalidateQueries(); return {ok:true as const,id:args.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax}; } const [r]=await db.insert(schema.movements).values(vals).returning({id:schema.movements.id}); const savedAssignment = r?.id ? await storeAssignment(r.id) : true; const savedConversion = r?.id && fx ? await writeMovementFx(db, r.id, fx) : true; const savedTax = r?.id ? await storeTax(r.id) : true; await logActivity(ctx, args.householdId, "Movimiento registrado", `${args.concept} · $${args.amount}`); if(r?.id) await checkMovementAlerts(ctx, { householdId: args.householdId, movementId: r.id, type: args.type, amount: equivalent, categoryId: args.categoryId ?? null, visibility: args.visibility, date: args.date }); ctx.invalidateQueries(); return {ok:true as const,id:r?.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax}; },
   }),
   deleteMovement: defineAction({ description: "Deletes a movement.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const rows=await db.select().from(schema.movements).where(eq(schema.movements.id,args.id)); const row=rows[0]; if(row) await requireMovementVisibleRow(ctx, db, row, ctx.householdId); if(row && row.reversalOfId!=null) throw new Error("Una reversión no puede eliminarse por separado; forma parte del registro de auditoría. Si elimina el movimiento original, su reversión se elimina junto con él."); if (row) { const gid = await readMovementSplitGroupId(db, row.id); if (gid) { const partIds = await readSplitGroupPartIds(db, gid, row.householdId); if (partIds.length > 0) { await db.delete(schema.movements).where(inArray(schema.movements.reversalOfId, partIds)); await db.delete(schema.movements).where(inArray(schema.movements.id, partIds)); await logActivity(ctx, row.householdId, "Gasto dividido eliminado", `${row.concept} · ${partIds.length} partes`); ctx.invalidateQueries(); return {ok:true}; } } } await db.delete(schema.movements).where(eq(schema.movements.reversalOfId,args.id)); await db.delete(schema.movements).where(eq(schema.movements.id,args.id)); if(row) await logActivity(ctx, row.householdId, "Movimiento eliminado", `${row.concept} · $${row.amount}`); ctx.invalidateQueries(); return {ok:true}; } }),
 

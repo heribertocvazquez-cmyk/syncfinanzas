@@ -85,6 +85,10 @@ export type ReceiptRead = {
   subtotal: number | null; rfc: string | null; payment: string | null;
   items: ReceiptItem[]; itemsSum: number | null; sumsMatch: boolean | null;
   suggestedCategoryLabel: string | null;
+  // IVA leído del ticket (2026-12-05): importe sumado de las líneas de
+  // IVA y tasa cuando la línea la dice (16, 8, 0 o nulo). «IVA $0.00»
+  // significa sin IVA (ivaAmount nulo). IEPS nunca se lee como IVA.
+  ivaAmount: number | null; ivaRate: number | null;
 };
 
 const MONTHS_ES: Record<string, string> = { ene: "01", feb: "02", mar: "03", abr: "04", may: "05", jun: "06", jul: "07", ago: "08", sep: "09", oct: "10", nov: "11", dic: "12" };
@@ -474,6 +478,33 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     const amts = decimalAmounts(l);
     if (amts.length > 0) subtotal = amts[amts.length - 1]!;
   }
+  // --- IVA (2026-12-05): líneas de IVA con importe, sin tocar el total
+  // ni los artículos. La tasa se toma del % de la línea cuando es 16, 8
+  // o 0; varias líneas se suman y la tasa queda nula si no coinciden
+  // (mezcla). IEPS nunca se lee como IVA ni se suma. En gasolina el IVA
+  // se toma de la línea del ticket, nunca del 16% del subtotal: el litro
+  // ya trae IVA e IEPS. «IVA $0.00» es sin IVA. «IVA» como palabra
+  // (también I.V.A.): «Festival» no cuenta.
+  let ivaAmount: number | null = null;
+  let ivaRate: number | null = null;
+  const ivaRates = new Set<number>();
+  let ivaSum = 0;
+  for (const l of lines) {
+    const n = normText(l);
+    if (!/(?:^|[^a-z])i\.?v\.?a\.?(?:[^a-z]|$)/i.test(l)) continue;
+    if (n.includes("ieps")) continue; // IEPS no es IVA
+    if (n.includes("total")) continue;
+    const amts = decimalAmounts(l);
+    if (amts.length === 0) continue;
+    const rateMatch = l.match(/(\d{1,2}(?:\.\d{1,2})?)\s*%/);
+    if (rateMatch) {
+      const rate = Number(rateMatch[1]);
+      if (rate === 16 || rate === 8 || rate === 0) ivaRates.add(rate);
+    }
+    ivaSum = Math.round((ivaSum + amts[amts.length - 1]!) * 100) / 100;
+  }
+  if (ivaSum > 0) ivaAmount = Math.round(ivaSum * 100) / 100;
+  if (ivaRates.size === 1) ivaRate = [...ivaRates][0]!;
   // RFC del comercio.
   const rfcMatch = text.toUpperCase().match(/[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}/);
   const rfc = rfcMatch ? rfcMatch[0] : null;
@@ -502,7 +533,7 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
   const itemsSum = items.length > 0 ? items.reduce((a, i) => a + i.amount, 0) : null;
   const sumsMatch = itemsSum != null && total != null ? Math.abs(itemsSum - total) <= 0.51 : null;
   const suggestedCategoryLabel = suggestTicketCategoryLabel(text);
-  return { store, date, total, subtotal, rfc, payment, items, itemsSum, sumsMatch, suggestedCategoryLabel };
+  return { store, date, total, subtotal, rfc, payment, items, itemsSum, sumsMatch, suggestedCategoryLabel, ivaAmount, ivaRate };
 }
 
 // ---- Dictado por voz (texto del reconocimiento de voz) ----
