@@ -49,6 +49,35 @@ function pctDelta(now: number, prev: number): string | null {
   return `${p > 0 ? "+" : ""}${p}%`;
 }
 
+type TaxByRateRow = { rate: number | null; base: number; tax: number; count: number };
+
+// Tarjeta «IVA por tasa» (2026-12-05, mejora #1 del pull de 1,000): base
+// e IVA del mes por tasa 16/8/0, más la fila «Sin tasa» solo cuando tiene
+// movimientos (IVA conocido, tasa nula). Las tres tasas se muestran
+// siempre, aunque estén en ceros. El total es la suma de las filas.
+function TaxByRateTable({ taxByRate }: { taxByRate: TaxByRateRow[] }) {
+  const row = (rate: number): TaxByRateRow => taxByRate.find((r) => r.rate === rate) ?? { rate, base: 0, tax: 0, count: 0 };
+  const rows = [16, 8, 0].map(row);
+  const noRate = taxByRate.find((r) => r.rate == null && r.count > 0);
+  const shown = noRate ? [...rows, noRate] : rows;
+  const total = shown.reduce((s, r) => ({ base: Math.round((s.base + r.base) * 100) / 100, tax: Math.round((s.tax + r.tax) * 100) / 100, count: s.count + r.count }), { base: 0, tax: 0, count: 0 });
+  const label = (r: TaxByRateRow) => (r.rate == null ? "Sin tasa" : r.rate === 0 ? "0% (exento)" : `${r.rate}%`);
+  return (
+    <div className="rounded-xl border border-[var(--border)] p-3">
+      <p className="font-bold">IVA por tasa</p>
+      <table className="w-full mt-2 text-sm">
+        <thead><tr className="text-left text-[var(--dim)]"><th className="font-semibold py-1">Tasa</th><th className="font-semibold py-1 text-right">Base</th><th className="font-semibold py-1 text-right">IVA</th><th className="font-semibold py-1 text-right">Movimientos</th></tr></thead>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.rate ?? "sin-tasa"} className="border-t border-[var(--border)]"><td className="py-1">{label(r)}</td><td className="py-1 text-right">{money2(r.base)}</td><td className="py-1 text-right font-semibold">{money2(r.tax)}</td><td className="py-1 text-right">{r.count}</td></tr>
+          ))}
+          <tr className="border-t-2 border-[var(--border)] font-bold"><td className="py-1">Total</td><td className="py-1 text-right">{money2(total.base)}</td><td className="py-1 text-right">{money2(total.tax)}</td><td className="py-1 text-right">{total.count}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function AnalisisTab({ householdId, onGoMovements }: { householdId: number; onGoMovements?: () => void }) {
   const [month, setMonth] = useState(todayMonth);
   const [view, setView] = useState<AnalysisView>("resumen");
@@ -222,13 +251,17 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
       {d && s && view === "iva" && (
         <div className="space-y-4">
           {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
-            <div className="rounded-xl border border-[var(--border)] p-3">
-              <p className="font-bold">Sin IVA registrado</p>
-              <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
-              <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o lea el comprobante.</p>
-            </div>
+            <>
+              <TaxByRateTable taxByRate={d.taxByRate ?? []} />
+              <div className="rounded-xl border border-[var(--border)] p-3">
+                <p className="font-bold">Sin IVA registrado</p>
+                <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
+                <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o lea el comprobante.</p>
+              </div>
+            </>
           ) : (
             <>
+              {d.taxAvailable && <TaxByRateTable taxByRate={d.taxByRate ?? []} />}
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <p className="font-bold">IVA pagado · últimos 3 meses</p>
                 <div className="mt-3 flex items-end gap-3 h-28">

@@ -521,6 +521,7 @@ function rowsOfSql<T>(res: unknown): T[] {
 // llegan como número (double precision) y los conteos como número.
 type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number };
 type AnalysisCategoryRow = { category_id: number | null; expense: number; tax: number };
+type AnalysisTaxRateRow = { tax_rate: number | null; amount: number; tax: number; count: number };
 type AnalysisSeriesRow = { month: string; income: number; expense: number; tax: number };
 export type AccountFx = { currency: string | null; initialBalanceOriginal: number | null };
 async function readAccountFx(db: Ctx["db"], householdId: number): Promise<Map<number, AccountFx>> {
@@ -3579,6 +3580,7 @@ export const Actions = {
       }),
       summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number() }),
       byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number(), invoiceTax: z.number() })),
+      taxByRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), tax: z.number(), count: z.number() })),
       prevByCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number() })),
       series: z.array(z.object({ month: z.string(), label: z.string(), income: z.number(), expense: z.number(), tax: z.number() })),
       budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), name: z.string(), subcategory: z.string().nullable(), amount: z.number(), spent: z.number(), remaining: z.number(), pct: z.number(), tax: z.number() })),
@@ -3713,6 +3715,27 @@ export const Actions = {
       const byCategory = catRows
         .map(r => ({ categoryId: r.category_id as number | null, name: r.category_id == null ? "Sin categoría" : (catName.get(r.category_id as number) ?? "Sin categoría"), expense: round2(r2n(r.expense)), tax: taxAvailable ? round2(r2n(r.tax)) : 0, invoiceTax: invoiceTaxByCategory.get(r.category_id as number | null) ?? 0 }))
         .filter(c => c.expense > 0);
+      // IVA por tasa del mes (una consulta agrupada): base e IVA por tasa
+      // 16/8/0, más la fila «Sin tasa» (IVA conocido, tasa nula: factura
+      // ligada después o comprobante sin línea de tasa). La tasa nunca se
+      // estima: la fila «Sin tasa» es lo que hace cuadrar el total con
+      // summary.tax. Sin las columnas de IVA no se consulta (taxByRate
+      // llega vacío). Mismos filtros que el resumen: mes, solo gastos,
+      // sin reversiones, misma visibilidad. La factura ligada ya manda
+      // en movements (applyInvoiceTaxToMovement escribe su IVA y su tasa),
+      // así que la agrupación la refleja sin más lógica.
+      type TaxByRateRow = { rate: number | null; base: number; tax: number; count: number };
+      let taxByRate: TaxByRateRow[] = [];
+      if (taxAvailable) {
+        const rateRows = rowsOfSql<AnalysisTaxRateRow>(await db.execute(sql`SELECT tax_rate, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount, COALESCE(SUM(tax_amount), 0) AS tax FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND type = 'expense' AND tax_amount IS NOT NULL AND ${activeSql} AND ${visSql} GROUP BY tax_rate`));
+        const byRate = new Map<number | null, { base: number; tax: number; count: number }>();
+        for (const r of rateRows) {
+          byRate.set(r.tax_rate as number | null, { base: round2(r2n(r.amount) - r2n(r.tax)), tax: round2(r2n(r.tax)), count: Math.round(r2n(r.count)) });
+        }
+        taxByRate = [16, 8, 0].map((rate) => ({ rate, ...(byRate.get(rate) ?? { base: 0, tax: 0, count: 0 }) }));
+        const noRate = byRate.get(null);
+        if (noRate && noRate.count > 0) taxByRate.push({ rate: null, ...noRate });
+      }
       // Gasto e IVA por categoría del mes anterior (una consulta agrupada
       // más, misma forma que byCategory y mismo filtro de visibilidad):
       // solo la necesita la regla 5 de las sugerencias (la categoría que
@@ -3817,6 +3840,7 @@ export const Actions = {
           prevMonthTax: round2(prev.tax),
         },
         byCategory,
+        taxByRate,
         prevByCategory,
         series,
         budgets,
