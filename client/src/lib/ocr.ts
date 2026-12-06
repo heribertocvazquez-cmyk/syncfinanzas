@@ -382,11 +382,13 @@ type PsmMode = NonNullable<Parameters<TesseractWorker["setParameters"]>[0]["tess
 // fecha ni artículos, y el texto que sí trae el total puede ser solo
 // «$108.5» (6 caracteres, puntaje 4). Tras cada intento se corre el
 // analizador sobre el texto; el ciclo se detiene ANTES solo cuando el
-// mejor análisis trae un total LEÍDO (no derivado de la suma de
-// artículos: un total derivado no para el ciclo, porque en texto girado
-// dos líneas espurias pueden sumar un total falso) — si el intento 1 ya
-// da total leído, se detiene ahí como hoy (la mayoría de los tickets se
-// lee en el intento 1) y la vía rápida no cambia. Si no hay total
+// mejor análisis trae un total LEÍDO *y* al menos un artículo (un total
+// derivado no para el ciclo, porque en texto girado dos líneas espurias
+// pueden sumar un total falso; y un total leído sin artículos tampoco,
+// porque PSM 3 puede segmentar el ticket en columnas y PSM 6 trae los
+// artículos) — si el intento 1 ya da total leído con artículos, se
+// detiene ahí como hoy (la mayoría de los tickets se lee en el intento
+// 1) y la vía rápida no cambia. Si no hay total
 // original PSM 3, preparada PSM 6 y PSM 11, preparada girada 90° en
 // ambos sentidos en PSM 6 y, al final, recortes de las bandas centrales
 // de los lados girados 90° en PSM 11 (el sello vertical de un ticket no
@@ -438,10 +440,15 @@ export async function recognizeWithRetries(
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i]!;
     if (i > 0) {
-      // Solo un total LEÍDO para el ciclo: un total derivado de la suma
-      // de artículos no basta (dos líneas espurias en texto girado
-      // pueden sumar un total falso y tapar el total real del recorte).
-      if (best != null && best.parsed.total != null && !best.parsed.totalFromItems) break;
+      // Para el ciclo hacen falta total LEÍDO *y* artículos: un total
+      // derivado de la suma de artículos no basta (dos líneas espurias
+      // en texto girado pueden sumar un total falso y tapar el total
+      // real del recorte), y un total leído sin artículos tampoco
+      // (PSM 3 puede segmentar el ticket en dos columnas — nombres en
+      // un bloque, importes en otro — y el analizador devuelve 0
+      // artículos aunque el total se lea por respaldo; PSM 6 lee las
+      // líneas juntas y trae los artículos).
+      if (best != null && best.parsed.total != null && !best.parsed.totalFromItems && best.parsed.items.length > 0) break;
       emit({ status: "retry-read", progress: 0 });
     }
     let src: string;
