@@ -4,7 +4,8 @@ import type { Tab } from "../App";
 // columna, sin subtítulos, con icono y nombre corto. Se mantienen todos
 // los módulos. Los grupos son plegables (solo queda abierto el del
 // módulo actual) para que el menú se vea corto. Orden fijo de los
-// grupos: Mi dinero, Finanzas (pista #7), Planes y tandas, Ajustes,
+// grupos: Mi dinero, Finanzas (pista #7), Impuestos (recorte del
+// paquete contable), Planes y tandas, Ajustes,
 // Desarrollador (solo dueño) y Configuración al final, arriba de Mike.
 // Dentro de cada grupo los módulos van en orden alfabético (español,
 // sin distinguir acentos), SALVO Mi dinero, que va por importancia
@@ -19,11 +20,12 @@ import type { Tab } from "../App";
 export type FinanzasRowId = "analisis-financiero" | "declaracion-iva" | "isr" | "diot" | "biblioteca";
 
 /** Orden fijo y explícito de las filas de Finanzas. */
-export const FINANZAS_ORDER: FinanzasRowId[] = ["analisis-financiero", "declaracion-iva", "isr", "diot", "biblioteca"];
+export const FINANZAS_ORDER: FinanzasRowId[] = ["analisis-financiero"];
 
-/** Filas de Finanzas ya construidas: las cinco pistas del paquete
- *  contable (ISR y DIOT se añaden en la integración). */
-export const FINANZAS_ROWS_BUILT: FinanzasRowId[] = ["analisis-financiero", "declaracion-iva", "isr", "diot", "biblioteca"];
+/** Filas de Finanzas ya construidas (recorte del paquete contable
+ *  §4.2): el grupo queda con una sola fila, «Análisis financiero».
+ *  Lo contable vive en el grupo nuevo «Impuestos». */
+export const FINANZAS_ROWS_BUILT: FinanzasRowId[] = ["analisis-financiero"];
 
 export const FINANZAS_ROW_LABELS: Record<FinanzasRowId, string> = {
   "analisis-financiero": "Análisis financiero",
@@ -40,9 +42,29 @@ export function orderFinanzasRows(rows: FinanzasRowId[]): FinanzasRowId[] {
   return [...rows].sort((a, b) => (rank.get(a) ?? FINANZAS_ORDER.length) - (rank.get(b) ?? FINANZAS_ORDER.length));
 }
 
+/** Orden fijo y explícito de las filas de Impuestos. */
+export const IMPUESTOS_ORDER: FinanzasRowId[] = ["declaracion-iva", "isr", "diot", "biblioteca"];
+
+/** Filas de Impuestos ya construidas (recorte del paquete contable
+ *  §4.2): «Declaración de IVA» e «ISR» siempre visibles (la vista
+ *  muestra su candado sin premium); «DIOT» y «Biblioteca» solo con
+ *  premium (el cajón esconde la fila sin plan). */
+export const IMPUESTOS_ROWS_BUILT: FinanzasRowId[] = ["declaracion-iva", "isr", "diot", "biblioteca"];
+
+/** Etiquetas de las filas de Impuestos (las mismas que Finanzas). */
+export const IMPUESTOS_ROW_LABELS = FINANZAS_ROW_LABELS;
+
+/** Reordena las filas dadas según IMPUESTOS_ORDER (las que no están en
+ *  la lista quedan al final, en su orden). */
+export function orderImpuestosRows(rows: FinanzasRowId[]): FinanzasRowId[] {
+  const rank = new Map<FinanzasRowId, number>(IMPUESTOS_ORDER.map((r, i) => [r, i]));
+  return [...rows].sort((a, b) => (rank.get(a) ?? IMPUESTOS_ORDER.length) - (rank.get(b) ?? IMPUESTOS_ORDER.length));
+}
+
 export const DRAWER_GROUPS: { title: string; tabs: Tab[] }[] = [
   { title: "Mi dinero", tabs: ["inicio", "personal", "movimientos", "cuentas", "hogar", "recurrentes"] },
   { title: "Finanzas", tabs: [] },
+  { title: "Impuestos", tabs: [] },
   { title: "Planes y tandas", tabs: ["presupuestos", "metas", "fondos", "aportaciones", "tandas"] },
   { title: "Ajustes", tabs: ["patrimonio", "acuerdos", "categorias", "perfiles"] },
 ];

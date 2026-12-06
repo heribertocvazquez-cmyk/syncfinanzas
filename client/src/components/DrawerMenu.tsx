@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { ReactNode } from "react";
 import type { Tab } from "../App";
 import type { FinanzasRowId } from "../lib/drawerOrder";
+import { readIvaReminderOn, writeIvaReminderOn } from "../lib/ivaReminderPref";
 import type { QuickShortcutId } from "../lib/quickBar";
 
 // Texto grande (Vista, mejora «Acceso más fácil para mayores»,
@@ -159,6 +160,16 @@ export function DrawerMenu(p: {
   onToggleConfig: () => void;
   vistaOpen: boolean;
   onToggleVista: () => void;
+  avisosOpen?: boolean;
+  onToggleAvisos?: () => void;
+  // Recordatorio del día 17 (recorte del paquete contable §5.1):
+  // interruptor opt-in en Configuración → «Avisos». Apagado por
+  // defecto, deshabilitado sin premium. Si App pasa el valor y el
+  // cambio, el interruptor es controlado; si no, el menú lo guarda
+  // solo. Sin estos handlers la fila «Avisos» no se muestra.
+  ivaReminderOn?: boolean;
+  onToggleIvaReminder?: (on: boolean) => void;
+  isPremium?: boolean;
   darkMode: boolean;
   onSetThemeMode: (dark: boolean) => void;
   // Texto grande: si App pasa el valor y el cambio, el interruptor es
@@ -195,6 +206,18 @@ export function DrawerMenu(p: {
     const next = !textoGrandeActivo;
     if (p.onSetTextoGrande) p.onSetTextoGrande(next);
     else { setTextoGrandeLocal(next); writeTextoGrande(next); }
+  };
+  // Recordatorio del día 17 (recorte §5.1): igual que Texto grande —
+  // controlado si App pasa el valor y el cambio, local si no. Sin
+  // premium el interruptor no se puede encender.
+  const [ivaReminderLocal, setIvaReminderLocal] = useState<boolean>(() => readIvaReminderOn());
+  const ivaReminderActivo = p.ivaReminderOn ?? ivaReminderLocal;
+  const premium = p.isPremium ?? false;
+  const toggleIvaReminder = () => {
+    if (!premium) return;
+    const next = !ivaReminderActivo;
+    if (p.onToggleIvaReminder) p.onToggleIvaReminder(next);
+    else { setIvaReminderLocal(next); writeIvaReminderOn(next); }
   };
   // Pulsación larga (2026-11-24, decisión de Heriberto): mantener
   // presionado el botón del menú ~500 ms muestra su estrellita chica;
@@ -285,11 +308,48 @@ export function DrawerMenu(p: {
                   </ul>
                 )}
               </li>
+              {p.onToggleIvaReminder != null && (
+              <li>
+                {/* Avisos: recordatorio de la declaración de IVA (recorte
+                    del paquete contable §5.1). Opt-in: apagado por
+                    defecto; deshabilitado sin premium, con la nota del
+                    plan. Sin premium la fila no se muestra al invitado
+                    (App no pasa los handlers). */}
+                <button type="button" aria-expanded={p.avisosOpen} onClick={()=>p.onToggleAvisos?.()} className="w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold">
+                  {tabIcon(<><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></>)}
+                  <span className="flex-1">Avisos</span>
+                  <svg aria-hidden="true" className={`w-4 h-4 shrink-0 text-[var(--dim)] transition-transform ${p.avisosOpen?"rotate-180":""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                {p.avisosOpen && (
+                  <ul className="mt-1 space-y-0.5 pl-5">
+                    <li>
+                      <button type="button" role="switch" aria-checked={ivaReminderActivo} aria-disabled={!premium} disabled={!premium} aria-label="Recordatorio del día 17" onClick={toggleIvaReminder} className={`w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold text-[var(--text)] ${!premium ? "opacity-50" : ""}`}>{tabIcon(<><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></>)}<span className="flex-1">Recordatorio del día 17</span><span aria-hidden="true" className={`shrink-0 w-11 h-6 rounded-full p-0.5 flex ${ivaReminderActivo ? "bg-[var(--accent)] justify-end" : "bg-[var(--surface2)] justify-start"}`}><span className="block w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)]" /></span></button>
+                    </li>
+                    <li>
+                      <p className="text-xs text-[var(--dim)] px-2.5 py-1">Avisa los días 10, 16 y 17 que vence la declaración de IVA del mes anterior. Apagado por defecto: no llega ningún aviso hasta activarlo.</p>
+                    </li>
+                    {!premium && (
+                      <li>
+                        <p className="text-xs px-2.5 py-1 text-[var(--gold)] font-semibold">Solo con el plan Familiar ($56.84 al mes, con 30 días gratis).</p>
+                      </li>
+                    )}
+                    {!premium && (
+                      <li>
+                        <p className="text-xs text-[var(--dim)] px-2.5 py-1">Con premium, el interruptor se enciende normal.</p>
+                      </li>
+                    )}
+                    <li>
+                      <p className="text-xs text-[var(--dim)] px-2.5 py-1">Encenderlo no fija nada en Inicio: eso se elige en la vista IVA.</p>
+                    </li>
+                  </ul>
+                )}
+              </li>
+              )}
             </ul>
           )}
         </div>
       ); }
-      const g=sec; const open = p.openGroups[g.title] ?? (g.title === "Finanzas" ? p.currentFinanzasRow != null : g.tabs.some(t=>"id" in t && t.id===p.currentTab)); return (
+      const g=sec; const open = p.openGroups[g.title] ?? (g.title === "Finanzas" ? p.currentFinanzasRow === "analisis-financiero" : g.title === "Impuestos" ? (p.currentFinanzasRow === "declaracion-iva" || p.currentFinanzasRow === "isr" || p.currentFinanzasRow === "diot" || p.currentFinanzasRow === "biblioteca") : g.tabs.some(t=>"id" in t && t.id===p.currentTab)); return (
         <div key={g.title} className="mt-2 first:mt-0">
           <button type="button" aria-label={open ? `Cerrar grupo ${g.title}` : `Abrir grupo ${g.title}`} aria-expanded={open} onClick={()=>p.onToggleGroup(g.title, !open)} className="w-full flex items-center gap-2 rounded-xl px-2 py-2 text-left">
             <span className="flex-1 text-[11px] font-bold tracking-widest text-[var(--dim)]">{g.title.toUpperCase()}</span>
@@ -299,7 +359,7 @@ export function DrawerMenu(p: {
           <ul className="mt-1 space-y-0.5">
             {g.tabs.map(t => {
               if ("finanzas" in t) {
-                const icon = t.finanzas === "analisis-financiero" ? TAB_ICONS.analisis : t.finanzas === "declaracion-iva" ? TAB_ICONS.legales : TAB_ICONS.guia;
+                const icon = t.finanzas === "analisis-financiero" ? TAB_ICONS.analisis : (t.finanzas === "declaracion-iva" || t.finanzas === "isr") ? TAB_ICONS.legales : TAB_ICONS.guia;
                 const current = p.currentFinanzasRow === t.finanzas;
                 return (
                   <NavRow key={`finanzas:${t.finanzas}`} {...navRowProps(`finanzas:${t.finanzas}`, t.label, `Ir a ${t.label}`, icon, current, () => { p.onNavigateFinanzas?.(t.finanzas); }, false)} />

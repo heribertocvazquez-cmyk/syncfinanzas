@@ -14,7 +14,7 @@
 // solo cuando se ve el mes declarado y hoy es día 1–17 del mes de la
 // fecha límite: fija una tarjeta en Inicio que se quita sola el día 18.
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { money2 } from "../lib/format";
 import { computeSuggestions, type AnalysisSuggestion } from "../lib/analysisSuggestions";
@@ -22,7 +22,8 @@ import { buildMonthPdf, buildMonthXlsx, buildSummaryText, downloadBlobFile, mont
 import { logUsageEvent } from "../lib/usageLog";
 import { BIBLIOTECA_ENTRADAS_ORDENADAS } from "../lib/bibliotecaContable";
 import { clearIvaPin, readIvaPin, writeIvaPin } from "../lib/ivaPin";
-import { declaredMonthOf, isPinWindow, todayYm } from "../lib/ivaReminder";
+import { declaredMonthOf, formatMonthEs, isPinWindow, todayYm } from "../lib/ivaReminder";
+import { clearIvaReminderChoice, readIvaReminderChoice, writeIvaReminderChoice } from "../lib/ivaReminderPref";
 import { FacturasSection } from "./InvoiceSection";
 import { DiotSection } from "./DiotSection";
 
@@ -115,6 +116,9 @@ type AnalysisData = NonNullable<Awaited<ReturnType<typeof api.getFinancialAnalys
 // «Fijar en Inicio» (pista #7): solo cuando el mes en pantalla es el
 // mes declarado y hoy es día 1–17 del mes de la fecha límite; fija la
 // tarjeta en Inicio (preferencia del dispositivo, sin servidor).
+// «Descartar» (recorte del paquete contable §5.2): marca como leído
+// el aviso del mes y guarda la elección local «descartar»; el ciclo
+// del mes queda cerrado (el servidor ya no repite el aviso).
 function TaxPayableCard({ d, householdId, month }: { d: AnalysisData; householdId: number; month: string }) {
   const s = d.summary;
   // El pin se lee en cada render (antes de los retornos: las reglas de
@@ -122,6 +126,9 @@ function TaxPayableCard({ d, householdId, month }: { d: AnalysisData; householdI
   const [, setPinTick] = useState(0);
   const pin = readIvaPin();
   const pinned = pin != null && pin.householdId === householdId && pin.month === month;
+  const qc = useQueryClient();
+  const [, setChoiceTick] = useState(0);
+  const choice = readIvaReminderChoice(householdId, month);
   if (!d.taxAvailable) {
     return (
       <div className="rounded-xl border border-[var(--border)] p-3">
@@ -137,9 +144,27 @@ function TaxPayableCard({ d, householdId, month }: { d: AnalysisData; householdI
   const cancelledExcluded = d.invoices.cancelledExcludedVat ?? 0;
   const showPin = month === declaredMonthOf(todayYm()) && isPinWindow(new Date().getDate());
   const togglePin = () => {
-    if (pinned) clearIvaPin();
-    else writeIvaPin(householdId, month);
+    if (pinned) { clearIvaPin(); clearIvaReminderChoice(householdId, month); }
+    else { writeIvaPin(householdId, month); writeIvaReminderChoice(householdId, month, "fijar"); }
     setPinTick((t) => t + 1);
+    setChoiceTick((t) => t + 1);
+  };
+  const discard = () => {
+    // Marca como leído el aviso sin leer del mes, si lo hay en la
+    // caché de notificaciones (el aviso lleva «de {mes} de {año}» en
+    // el cuerpo). Sin caché no hay aviso que marcar.
+    try {
+      const key = `de ${formatMonthEs(month).toLowerCase()}`;
+      const cached = qc.getQueryData<{ notifications: { id: number; type: string; body: string; isRead: number }[] }>(["notifications"]);
+      const n = (cached?.notifications ?? []).find((x) => x.type === "recordatorio_iva" && !x.isRead && (x.body || "").includes(key));
+      if (n) {
+        void api.markNotificationRead({ id: n.id })
+          .then(() => qc.invalidateQueries({ queryKey: ["notifications"] }))
+          .catch(() => {});
+      }
+    } catch { /* sin caché no hay aviso que marcar */ }
+    writeIvaReminderChoice(householdId, month, "descartar");
+    setChoiceTick((t) => t + 1);
   };
   return (
     <div className="rounded-xl border-2 border-[var(--gold)] p-3">
@@ -155,10 +180,18 @@ function TaxPayableCard({ d, householdId, month }: { d: AnalysisData; householdI
         )}
       </div>
       <p className="text-lg font-extrabold mt-3">{s.taxPayable >= 0 ? `IVA a pagar ${money2(s.taxPayable)}` : `Saldo a favor ${money2(-s.taxPayable)}`}</p>
-      {showPin && (
-        <button type="button" aria-pressed={pinned} onClick={togglePin} className="mt-3 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">
-          {pinned ? "Fijado en Inicio" : "Fijar en Inicio"}
-        </button>
+      {showPin && choice !== "descartar" && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" aria-pressed={pinned} onClick={togglePin} className="px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">
+            {pinned ? "Fijado en Inicio" : "Fijar en Inicio"}
+          </button>
+          <button type="button" onClick={discard} className="px-3 py-1.5 text-sm font-bold text-[var(--dim)]">
+            Descartar
+          </button>
+        </div>
+      )}
+      {showPin && choice === "descartar" && (
+        <p className="text-sm text-[var(--dim)] mt-3">Descartado — no se le volverá a recordar este mes.</p>
       )}
       {s.taxCollected > 0 && (
         <div className="mt-3">
@@ -849,9 +882,23 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
       {/* Biblioteca (pista #7): entradas de referencia (cálculos y bases
           legales), contenido fijo sin servidor. Se muestra aunque el
           análisis no haya cargado: no depende de los datos del mes.
-          Entradas en orden alfabético por tema. */}
+          Entradas en orden alfabético por tema.
+          Candado premium (recorte §6.4): sin el plan Familiar la vista
+          muestra solo el candado dorado; con respuesta vieja (sin
+          `isrPremium`), «Biblioteca no disponible.». */}
       {view === "biblioteca" && (
         <div className="space-y-3">
+          {d != null && d.isrPremium === false ? (
+            <div className="rounded-xl border-2 border-[var(--gold)] p-3">
+              <p className="font-bold">Biblioteca contable — parte del plan Familiar ($56.84 al mes, con 30 días gratis).</p>
+            </div>
+          ) : d != null && d.isrPremium == null ? (
+            <div className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">Biblioteca</p>
+              <p className="text-sm text-[var(--dim)] mt-1">Biblioteca no disponible.</p>
+            </div>
+          ) : (
+            <>
           <p className="text-sm text-[var(--dim)]">Cálculos y bases legales de las funciones contables. Esto no es una declaración y no es asesoría fiscal: la declaración la hace usted o su contador.</p>
           {BIBLIOTECA_ENTRADAS_ORDENADAS.map((e) => (
             <div key={e.id} className="rounded-xl border border-[var(--border)] p-3">
@@ -865,6 +912,8 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
               <p className="text-sm mt-1"><span className="font-semibold">Versión de la norma: </span>{e.versionNorma}</p>
             </div>
           ))}
+            </>
+          )}
         </div>
       )}
 

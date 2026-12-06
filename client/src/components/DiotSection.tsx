@@ -70,6 +70,33 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
     }
   }
 
+  // Candado premium (recorte del paquete contable §6.2): sin el plan
+  // Familiar la DIOT no se calcula ni se muestra. Con respuesta vieja
+  // (sin `diotPremium`), «DIOT no disponible.». Va antes del resto:
+  // el candado manda sobre la migración de la tabla invoices.
+  if (data.diotPremium == null) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-[var(--border)] p-3">
+          <p className="font-bold">DIOT — {fmtMonthLong(data.month)}</p>
+          <p className="text-sm text-[var(--dim)] mt-1">DIOT no disponible.</p>
+        </div>
+      </div>
+    );
+  }
+  if (!data.diotPremium) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border-2 border-[var(--gold)] p-3">
+          <p className="font-bold">Archivo DIOT — parte del plan Familiar ($56.84 al mes, con 30 días gratis).</p>
+          {data.diotUnavailableReason === "sin_columnas" && (
+            <p className="text-sm text-[var(--dim)] mt-1">DIOT no disponible: falta aplicar la migración en la base de datos (add-households-tax-regime.sql).</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (!data.invoicesAvailable || d == null) {
     return (
       <div className="space-y-4">

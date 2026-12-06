@@ -34,7 +34,7 @@ import { accountRateNotice, accountRateNoticePending, CURRENCIES, currencyName, 
 import { CurrencyPicker } from "./components/CurrencyPicker";
 import { Label, inputCls, btnPrimary, btnGold, btnGhost, btnDanger, Empty } from "./lib/uiShared";
 import { OcrDetail } from "./components/OcrDetail";
-import { AnalisisTab, type AnalysisView } from "./components/AnalisisTab";
+import type { AnalysisView } from "./components/AnalisisTab";
 import { AnalisisInicioButton } from "./components/AnalisisInicioButton";
 import { IvaPinnedCard } from "./components/IvaPinnedCard";
 import { MovementTaxSection, taxFromRate } from "./components/MovementTaxSection";
@@ -54,8 +54,9 @@ import type { TandaDetailDeps, TandaInviteSend as InviteSend, TandaProofReview }
 import { tandaProofReadAmounts } from "./components/TandaDetail";
 import { DrawerMenu, type DrawerMenuSection } from "./components/DrawerMenu";
 import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components/QuickBar";
-import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, orderFinanzasRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
+import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, IMPUESTOS_ROWS_BUILT, IMPUESTOS_ROW_LABELS, orderFinanzasRows, orderImpuestosRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
 import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from "./lib/ivaReminder";
+import { readIvaReminderChoice, readIvaReminderOn, writeIvaReminderOn } from "./lib/ivaReminderPref";
 import { logUsageEvent, usageActionLabel, usageModuleLabel } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
 import { applicableBudget, HELP_FAQS, dynamicHelpFaqs, findHelpAnswer, frequentQuestions, loadHelpLearning, loadNudgeShown, markNudgeShown, matchSavingsWizard, pickHelpNudge, pickOpeningMessage, predictHelp, recordHelpLearning, recordHelpQuestion, reviewMovement, wizardMotive, wizardResultText, wizardStep, type HelpFaq, type HelpMsg, type HelpNudge, type OverviewData, type WizardState } from "./lib/helpDynamic";
@@ -173,8 +174,18 @@ const DONUT_PALETTE_INICIO=["#00C2B5","#A34A6B","#2E86AB","#D97A3D","#7C5CBF","#
 // cambie de tamaño mientras se descarga el trozo.
 const CategoryChart = lazy(()=>import("./components/Charts").then((m)=>({default:m.CategoryChart})));
 const MonthlyChart = lazy(()=>import("./components/Charts").then((m)=>({default:m.MonthlyChart})));
+// La pestaña «Análisis» (con el paquete contable: 5 vistas, biblioteca,
+// DIOT, SAT, ISR) se descarga solo al abrirla: antes venía estática en
+// el paquete principal (+83 KB en cada arranque). El trozo se queda en
+// memoria y en la caché del navegador, así que solo la primera apertura
+// espera la descarga.
+const AnalisisTab = lazy(()=>import("./components/AnalisisTab").then((m)=>({default:m.AnalisisTab})));
 const DonutFallback = <div className="mt-2" aria-hidden="true"><div className="mx-auto w-[220px] h-[220px] md:w-60 md:h-60" /><div className="mt-2 h-[30px]" /></div>;
 const BarsFallback = <div className="mt-2 h-[170px]" aria-hidden="true" />;
+// Mientras se descarga el trozo de Análisis: la misma línea discreta que
+// usa la vista de recurrentes («Cargando gastos recurrentes…»), nunca el
+// splash completo.
+const AnalisisTabFallback = <p className="text-sm text-[var(--dim)]">Cargando análisis…</p>;
 function Help({children}:{children:React.ReactNode}){ return <p className="text-[13px] leading-snug text-[var(--dim)] bg-[var(--surface2)] rounded-xl px-3 py-2">{children}</p>; }
 function focusField(id:string){ const el=document.getElementById(id); el?.scrollIntoView({behavior:"smooth",block:"center"}); (el as HTMLElement|null)?.focus(); }
 
@@ -493,6 +504,12 @@ export function App(){
   const [openDrawerGroups, setOpenDrawerGroups] = useState<Record<string, boolean>>({});
   const [configOpen, setConfigOpen] = useState(false);
   const [vistaOpen, setVistaOpen] = useState(false);
+  // Avisos (recorte del paquete contable §5.1): subgrupo de
+  // Configuración con el interruptor del recordatorio del día 17.
+  const [avisosOpen, setAvisosOpen] = useState(false);
+  // Recordatorio del día 17: interruptor opt-in (apagado por defecto);
+  // el valor vive en localStorage (ivaReminderPref.ts).
+  const [ivaReminderOn, setIvaReminderOn] = useState<boolean>(() => readIvaReminderOn());
   useEffect(()=>{ if(menuOpen){ setOpenDrawerGroups({}); setConfigOpen(tab==="guia" || tab==="seguridad" || tab==="legales"); setVistaOpen(false); } },[menuOpen]);
   // Instalación en el celular: se captura el evento del navegador y se detecta si ya está instalada.
   const [installPrompt,setInstallPrompt]=useState<BeforeInstallPromptEvent|null>(null); const [appInstalled,setAppInstalled]=useState<boolean>(()=>detectStandalone()); const [installDismissed,setInstallDismissed]=useState<boolean>(()=>{ try{ return localStorage.getItem("sf-install-dismissed")==="1"; }catch{ return false; } });
@@ -839,12 +856,18 @@ export function App(){
   },[data?.household]);
   // Recordatorio de la declaración de IVA (pista #7): una revisión por
   // día al abrir la app. Si toca avisar, se crea el aviso en la campana.
+  // Recorte del paquete contable (§5.1): la revisión solo corre con el
+  // interruptor encendido, y se salta cuando ya hay una elección del
+  // mes (Fijar / Descartar). Con el interruptor apagado, la revisión
+  // de hoy queda hecha: el ciclo empieza al día siguiente.
   const ivaReminderCheckedRef=useRef(false);
   useEffect(()=>{
     if(!data?.household || ivaReminderCheckedRef.current) return;
     ivaReminderCheckedRef.current=true;
     let today="";
     try{ today=todayISO(); if(localStorage.getItem("sf-iva-reminder-date")===today) return; }catch{ return; }
+    if(!readIvaReminderOn()){ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} return; }
+    if(readIvaReminderChoice(data.household.id, declaredMonthOf(monthNow())) != null){ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} return; }
     void api.checkIvaReminder({householdId:data.household.id}).then((r)=>{ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} if(r.created>0) qc.invalidateQueries({queryKey:["notifications"]}); }).catch(()=>{});
   },[data?.household]);
   // Sincroniza el formulario de «Hogar y ajustes» con el hogar activo:
@@ -2527,11 +2550,21 @@ export function App(){
   // orden fijo de FINANZAS_ORDER (pista #7); ISR y DIOT son posiciones
   // reservadas que añaden sus pistas. Configuración participa como un
   // grupo más (Guía de uso y Vista); Mike no es un grupo y sigue al pie
-  // del cajón.
+  // del cajón. Recorte del paquete contable (§4.2): Finanzas queda con
+  // una sola fila («Análisis financiero»); lo contable vive en el grupo
+  // nuevo «Impuestos» (Declaración de IVA e ISR siempre; DIOT y
+  // Biblioteca solo con premium).
   const drawerSections: DrawerMenuSection[] = [
     ...drawerGroups.map((g) => {
       if (g.title === "Finanzas") {
         const rows = orderFinanzasRows(FINANZAS_ROWS_BUILT).map((rid) => ({ finanzas: rid as FinanzasRowId, label: FINANZAS_ROW_LABELS[rid] }));
+        return { title: g.title, tabs: rows };
+      }
+      if (g.title === "Impuestos") {
+        const premium = hh.isPremium ?? false;
+        const rows = orderImpuestosRows(IMPUESTOS_ROWS_BUILT)
+          .filter((rid) => rid === "declaracion-iva" || rid === "isr" || premium)
+          .map((rid) => ({ finanzas: rid as FinanzasRowId, label: IMPUESTOS_ROW_LABELS[rid] }));
         return { title: g.title, tabs: rows };
       }
       const tabs = orderDrawerTabs(g.title, g.tabs, tabLabel).map((tid) => ({ id: tid, label: tabLabel(tid) }));
@@ -3107,6 +3140,11 @@ export function App(){
           onToggleConfig={()=>setConfigOpen(o=>!o)}
           vistaOpen={vistaOpen}
           onToggleVista={()=>setVistaOpen(o=>!o)}
+          avisosOpen={avisosOpen}
+          onToggleAvisos={()=>setAvisosOpen(o=>!o)}
+          ivaReminderOn={ivaReminderOn}
+          onToggleIvaReminder={(on)=>{ writeIvaReminderOn(on); setIvaReminderOn(on); }}
+          isPremium={hh.isPremium ?? false}
           darkMode={darkMode}
           onSetThemeMode={(d)=>setThemeMode(d)}
           onFeedback={()=>{ setMenuOpen(false); setFeedbackOpen(true); }}
@@ -3896,7 +3934,7 @@ export function App(){
 
         {effTab==="analisis" && data?.household && (
           <section>
-            <AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} />
+            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} /></Suspense>
           </section>
         )}
 
@@ -4299,7 +4337,11 @@ export function App(){
                 ))}
                 {/* Finanzas (pista #7): las filas del grupo, con su
                     descripción; no es un módulo de MODULE_GROUPS (no
-                    toca la guía en PDF ni los segmentos). */}
+                    toca la guía en PDF ni los segmentos). Recorte del
+                    paquete contable (§4.5): Finanzas queda con una sola
+                    fila («Análisis financiero»); lo contable vive en la
+                    sección nueva «IMPUESTOS», con el mismo filtro del
+                    cajón (DIOT y Biblioteca solo con premium). */}
                 <div>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">FINANZAS</p>
@@ -4307,8 +4349,23 @@ export function App(){
                   <div className="divide-y divide-[var(--border)]">
                     {([
                       ["Análisis financiero", "Análisis financiero con IVA por mes y categoría.", "analisis-financiero"],
+                    ] as [string, string, FinanzasRowId][]).map(([label, desc, row]) => (
+                      <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">IMPUESTOS</p>
+                  </div>
+                  <div className="divide-y divide-[var(--border)]">
+                    {([
                       ["Declaración de IVA", "IVA a pagar del mes, facturas y fecha límite de la declaración.", "declaracion-iva"],
-                      ["Biblioteca", "Cálculos y bases legales de las funciones contables.", "biblioteca"],
+                      ["ISR", "Estimación de ISR por régimen, solo con el plan Familiar.", "isr"],
+                      ...((hh.isPremium ?? false) ? [
+                        ["DIOT", "Archivo DIOT del mes por proveedor, para subirlo al portal del SAT.", "diot"],
+                        ["Biblioteca", "Cálculos y bases legales de las funciones contables.", "biblioteca"],
+                      ] : []),
                     ] as [string, string, FinanzasRowId][]).map(([label, desc, row]) => (
                       <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
                     ))}

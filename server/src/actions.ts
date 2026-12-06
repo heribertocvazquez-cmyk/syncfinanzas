@@ -1568,6 +1568,16 @@ async function markIvaNotifsRead(ctx: Ctx, householdId: number, key: string): Pr
     }
   } catch { /* el reemplazo nunca bloquea el aviso nuevo */ }
 }
+// ¿Ya hay un aviso leído de este mes? (participación, recorte del
+// paquete contable §5.3: leer el aviso del día 10 sin fijar cierra el
+// ciclo del mes — el recordatorio solo se repite mientras los avisos
+// sigan sin leer.)
+async function ivaNotifReadForMonth(ctx: Ctx, householdId: number, key: string): Promise<boolean> {
+  try {
+    const rows = await ctx.db.select().from(schema.notifications).where(and(eq(schema.notifications.householdId, householdId), eq(schema.notifications.type, "recordatorio_iva"), eq(schema.notifications.isRead, 1)));
+    return rows.some(r => r.body.includes(key));
+  } catch { return false; }
+}
 type IvaReminderAnalysis = {
   summary: { taxCollected: number; taxPayable: number };
   invoices: { creditableVat: number; unlinkedCount: number; unlinkedVat: number; validation?: { pendientes: number; canceladas: number } };
@@ -1576,6 +1586,10 @@ type IvaReminderAnalysis = {
 async function checkIvaReminderInternal(ctx: Ctx, householdId: number): Promise<{ created: number }> {
   let created = 0;
   try {
+    // Solo con premium (recorte del paquete contable §5.3, defensa en
+    // profundidad): sin el plan Familiar pagado no se crea ningún aviso,
+    // ningún día — ni aunque el cliente llame directo a la acción.
+    if (!(await readHouseholdPremium(ctx.db, householdId))) return { created: 0 };
     const todayUtc = new Date().toISOString().slice(0, 10);
     const curMonth = todayUtc.slice(0, 7);
     const day = Number(todayUtc.slice(8, 10));
@@ -1635,6 +1649,10 @@ async function checkIvaReminderInternal(ctx: Ctx, householdId: number): Promise<
       await notifyHousehold(ctx, householdId, { type: "recordatorio_iva", title, body, amount: Math.abs(payable), target: "analisis" });
       created++;
     } else if (day === 16 || day === 17) {
+      // La participación termina el ciclo (recorte §5.3, revierte la
+      // regla D4 de la especificación #7): si ya hay un aviso leído de
+      // este mes, el recordatorio no se repite.
+      if (await ivaNotifReadForMonth(ctx, householdId, clave)) return { created: 0 };
       await markIvaNotifsRead(ctx, householdId, clave);
       await notifyHousehold(ctx, householdId, { type: "recordatorio_iva", title, body, amount: Math.abs(payable), target: "analisis" });
       created++;
@@ -3294,7 +3312,7 @@ export const Actions = {
     description: "Returns the full household state with computed totals that always reconcile.",
     request: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), householdId: z.number().int().positive().optional() }),
     response: z.object({
-      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string() }).nullable(),
+      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), isPremium: z.boolean() }).nullable(),
       households: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
       profiles: z.array(z.object({ id: z.number(), name: z.string(), lastName: z.string().nullable(), role: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), monthlyIncome: z.number(), fixedCommitments: z.number(), capacity: z.number() })), myProfileId: z.number().nullable(), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string(), householdName: z.string(), requested: z.boolean() })),
       accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string().nullable() })),
@@ -3980,8 +3998,13 @@ export const Actions = {
       const totalLiabilities = patrR.filter(x=>x.kind==="liability").reduce((s,x)=>s+x.value,0);
       const activityR = await db.select().from(schema.activityLog).where(eq(schema.activityLog.householdId, hid)).orderBy(desc(schema.activityLog.id)).limit(30);
 
+      // Plan premium del hogar (recorte §6.1): el cajón esconde las
+      // filas DIOT y Biblioteca sin premium; la misma lectura que el
+      // candado del servidor (readHouseholdPremium, tolerante).
+      const householdPremium = await readHouseholdPremium(db, hid);
+
       return {
-        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode },
+        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, isPremium: householdPremium },
         // Las tasas guardadas van con la forma que espera el cliente
         // (ExchangeRateInfo: base, target, rate, date); listStoredRates
         // devuelve rateDate/fetchedAt y hay que mapear la fecha.
@@ -4196,6 +4219,11 @@ export const Actions = {
       // bloque con los renglones por proveedor, los totales del mes y
       // las PPD pendientes. Los importes van al centavo (el redondeo a
       // pesos enteros lo hace el cliente al armar el archivo).
+      // Candado premium (recorte §6.2): `diot` es null sin premium y
+      // `diotPremium` / `diotUnavailableReason` dicen por qué (mismo
+      // patrón que `isr` + `isrPremium` + `isrUnavailableReason`).
+      diotPremium: z.boolean(),
+      diotUnavailableReason: z.enum(["sin_premium", "sin_columnas"]).nullable(),
       diot: z.object({
         providersAvailable: z.boolean(),
         taxRateAvailable: z.boolean(),
@@ -4456,7 +4484,9 @@ export const Actions = {
       const diotProvidersAvailable = invoicesAvailable ? await diotProvidersTableExists(db, hid) : false;
       const diotSettings = invoicesAvailable ? await readDiotProviders(db, hid) : new Map<string, DiotProviderSetting>();
       let diot: DiotBlock | null = null;
-      if (invoicesAvailable) {
+      // Candado premium (recorte §6.2): sin el plan Familiar pagado el
+      // bloque no se calcula ni se devuelve (diot: null).
+      if (invoicesAvailable && satPremium) {
         const movementTaxMap = await readMovementTax(db, hid);
         const pueInvoices = monthInvoices.filter((inv) => inv.paymentMethod == null || inv.paymentMethod === "PUE");
         const ppdInvoices = monthInvoices.filter((inv) => inv.paymentMethod != null && inv.paymentMethod !== "PUE");
@@ -4856,6 +4886,11 @@ export const Actions = {
         satValidationPremium: satPremium,
         satValidation: latestSatValidation,
         diot,
+        diotPremium: satPremium,
+        // «sin_columnas» cuando no se puede verificar el premium (falta
+        // el SQL del régimen); «sin_premium» cuando hay columnas y no
+        // hay plan; null con premium (recorte §6.1).
+        diotUnavailableReason: !taxSettings.columnsExist ? "sin_columnas" : (satPremium ? null : "sin_premium"),
         balances: { accounts: accountsBal, funds: fundsBal, goals: goalsBal },
         invoices: {
           count: monthInvoices.length,
@@ -5072,6 +5107,10 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db;
       const hid = ctx.householdId ?? args.householdId;
+      // Candado premium (recorte §6.2): la DIOT es parte del plan
+      // Familiar. La puerta va antes de la lectura, con el mismo
+      // mensaje que el candado de la vista.
+      if (!(await readHouseholdPremium(db, hid))) throw new Error("La DIOT es parte del plan Familiar.");
       if (!(await diotProvidersTableExists(db, hid))) return { ok: true as const, providers: [] as { issuerRfc: string; operationType: string; thirdPartyType: string; borderRegion: string | null }[] };
       const settings = await readDiotProviders(db, hid);
       const providers = [...settings.entries()]
@@ -5094,6 +5133,9 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db;
       const hid = ctx.householdId ?? args.householdId;
+      // Candado premium (recorte §6.2): la DIOT es parte del plan
+      // Familiar. La puerta va antes de la escritura.
+      if (!(await readHouseholdPremium(db, hid))) throw new Error("La DIOT es parte del plan Familiar.");
       if (!(await diotProvidersTableExists(db, hid))) throw diotProvidersMissingError();
       const issuerRfc = args.issuerRfc.trim().toUpperCase();
       if (!/^[A-Z0-9]{12,13}$/.test(issuerRfc)) throw new Error("El RFC del proveedor no es válido.");
