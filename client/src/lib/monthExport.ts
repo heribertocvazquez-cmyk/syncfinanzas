@@ -1,0 +1,485 @@
+// Exportar el mes (mejora #2 del pull de 1,000): PDF y Excel del resumen
+// mensual, y texto plano para copiar. Todo se genera EN EL TELÉFONO con
+// los datos que ya trae getFinancialAnalysis (más el bloque `balances`);
+// nada se sube ni se guarda en el servidor. jsPDF y exceljs se cargan
+// con import() dinámico solo al tocar Exportar, para no engordar el
+// paquete principal (1.16 MB, ya marcado por el diagnóstico de Android).
+// La descarga sigue el patrón del CSV (client/src/lib/csv.ts: Blob +
+// URL de objeto + <a download>), pero binaria.
+import type { api } from "../api";
+import type ExcelJS from "exceljs";
+
+export type AnalysisData = Awaited<ReturnType<typeof api.getFinancialAnalysis>>;
+
+const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+// Formato de dinero determinista (sin depender de Intl del teléfono):
+// $25,000.00. Solo caracteres WinAnsi, seguros para jsPDF.
+export function fmtMoney(n: number): string {
+  const neg = n < 0;
+  const abs = Math.abs(Math.round(n * 100) / 100);
+  const parts = abs.toFixed(2).split(".");
+  const int = (parts[0] ?? "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${neg ? "-" : ""}$${int}.${parts[1] ?? "00"}`;
+}
+
+export function monthLabel(ym: string): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const name = MONTH_NAMES[(m || 1) - 1] ?? "enero";
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${y}`;
+}
+
+function monthNameLower(ym: string): string {
+  const [, m = 1] = ym.split("-").map(Number);
+  return MONTH_NAMES[(m || 1) - 1] ?? "enero";
+}
+
+function lastDayLabel(ym: string): string {
+  const [y = 2026, m = 1] = ym.split("-").map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return `${last} de ${monthNameLower(ym)} de ${y}`;
+}
+
+function generatedLabel(d: Date): string {
+  return `${d.getDate()} de ${MONTH_NAMES[d.getMonth()] ?? "enero"} de ${d.getFullYear()}`;
+}
+
+function pctDelta(now: number, prev: number): string | null {
+  if (!prev) return null;
+  const p = Math.round(((now - prev) / prev) * 1000) / 10;
+  return `${p > 0 ? "+" : ""}${p}%`;
+}
+
+export function rateLabel(rate: number | null): string {
+  if (rate == null) return "Sin tasa";
+  if (rate === 0) return "0% (exento)";
+  return `${rate}%`;
+}
+
+function exportFilename(month: string, ext: string): string {
+  return `syncfinanzas-${month}.${ext}`;
+}
+
+export function downloadBlobFile(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------- PDF ----------
+
+export async function buildMonthPdf(data: AnalysisData): Promise<Blob> {
+  const { jsPDF } = await import("jspdf");
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = 210;
+  const M = 14;
+  const RIGHT = W - M;
+  let y = 16;
+  const need = (h: number) => {
+    if (y + h > 278) {
+      doc.addPage();
+      y = 16;
+    }
+  };
+  const line = () => {
+    doc.setDrawColor(200, 200, 200);
+    doc.line(M, y, RIGHT, y);
+  };
+  const section = (title: string) => {
+    need(14);
+    y += 6;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text(title, M, y);
+    y += 3;
+    line();
+    y += 5;
+  };
+  const kv = (label: string, value: string, bold = false) => {
+    need(6);
+    doc.setFont("helvetica", bold ? "bold" : "normal");
+    doc.setFontSize(10);
+    doc.text(label, M, y);
+    doc.text(value, RIGHT, y, { align: "right" });
+    y += 6;
+  };
+  const text = (s: string, size = 10, bold = false) => {
+    need(6);
+    doc.setFont("helvetica", bold ? "bold" : "normal");
+    doc.setFontSize(size);
+    doc.text(s, M, y);
+    y += 6;
+  };
+  // Tabla simple: encabezados + filas, con líneas entre filas.
+  const table = (headers: { label: string; width: number; align?: "left" | "right" }[], rows: string[][]) => {
+    const totalW = headers.reduce((s, h) => s + h.width, 0);
+    const scale = (RIGHT - M) / totalW;
+    const widths = headers.map((h) => h.width * scale);
+    const xs: number[] = [];
+    let acc = M;
+    for (const w of widths) {
+      xs.push(acc);
+      acc += w;
+    }
+    need(7);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    headers.forEach((h, i) => {
+      doc.text(h.label, h.align === "right" ? (xs[i] ?? M) + (widths[i] ?? 0) : (xs[i] ?? M), y, { align: h.align === "right" ? "right" : "left" });
+    });
+    y += 2;
+    line();
+    y += 5;
+    doc.setFont("helvetica", "normal");
+    for (const row of rows) {
+      need(6);
+      row.forEach((cell, i) => {
+        doc.text(cell, headers[i]?.align === "right" ? (xs[i] ?? M) + (widths[i] ?? 0) : (xs[i] ?? M), y, { align: headers[i]?.align === "right" ? "right" : "left" });
+      });
+      y += 6;
+    }
+  };
+
+  const s = data.summary;
+  const label = monthLabel(data.month);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(15);
+  doc.text(`SyncFinanzas — Resumen de ${label}`, M, y);
+  y += 7;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text(`Hogar: ${data.householdName} · Moneda: ${data.currency}`, M, y);
+  y += 6;
+  doc.text(`Generado el ${generatedLabel(new Date())}`, M, y);
+  y += 4;
+  line();
+  y += 4;
+
+  section("Resumen");
+  kv("Ingresos", fmtMoney(s.income));
+  kv("Gastos", fmtMoney(s.expense));
+  kv("Neto", fmtMoney(s.net), true);
+  kv("Apartado a fondos", fmtMoney(s.setAside));
+  kv("Te queda del mes", fmtMoney(s.remaining), true);
+  const dg = pctDelta(s.expense, s.prevMonthExpense);
+  const di = data.taxAvailable ? pctDelta(s.tax, s.prevMonthTax) : null;
+  if (dg != null || di != null) {
+    const parts: string[] = [];
+    if (dg != null) parts.push(`Gastos: ${fmtMoney(s.expense)} frente a ${fmtMoney(s.prevMonthExpense)} (${dg})`);
+    if (di != null) parts.push(`IVA: ${fmtMoney(s.tax)} frente a ${fmtMoney(s.prevMonthTax)} (${di})`);
+    text(parts.join(" · "), 9);
+  }
+
+  section("IVA");
+  if (data.taxAvailable) {
+    text(`IVA pagado: ${fmtMoney(s.tax)} · ${s.taxPctOfExpense}% del gasto · ${s.withTaxCount} de ${s.totalExpenseCount} gastos con IVA registrado (${fmtMoney(s.withTaxAmount)}) · ${s.withoutTaxCount} sin IVA (${fmtMoney(s.withoutTaxAmount)})`, 10);
+    const rows = data.taxByRate.map((r) => [rateLabel(r.rate), fmtMoney(r.base), fmtMoney(r.tax), String(r.count)]);
+    const totBase = data.taxByRate.reduce((a, r) => a + r.base, 0);
+    const totTax = data.taxByRate.reduce((a, r) => a + r.tax, 0);
+    const totCount = data.taxByRate.reduce((a, r) => a + r.count, 0);
+    table(
+      [
+        { label: "Tasa", width: 40 },
+        { label: "Base", width: 50, align: "right" },
+        { label: "IVA", width: 50, align: "right" },
+        { label: "Movimientos", width: 42, align: "right" },
+      ],
+      [...rows, ["Total", fmtMoney(totBase), fmtMoney(totTax), String(totCount)]],
+    );
+    if (data.invoicesAvailable) {
+      const iv = data.invoices;
+      text(`Facturas: ${iv.count} · IVA trasladado ${fmtMoney(iv.transferredVat)} · IVA retenido ${fmtMoney(iv.withheldVat)} · IVA acreditable ${fmtMoney(iv.creditableVat)} · IEPS ${fmtMoney(iv.ieps)} · Gastos con IVA sin factura ligada: ${fmtMoney(iv.expensesWithoutInvoiceVat)}`, 10);
+    }
+  } else {
+    text("IVA no disponible", 10);
+  }
+
+  section("Gastos por categoría");
+  if (data.byCategory.length === 0) {
+    text("Sin gastos en el mes.", 10);
+  } else {
+    const rows = data.byCategory.map((c) => [c.name, fmtMoney(c.expense), fmtMoney(c.tax)]);
+    table(
+      [
+        { label: "Categoría", width: 82 },
+        { label: "Gasto", width: 50, align: "right" },
+        { label: "IVA", width: 50, align: "right" },
+      ],
+      [...rows, ["Total", fmtMoney(s.expense), fmtMoney(s.tax)]],
+    );
+  }
+
+  section("Presupuestos");
+  if (data.budgets.length === 0) {
+    text("Sin presupuestos en el mes.", 10);
+  } else {
+    const rows = data.budgets.map((b) => [b.name, fmtMoney(b.spent), fmtMoney(b.amount), `${b.pct}%`, fmtMoney(b.tax)]);
+    table(
+      [
+        { label: "Presupuesto", width: 62 },
+        { label: "Gastado", width: 35, align: "right" },
+        { label: "Límite", width: 35, align: "right" },
+        { label: "%", width: 15, align: "right" },
+        { label: "IVA", width: 35, align: "right" },
+      ],
+      rows,
+    );
+  }
+
+  section("Facturas");
+  if (!data.invoicesAvailable) {
+    text("Facturas no disponibles.", 10);
+  } else if (data.invoices.list.length === 0) {
+    text("Sin facturas en el mes.", 10);
+  } else {
+    const rows = data.invoices.list.map((inv) => [inv.issuerName || "Sin emisor", inv.issuedDate, fmtMoney(inv.total), fmtMoney(inv.vatAmount), inv.movementId != null ? "Ligada" : "Sin ligar"]);
+    table(
+      [
+        { label: "Emisor", width: 62 },
+        { label: "Fecha", width: 30 },
+        { label: "Total", width: 35, align: "right" },
+        { label: "IVA", width: 30, align: "right" },
+        { label: "Estado", width: 25, align: "right" },
+      ],
+      rows,
+    );
+  }
+
+  section("Metas y fondos");
+  if (data.balances.funds.length === 0 && data.balances.goals.length === 0) {
+    text("Sin fondos ni metas.", 10);
+  } else {
+    for (const f of data.balances.funds) {
+      const target = f.target != null ? ` de ${fmtMoney(f.target)}` : "";
+      const out = f.monthOut > 0 ? ` · retirado en ${monthNameLower(data.month)} ${fmtMoney(f.monthOut)}` : "";
+      text(`${f.name} — ahorrado ${fmtMoney(f.saved)}${target} · aportado en ${monthNameLower(data.month)} ${fmtMoney(f.monthIn)}${out}`, 10);
+    }
+    for (const g of data.balances.goals) {
+      text(`${g.name} — ahorrado hasta hoy ${fmtMoney(g.saved)} de ${fmtMoney(g.target)} (${g.pct}%) · aportado en ${monthNameLower(data.month)} ${fmtMoney(g.monthIn)}`, 10);
+    }
+  }
+
+  section("Saldos de cuentas");
+  if (data.balances.accounts.length === 0) {
+    text("Sin cuentas.", 10);
+  } else {
+    const rows = data.balances.accounts.map((a) => [a.name, fmtMoney(a.balance)]);
+    const total = data.balances.accounts.reduce((a, x) => a + x.balance, 0);
+    table(
+      [
+        { label: "Cuenta", width: 100 },
+        { label: `Saldo al ${lastDayLabel(data.month)}`, width: 82, align: "right" },
+      ],
+      [...rows, ["Total", fmtMoney(total)]],
+    );
+  }
+
+  y += 4;
+  line();
+  y += 5;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.text("Esto no es una declaración: solo suma los movimientos, el IVA y las facturas del mes.", M, y);
+  y += 5;
+  doc.text("Generado en el teléfono — nada se subió al servidor.", M, y);
+
+  return new Blob([doc.output("arraybuffer")], { type: "application/pdf" });
+}
+
+// ---------- Excel ----------
+
+export async function buildMonthXlsx(data: AnalysisData): Promise<Blob> {
+  const excelMod = await import("exceljs");
+  const ExcelJS = (excelMod as unknown as { default?: typeof excelMod }).default ?? excelMod;
+  const wb = new ExcelJS.Workbook();
+  const s = data.summary;
+  const label = monthLabel(data.month);
+  const moneyFmt = '"$"#,##0.00';
+  const money = (ws: ExcelJS.Worksheet, row: number, col: number, value: number) => {
+    const cell = ws.getCell(row, col);
+    // Redondeo a 2 decimales al escribir: las sumas en coma flotante
+    // (p. ej. 1379.31 + 74.07) no deben dejar 1453.3799999999999 en la hoja.
+    cell.value = Math.round((value + Number.EPSILON) * 100) / 100;
+    cell.numFmt = moneyFmt;
+  };
+  const headerRow = (ws: ExcelJS.Worksheet, headers: string[]) => {
+    const row = ws.addRow(headers);
+    row.font = { bold: true };
+    return row;
+  };
+
+  // Resumen
+  const wsR = wb.addWorksheet("Resumen");
+  wsR.columns = [{ width: 28 }, { width: 20 }, { width: 20 }];
+  wsR.addRow([`SyncFinanzas — Resumen de ${label}`]);
+  wsR.addRow(["Hogar", data.householdName]);
+  wsR.addRow(["Moneda", data.currency]);
+  wsR.addRow(["Generado el", generatedLabel(new Date())]);
+  const moneyRows: number[] = [];
+  const addMoneyRow = (label: string, value: number) => {
+    const row = wsR.addRow([label, Math.round((value + Number.EPSILON) * 100) / 100]);
+    moneyRows.push(row.number);
+  };
+  wsR.addRow([]);
+  addMoneyRow("Ingresos", s.income);
+  addMoneyRow("Gastos", s.expense);
+  addMoneyRow("Neto", s.net);
+  addMoneyRow("Apartado a fondos", s.setAside);
+  addMoneyRow("Te queda del mes", s.remaining);
+  addMoneyRow("Gastos mes anterior", s.prevMonthExpense);
+  if (data.taxAvailable) addMoneyRow("IVA mes anterior", s.prevMonthTax);
+  wsR.addRow([]);
+  wsR.addRow(["Nota", "Esto no es una declaración: solo suma los movimientos, el IVA y las facturas del mes."]);
+  for (const r of moneyRows) {
+    const cell = wsR.getCell(r, 2);
+    if (typeof cell.value === "number") cell.numFmt = moneyFmt;
+  }
+
+  // IVA por tasa
+  const wsI = wb.addWorksheet("IVA por tasa");
+  wsI.columns = [{ width: 16 }, { width: 18 }, { width: 18 }, { width: 14 }];
+  if (data.taxAvailable) {
+    wsI.addRow(["IVA pagado", s.tax]);
+    money(wsI, 1, 2, s.tax);
+    wsI.addRow([`% del gasto`, s.taxPctOfExpense]);
+    wsI.addRow([]);
+    headerRow(wsI, ["Tasa", "Base", "IVA", "Movimientos"]);
+    for (const r of data.taxByRate) {
+      const row = wsI.addRow([rateLabel(r.rate), r.base, r.tax, r.count]);
+      money(wsI, row.number, 2, r.base);
+      money(wsI, row.number, 3, r.tax);
+    }
+    const totBase = data.taxByRate.reduce((a, r) => a + r.base, 0);
+    const totTax = data.taxByRate.reduce((a, r) => a + r.tax, 0);
+    const totCount = data.taxByRate.reduce((a, r) => a + r.count, 0);
+    const totRow = wsI.addRow(["Total", totBase, totTax, totCount]);
+    totRow.font = { bold: true };
+    money(wsI, totRow.number, 2, totBase);
+    money(wsI, totRow.number, 3, totTax);
+  } else {
+    wsI.addRow(["IVA no disponible"]);
+  }
+
+  // Categorías
+  const wsC = wb.addWorksheet("Categorías");
+  wsC.columns = [{ width: 28 }, { width: 18 }, { width: 18 }];
+  headerRow(wsC, ["Categoría", "Gasto", "IVA"]);
+  for (const c of data.byCategory) {
+    const row = wsC.addRow([c.name, c.expense, c.tax]);
+    money(wsC, row.number, 2, c.expense);
+    money(wsC, row.number, 3, c.tax);
+  }
+  if (data.byCategory.length > 0) {
+    const totRow = wsC.addRow(["Total", s.expense, s.tax]);
+    totRow.font = { bold: true };
+    money(wsC, totRow.number, 2, s.expense);
+    money(wsC, totRow.number, 3, s.tax);
+  }
+
+  // Facturas
+  const wsF = wb.addWorksheet("Facturas");
+  wsF.columns = [{ width: 30 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 12 }];
+  if (!data.invoicesAvailable) {
+    wsF.addRow(["Facturas no disponibles"]);
+  } else {
+    headerRow(wsF, ["Emisor", "Fecha", "Total", "IVA", "Estado"]);
+    for (const inv of data.invoices.list) {
+      const row = wsF.addRow([inv.issuerName || "Sin emisor", inv.issuedDate, inv.total, inv.vatAmount, inv.movementId != null ? "Ligada" : "Sin ligar"]);
+      money(wsF, row.number, 3, inv.total);
+      money(wsF, row.number, 4, inv.vatAmount);
+    }
+    if (data.invoices.list.length === 0) wsF.addRow(["Sin facturas en el mes."]);
+  }
+
+  // Presupuestos
+  const wsP = wb.addWorksheet("Presupuestos");
+  wsP.columns = [{ width: 28 }, { width: 16 }, { width: 16 }, { width: 8 }, { width: 16 }];
+  headerRow(wsP, ["Presupuesto", "Gastado", "Límite", "%", "IVA"]);
+  for (const b of data.budgets) {
+    const row = wsP.addRow([b.name, b.spent, b.amount, b.pct, b.tax]);
+    money(wsP, row.number, 2, b.spent);
+    money(wsP, row.number, 3, b.amount);
+    money(wsP, row.number, 5, b.tax);
+  }
+  if (data.budgets.length === 0) wsP.addRow(["Sin presupuestos en el mes."]);
+
+  // Metas y fondos
+  const wsM = wb.addWorksheet("Metas y fondos");
+  wsM.columns = [{ width: 30 }, { width: 20 }, { width: 18 }, { width: 18 }, { width: 18 }];
+  headerRow(wsM, ["Fondo", "Ahorrado al cierre", "Meta", "Aportado en el mes", "Retirado en el mes"]);
+  for (const f of data.balances.funds) {
+    const row = wsM.addRow([f.name, f.saved, f.target, f.monthIn, f.monthOut]);
+    money(wsM, row.number, 2, f.saved);
+    if (f.target != null) money(wsM, row.number, 3, f.target);
+    money(wsM, row.number, 4, f.monthIn);
+    money(wsM, row.number, 5, f.monthOut);
+  }
+  if (data.balances.funds.length === 0) wsM.addRow(["Sin fondos."]);
+  wsM.addRow([]);
+  headerRow(wsM, ["Meta", "Ahorrado hasta hoy", "Meta", "%", "Aportado en el mes"]);
+  for (const g of data.balances.goals) {
+    const row = wsM.addRow([g.name, g.saved, g.target, g.pct, g.monthIn]);
+    money(wsM, row.number, 2, g.saved);
+    money(wsM, row.number, 3, g.target);
+    money(wsM, row.number, 5, g.monthIn);
+  }
+  if (data.balances.goals.length === 0) wsM.addRow(["Sin metas."]);
+
+  // Cuentas
+  const wsA = wb.addWorksheet("Cuentas");
+  wsA.columns = [{ width: 30 }, { width: 22 }];
+  headerRow(wsA, ["Cuenta", `Saldo al ${lastDayLabel(data.month)}`]);
+  for (const a of data.balances.accounts) {
+    const row = wsA.addRow([a.name, a.balance]);
+    money(wsA, row.number, 2, a.balance);
+  }
+  if (data.balances.accounts.length > 0) {
+    const total = data.balances.accounts.reduce((a, x) => a + x.balance, 0);
+    const totRow = wsA.addRow(["Total", total]);
+    totRow.font = { bold: true };
+    money(wsA, totRow.number, 2, total);
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+// ---------- Copiar resumen ----------
+
+export function buildSummaryText(data: AnalysisData): string {
+  const s = data.summary;
+  const lines = [
+    `SyncFinanzas — ${monthLabel(data.month)}`,
+    `Ingresos: ${fmtMoney(s.income)} · Gastos: ${fmtMoney(s.expense)} · Neto: ${fmtMoney(s.net)}`,
+    `Te queda del mes: ${fmtMoney(s.remaining)}`,
+  ];
+  if (data.taxAvailable) {
+    const parts = data.taxByRate
+      .filter((r) => r.count > 0)
+      .map((r) => `${r.rate}%: ${fmtMoney(r.tax)}`);
+    lines.push(`IVA pagado: ${fmtMoney(s.tax)}${parts.length > 0 ? ` (${parts.join(" · ")})` : ""}`);
+  } else {
+    lines.push("IVA pagado: no disponible");
+  }
+  const top3 = [...data.byCategory].sort((a, b) => b.expense - a.expense).slice(0, 3);
+  if (top3.length > 0) {
+    lines.push(`Categorías: ${top3.map((c) => `${c.name} ${fmtMoney(c.expense)}`).join(" · ")}`);
+  }
+  return lines.join("\n");
+}
+
+// ---------- Descargas ----------
+
+export function monthPdfFilename(month: string): string {
+  return exportFilename(month, "pdf");
+}
+
+export function monthXlsxFilename(month: string): string {
+  return exportFilename(month, "xlsx");
+}

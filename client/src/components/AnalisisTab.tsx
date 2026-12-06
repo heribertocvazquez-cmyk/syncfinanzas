@@ -14,6 +14,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { money2 } from "../lib/format";
 import { computeSuggestions, type AnalysisSuggestion } from "../lib/analysisSuggestions";
+import { buildMonthPdf, buildMonthXlsx, buildSummaryText, downloadBlobFile, monthPdfFilename, monthXlsxFilename } from "../lib/monthExport";
+import { logUsageEvent } from "../lib/usageLog";
 import { FacturasSection } from "./InvoiceSection";
 
 export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos";
@@ -83,6 +85,9 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
   const [view, setView] = useState<AnalysisView>("resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
   const [showAllSug, setShowAllSug] = useState(false);
+  const [exporting, setExporting] = useState<"pdf" | "xlsx" | "copy" | null>(null);
+  const [exportError, setExportError] = useState(false);
+  const [copied, setCopied] = useState(false);
   const q = useQuery({
     queryKey: ["analisis", householdId, month],
     queryFn: () => api.getFinancialAnalysis({ householdId, month }),
@@ -118,6 +123,53 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
       case "tendencias":
         setView("tendencias");
         break;
+    }
+  };
+  // Exportar el mes (mejora #2 del pull de 1,000): el archivo se genera
+  // en el teléfono con los datos del mes en pantalla; nada se sube al
+  // servidor. Mientras genera, los tres botones se deshabilitan.
+  const exportBusy = exporting != null;
+  const handleExportPdf = async () => {
+    if (!d || exportBusy) return;
+    setExporting("pdf");
+    setExportError(false);
+    try {
+      const blob = await buildMonthPdf(d);
+      downloadBlobFile(monthPdfFilename(d.month), blob);
+      logUsageEvent(householdId, "analisis", "exportar_pdf");
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(null);
+    }
+  };
+  const handleExportXlsx = async () => {
+    if (!d || exportBusy) return;
+    setExporting("xlsx");
+    setExportError(false);
+    try {
+      const blob = await buildMonthXlsx(d);
+      downloadBlobFile(monthXlsxFilename(d.month), blob);
+      logUsageEvent(householdId, "analisis", "exportar_excel");
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(null);
+    }
+  };
+  const handleCopySummary = async () => {
+    if (!d || exportBusy) return;
+    setExporting("copy");
+    setExportError(false);
+    try {
+      await navigator.clipboard.writeText(buildSummaryText(d));
+      logUsageEvent(householdId, "analisis", "copiar_resumen");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -163,6 +215,22 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
 
       {d && s && view === "resumen" && (
         <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Exportar mes</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={() => void handleExportPdf()} disabled={exportBusy} className={`px-3 py-1.5 rounded-full border text-sm font-bold ${exporting === "pdf" ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)]" : "border-[var(--border)]"}`}>
+                {exporting === "pdf" ? "Generando…" : "PDF"}
+              </button>
+              <button type="button" onClick={() => void handleExportXlsx()} disabled={exportBusy} className={`px-3 py-1.5 rounded-full border text-sm font-bold ${exporting === "xlsx" ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)]" : "border-[var(--border)]"}`}>
+                {exporting === "xlsx" ? "Generando…" : "Excel"}
+              </button>
+              <button type="button" onClick={() => void handleCopySummary()} disabled={exportBusy} className={`px-3 py-1.5 rounded-full border text-sm font-bold ${exporting === "copy" ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)]" : "border-[var(--border)]"}`}>
+                {copied ? "Copiado" : exporting === "copy" ? "Generando…" : "Copiar resumen"}
+              </button>
+            </div>
+            {exportError && <p className="text-sm text-[var(--red)] mt-2">No se pudo generar el archivo. Inténtelo de nuevo.</p>}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Ingresos</p><p className="font-bold">{money2(s.income)}</p></div>
             <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Gastos</p><p className="font-bold">{money2(s.expense)}</p></div>

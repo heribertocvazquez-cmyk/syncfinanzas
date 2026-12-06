@@ -6,6 +6,8 @@
     "@supabase/supabase-js": "2.119.2",
     "@tanstack/react-query": "5.100.10",
     "drizzle-orm": "0.45.2",
+    "exceljs": "4.4.0",
+    "jspdf": "4.2.1",
     "postgres": "3.4.5",
     "react": "19.2.5",
     "react-dom": "19.2.5",

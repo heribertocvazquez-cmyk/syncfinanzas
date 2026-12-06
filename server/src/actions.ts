@@ -802,7 +802,7 @@ function computeBudgetSpents(movs: { categoryId: number | null; subcategory: str
 // contenido). Debe mantenerse igual que USAGE_MODULES/USAGE_ACTIONS en
 // client/src/lib/usageLog.ts.
 const USAGE_MODULES: string[] = ["inicio", "personal", "tandas", "movimientos", "cuentas", "categorias", "presupuestos", "fondos", "aportaciones", "metas", "acuerdos", "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador", "legales", "recurrentes", "analisis"];
-const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta", "subir_facturas"];
+const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta", "subir_facturas", "exportar_pdf", "exportar_excel", "copiar_resumen"];
 // Versiones vigentes de los documentos legales y del apartado «Versión de
 // prueba». La aceptación de un usuario vale solo si coincide con las
 // cuatro: si cambia la versión de algún documento (o del apartado), la
@@ -3565,8 +3565,14 @@ export const Actions = {
       ok: z.literal(true),
       month: z.string(),
       currency: z.string(),
+      householdName: z.string(),
       taxAvailable: z.boolean(),
       invoicesAvailable: z.boolean(),
+      balances: z.object({
+        accounts: z.array(z.object({ name: z.string(), balance: z.number() })),
+        funds: z.array(z.object({ name: z.string(), target: z.number().nullable(), saved: z.number(), monthIn: z.number(), monthOut: z.number() })),
+        goals: z.array(z.object({ name: z.string(), target: z.number(), saved: z.number(), pct: z.number(), monthIn: z.number() })),
+      }),
       invoices: z.object({
         count: z.number(), creditableVat: z.number(), transferredVat: z.number(), withheldVat: z.number(), ieps: z.number(),
         linkedCount: z.number(), unlinkedCount: z.number(), unlinkedVat: z.number(),
@@ -3804,12 +3810,88 @@ export const Actions = {
       }
       const prev = series.length >= 2 ? series[series.length - 2]! : { expense: 0, tax: 0 };
       const currency = await householdCurrencyOf(db, hid);
+      // Saldos al cierre del mes para el exportar (mejora #2 del pull de
+      // 1,000): cuentas, fondos y metas. Las cuentas llevan su saldo al
+      // cierre del mes exportado (no el de hoy): inicial + movimientos
+      // con fecha < fin de mes, con la misma fórmula de getOverview
+      // (ingreso − gasto/pago de deuda − traspaso que sale + traspaso
+      // que entra − aportes a fondos + retiros), y la misma visibilidad
+      // que el resto del análisis (el administrador ve todo; los demás
+      // solo lo compartido y sus privados). La cuenta creada después del
+      // mes no aparece (su inicial aún no existía). Un fondo privado
+      // ajeno no aparece ni descuenta del saldo que ve quien no lo ve:
+      // el exportar solo muestra lo que quien exporta puede ver.
+      const hhNameRow = (await db.select({ name: schema.households.name }).from(schema.households).where(eq(schema.households.id, hid)).limit(1))[0];
+      const householdName = hhNameRow?.name ?? "";
+      const fundsR = await db.select().from(schema.funds).where(eq(schema.funds.householdId, hid));
+      const visibleFundIds = new Set(fundsR.filter((f) => isAdmin || f.visibility === "shared").map((f) => f.id));
+      // Movimientos antes del fin de mes por cuenta (salida) y traspasos
+      // que entran (entrada): dos consultas agrupadas, mismos filtros
+      // que el resumen (mes abierto por la derecha, sin reversiones,
+      // misma visibilidad).
+      type BalanceOutRow = { account_id: number; delta: number };
+      type BalanceInRow = { to_account_id: number; delta: number };
+      const outRows = rowsOfSql<BalanceOutRow>(await db.execute(sql`SELECT account_id, COALESCE(SUM(CASE WHEN type = 'income' THEN amount WHEN type IN ('expense', 'debt_payment', 'transfer') THEN -amount ELSE 0 END), 0) AS delta FROM movements WHERE household_id = ${hid} AND date < ${monthEnd} AND account_id IS NOT NULL AND ${activeSql} AND ${visSql} GROUP BY account_id`));
+      const inRows = rowsOfSql<BalanceInRow>(await db.execute(sql`SELECT to_account_id, COALESCE(SUM(amount), 0) AS delta FROM movements WHERE household_id = ${hid} AND date < ${monthEnd} AND type = 'transfer' AND to_account_id IS NOT NULL AND ${activeSql} AND ${visSql} GROUP BY to_account_id`));
+      const outByAccount = new Map<number, number>();
+      for (const r of outRows) outByAccount.set(r.account_id, r2n(r.delta));
+      const inByAccount = new Map<number, number>();
+      for (const r of inRows) inByAccount.set(r.to_account_id, r2n(r.delta));
+      // Aportes y retiros de fondos con fecha < fin de mes, por cuenta
+      // (solo de fondos visibles para quien exporta).
+      const fundDeltaByAccount = new Map<number, number>();
+      for (const fm of fundMovsR) {
+        const fmAccountId = (fm as unknown as { accountId?: number | null }).accountId;
+        if (fmAccountId == null || fm.date >= monthEnd) continue;
+        if (!visibleFundIds.has(fm.fundId)) continue;
+        fundDeltaByAccount.set(fmAccountId, round2((fundDeltaByAccount.get(fmAccountId) ?? 0) + (fm.type === "contribution" ? -fm.amount : fm.amount)));
+      }
+      const accountsBal = accountsR
+        .filter((a) => {
+          const createdYm = createdMonthOf(a.createdAt);
+          if (createdYm != null && createdYm > args.month) return false;
+          return isAdmin || a.visibility === "shared" || (a.ownerProfileId != null && myProfileIds.has(a.ownerProfileId));
+        })
+        .map((a) => ({ name: a.name, balance: round2(a.initialBalance + (outByAccount.get(a.id) ?? 0) + (inByAccount.get(a.id) ?? 0) + (fundDeltaByAccount.get(a.id) ?? 0)) }));
+      // Fondos: ahorrado al cierre = Σ movimientos del fondo con fecha <
+      // fin de mes; aportado/retirado del mes = los del mes exportado. El
+      // aporte con nota «Saldo inicial de la meta» suma al ahorrado pero
+      // NO al aportado del mes (misma regla que el apartado del resumen).
+      const fundsBal = fundsR
+        .filter((f) => isAdmin || f.visibility === "shared")
+        .map((f) => {
+          const fms = fundMovsR.filter((x) => x.fundId === f.id);
+          const saved = round2(fms.filter((x) => x.date < monthEnd).reduce((s, x) => s + (x.type === "contribution" ? x.amount : -x.amount), 0));
+          const monthIn = round2(fms.filter((x) => x.date.startsWith(args.month) && x.type === "contribution" && x.note !== "Saldo inicial de la meta").reduce((s, x) => s + x.amount, 0));
+          const monthOut = round2(fms.filter((x) => x.date.startsWith(args.month) && x.type === "withdrawal").reduce((s, x) => s + x.amount, 0));
+          return { name: f.name, target: f.targetAmount ?? null, saved, monthIn, monthOut };
+        });
+      // Metas: `saved` es el saldo guardado de la meta (el de hoy, por
+      // eso el exportar lo etiqueta «ahorrado hasta hoy»); `monthIn` es
+      // lo aportado en el mes al fondo ligado por el plan de la meta
+      // (goalPlans.fundId); sin plan o sin fondo visible, $0.
+      const goalsR = await db.select().from(schema.goals).where(eq(schema.goals.householdId, hid));
+      const plansR = goalsR.length > 0 ? await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)) : [];
+      const planFundByGoal = new Map<number, number | null>();
+      for (const p of plansR) {
+        if (p.status === "cancelado") continue;
+        if (!planFundByGoal.has(p.goalId)) planFundByGoal.set(p.goalId, p.fundId ?? null);
+      }
+      const goalsBal = goalsR
+        .filter((g) => isAdmin || g.visibility === "shared")
+        .map((g) => {
+          const fundId = planFundByGoal.get(g.id) ?? null;
+          const monthIn = fundId == null || !visibleFundIds.has(fundId) ? 0 : round2(fundMovsR.filter((x) => x.fundId === fundId && x.date.startsWith(args.month) && x.type === "contribution" && x.note !== "Saldo inicial de la meta").reduce((s, x) => s + x.amount, 0));
+          return { name: g.name, target: g.targetAmount, saved: round2(g.savedAmount), pct: g.targetAmount > 0 ? Math.round(g.savedAmount / g.targetAmount * 100) : 0, monthIn };
+        });
       return {
         ok: true as const,
         month: args.month,
         currency,
+        householdName,
         taxAvailable,
         invoicesAvailable,
+        balances: { accounts: accountsBal, funds: fundsBal, goals: goalsBal },
         invoices: {
           count: monthInvoices.length,
           creditableVat: invCreditable,
