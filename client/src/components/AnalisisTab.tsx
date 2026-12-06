@@ -13,7 +13,7 @@
 // La tarjeta «IVA a pagar» trae el botón «Fijar en Inicio» (pista #7)
 // solo cuando se ve el mes declarado y hoy es día 1–17 del mes de la
 // fecha límite: fija una tarjeta en Inicio que se quita sola el día 18.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { money2 } from "../lib/format";
@@ -524,6 +524,20 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   const [view, setView] = useState<AnalysisView>(initialView ?? "resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
   const [showAllSug, setShowAllSug] = useState(false);
+  // Desplegable de vistas (2026-12-06): las 7 píldoras se veían dispersas
+  // en dos filas; el botón muestra solo la vista actual y la lista se abre
+  // bajo él, con el patrón de MonthPicker (overlay fijo, Escape, panel
+  // role="dialog" anclado a la izquierda).
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setViewMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [viewMenuOpen]);
+  const currentViewLabel = VIEWS.find((v) => v.id === view)?.label ?? "Resumen del mes";
   const [exporting, setExporting] = useState<"pdf" | "xlsx" | "copy" | null>(null);
   const [exportError, setExportError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -633,19 +647,60 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Vistas del análisis">
-        {VIEWS.map((v) => (
-          <button
-            key={v.id}
-            type="button"
-            role="tab"
-            aria-selected={view === v.id}
-            onClick={() => { changeView(v.id); }}
-            className={`px-3 py-1.5 rounded-full border text-sm ${view === v.id ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] font-bold" : "border-[var(--border)]"}`}
+      <div className="relative" data-popover-open={viewMenuOpen ? "" : undefined}>
+        <button
+          type="button"
+          aria-label={`Cambiar vista, actualmente ${currentViewLabel}`}
+          aria-haspopup="dialog"
+          aria-expanded={viewMenuOpen}
+          onClick={() => setViewMenuOpen((o) => !o)}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-sm bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] font-bold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+        >
+          {currentViewLabel}{" "}
+          <svg
+            aria-hidden="true"
+            className="inline w-3.5 h-3.5 -mt-0.5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           >
-            {v.label}
-          </button>
-        ))}
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        {viewMenuOpen && (
+          <>
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-40"
+              onClick={() => setViewMenuOpen(false)}
+            />
+            <div
+              role="dialog"
+              aria-label="Elegir vista del análisis"
+              className="absolute left-0 top-full mt-2 z-50 w-[min(288px,100%)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl"
+            >
+              {VIEWS.map((v) => {
+                const active = view === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    aria-pressed={active}
+                    autoFocus={active}
+                    onClick={() => { changeView(v.id); setViewMenuOpen(false); }}
+                    className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${active ? "bg-[var(--accent)] text-[var(--accent-text)] font-bold" : ""}`}
+                  >
+                    <span>{v.label}</span>
+                    {active && <span aria-hidden="true">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       {q.isPending && <p className="text-sm text-[var(--dim)]">Cargando análisis…</p>}
