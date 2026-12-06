@@ -1,5 +1,6 @@
 import { fmtDate, money2 } from "../lib/format";
-import type { ReceiptRead } from "../lib/smart";
+import type { ReceiptItem, ReceiptRead } from "../lib/smart";
+import { editedItemsSum, editedSumsMatch } from "../lib/receiptConcept";
 
 // Detalle leído del comprobante (solo lectura, no se guarda): lo que el
 // lector propio encontró en el ticket para que la persona lo revise antes
@@ -7,7 +8,32 @@ import type { ReceiptRead } from "../lib/smart";
 // queda marcado «Por revisar». Antes vivía en App.tsx; se mueve aquí
 // porque el detalle de tanda también lo muestra (revisión del comprobante
 // de pago de tanda).
-export function OcrDetail({ detail }: { detail: ReceiptRead }) {
+//
+// Desglose editable (#4, 2026-12-05): cuando se pasan `items` (los
+// artículos editados) con `onRemoveItem` / `onCorrectItemAmount`, la lista
+// se puede corregir (importe) y quitar artículos; la línea de cuadre se
+// recalcula con los artículos editados. Sin esas props (tanda, gasto del
+// día) sigue siendo solo lectura, como hoy.
+export function OcrDetail({ detail, items, onRemoveItem, onCorrectItemAmount }: {
+  detail: ReceiptRead;
+  items?: ReceiptItem[];
+  onRemoveItem?: (index: number) => void;
+  onCorrectItemAmount?: (index: number, amount: number) => void;
+}) {
+  const editable = items !== undefined;
+  const shownItems = items ?? detail.items;
+  const shownSum = editable ? editedItemsSum(shownItems) : detail.itemsSum;
+  // Cuando el total deriva de los artículos (totalFromItems), el total ES
+  // la suma editada: tras quitar o corregir un artículo, el Total mostrado
+  // sigue a la suma y el cuadre se cumple por construcción. Si se quitan
+  // todos, no hay suma: se muestra el total leído original.
+  const hasEditedItems = editable && shownItems.length > 0;
+  const effectiveTotal = detail.totalFromItems && hasEditedItems ? shownSum : detail.total;
+  const shownMatch = detail.totalFromItems && hasEditedItems
+    ? true
+    : editable
+      ? editedSumsMatch(shownItems, detail.total)
+      : detail.sumsMatch;
   return (
     <div className="mt-2 border border-[var(--border)] rounded-xl p-3 bg-[var(--surface2)]">
       <p className="text-sm font-bold">Detalle leído del comprobante</p>
@@ -19,21 +45,42 @@ export function OcrDetail({ detail }: { detail: ReceiptRead }) {
         {detail.payment && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Forma de pago</dt><dd className="font-semibold text-right">{detail.payment}</dd></div>}
         {detail.subtotal != null && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Subtotal</dt><dd className="font-semibold text-right">{money2(detail.subtotal)}</dd></div>}
         {detail.ivaAmount != null && <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">IVA{detail.ivaRate != null ? ` (${detail.ivaRate}%)` : ""}</dt><dd className="font-semibold text-right">{money2(detail.ivaAmount)}</dd></div>}
-        <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Total</dt><dd className="font-semibold text-right">{money2(detail.total ?? 0)}{detail.sumsMatch === false && <span className="ml-1 font-bold text-[var(--red)]">· Por revisar</span>}</dd></div>
+        <div className="flex justify-between gap-2"><dt className="text-[var(--dim)]">Total</dt><dd className="font-semibold text-right">{money2(effectiveTotal ?? 0)}{shownMatch === false && <span className="ml-1 font-bold text-[var(--red)]">· Por revisar</span>}</dd></div>
       </dl>
-      {detail.items.length > 0 && (
+      {shownItems.length > 0 && (
         <div className="mt-2">
-          <p className="text-xs font-bold text-[var(--dim)]">Artículos ({detail.items.length})</p>
+          <p className="text-xs font-bold text-[var(--dim)]">Artículos ({shownItems.length})</p>
           <ul className="mt-1 space-y-1 text-sm">
-            {detail.items.map((it, i) => (
-              <li key={i} className="flex justify-between gap-2"><span className="min-w-0">{it.name}</span><b className="whitespace-nowrap shrink-0">{money2(it.amount)}</b></li>
+            {shownItems.map((it, i) => (
+              <li key={`${it.name}-${it.amount}-${i}`} className="flex justify-between gap-2 items-center">
+                <span className="min-w-0">{it.name}</span>
+                {editable ? (
+                  <span className="flex items-center gap-1 shrink-0">
+                    <input
+                      type="number" min="0.01" step="0.01"
+                      aria-label={`Importe de ${it.name}`}
+                      className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-right text-sm font-bold"
+                      defaultValue={it.amount}
+                      onBlur={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (Number.isFinite(v) && v > 0) onCorrectItemAmount?.(i, Math.round(v * 100) / 100);
+                        else e.target.value = String(it.amount);
+                      }}
+                      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                    />
+                    <button type="button" aria-label={`Quitar ${it.name}`} className="w-7 h-7 rounded-lg border border-[var(--border)] text-[var(--red)] font-bold" onClick={() => onRemoveItem?.(i)}>×</button>
+                  </span>
+                ) : (
+                  <b className="whitespace-nowrap shrink-0">{money2(it.amount)}</b>
+                )}
+              </li>
             ))}
           </ul>
-          {detail.itemsSum != null && detail.total != null && (
-            <p className={`text-xs mt-2 ${detail.sumsMatch ? "text-[var(--green)]" : "font-bold text-[var(--red)]"}`}>
-              {detail.sumsMatch
-                ? `Los artículos suman ${money2(detail.itemsSum)} y cuadran con el total.`
-                : `Los artículos suman ${money2(detail.itemsSum)} y el total leído es ${money2(detail.total)}. No cuadra: revise el total antes de guardar.`}
+          {shownSum != null && effectiveTotal != null && (
+            <p className={`text-xs mt-2 ${shownMatch ? "text-[var(--green)]" : "font-bold text-[var(--red)]"}`}>
+              {shownMatch
+                ? `Los artículos suman ${money2(shownSum)} y cuadran con el total.`
+                : `Los artículos suman ${money2(shownSum)} y el total leído es ${money2(effectiveTotal)}. No cuadra: revise el total antes de guardar.`}
             </p>
           )}
         </div>

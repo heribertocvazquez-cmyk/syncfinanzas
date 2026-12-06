@@ -5,7 +5,8 @@ import { readInviteToken, type InvitePreview } from "./components/AuthGate";
 import { fileToBase64 } from "./lib/file";
 import { checkReceiptDate, matchRule, normText, parseReceiptText, parseVoiceText, resolveReceiptCategory, suggestCategoryId } from "./lib/smart";
 import type { ReceiptDateCheck } from "./lib/smart";
-import type { ReceiptRead } from "./lib/smart";
+import type { ReceiptItem, ReceiptRead } from "./lib/smart";
+import { conceptFallback, conceptFromReceipt, editedItemsSum } from "./lib/receiptConcept";
 import { readReceiptText, ocrStatusText, OcrError, warmUpOcr } from "./lib/ocr";
 import { downloadTextFile, parseCsv, toCsv } from "./lib/csv";
 import { pinCheck, pinIsSet, pinLock, pinMarkUnlocked, pinRemove, pinSet, pinUnlocked } from "./lib/pin";
@@ -1213,6 +1214,17 @@ export function App(){
       inv();
     })();
   };
+  // Concepto de respaldo (#4, 2026-12-05): «Finalizar» ya no exige
+  // Concepto; al guardar se manda lo escrito o, si está vacío, el nombre
+  // de la categoría elegida y, si no hay, la etiqueta del tipo. El
+  // servidor exige concept min(1) y el respaldo lo cumple siempre.
+  const mvConceptFallback = useMemo(() => {
+    const catName = mvCat && mvCat !== "__new__" && data
+      ? data.categories.find((c) => c.id === Number(mvCat))?.name ?? null
+      : null;
+    return conceptFallback(catName, TYPE_LABEL[mvType] ?? "Gasto");
+  }, [mvCat, mvType, data]);
+  const mvConceptToSave = mvConcept.trim() || mvConceptFallback;
   const savedMovementFromForm = (id: number): SavedMovement => ({
     id,
     type: mvType,
@@ -1220,7 +1232,7 @@ export function App(){
     // (lo que el servidor guardará en amount); el original y la tasa
     // viajan en los campos de conversión para mostrarse al instante.
     amount: mvEquivalent ?? Number(mvAmount),
-    concept: mvConcept,
+    concept: mvConceptToSave,
     accountId: mvAccount ? Number(mvAccount) : null,
     toAccountId: mvToAccount ? Number(mvToAccount) : null,
     categoryId: mvCat && mvCat !== "__new__" ? Number(mvCat) : null,
@@ -1241,7 +1253,7 @@ export function App(){
   const saveMv=useMutation({mutationFn:async()=>{
     if(mvSplit && mvType==="expense"){
       if(!mvSplitValid) throw new Error("Las partes deben sumar exactamente el total del gasto.");
-      return await api.saveMovement({id:editingMv??undefined,householdId:data!.household!.id,type:"expense",amount:Number(mvAmount),currency:mvCurrencyEffective,concept:mvConcept,accountId:mvAccount?Number(mvAccount):null,categoryId:null,splits:mvSplitLines.map(l=>({categoryId:Number(l.categoryId),amount:Number(l.amount),budgetId:l.budgetId??undefined})),date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null),receipt:receipt?{dataBase64:receipt.dataBase64,mimeType:receipt.mimeType}:undefined});
+      return await api.saveMovement({id:editingMv??undefined,householdId:data!.household!.id,type:"expense",amount:Number(mvAmount),currency:mvCurrencyEffective,concept:mvConceptToSave,accountId:mvAccount?Number(mvAccount):null,categoryId:null,splits:mvSplitLines.map(l=>({categoryId:Number(l.categoryId),amount:Number(l.amount),budgetId:l.budgetId??undefined})),date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null),receipt:receipt?{dataBase64:receipt.dataBase64,mimeType:receipt.mimeType}:undefined});
     }
     // IVA (2026-12-05): solo gastos e ingresos simples. Al crear, solo se manda
     // cuando hay tasa; al editar se mandan los nulos explícitos para
@@ -1251,19 +1263,19 @@ export function App(){
         ? { taxRate: mvTaxRate, taxAmount: mvTaxAmount }
         : ((mvTaxRate != null || mvTaxAmount != null) ? { taxRate: mvTaxRate, ...(mvTaxAmount != null ? { taxAmount: mvTaxAmount } : {}) } : {}))
       : {};
-    return await api.saveMovement({id:editingMv??undefined,householdId:data!.household!.id,type:mvType,amount:Number(mvAmount),currency:mvCurrencyEffective,toAmount:mvToAmount??undefined,concept:mvConcept,accountId:mvAccount?Number(mvAccount):null,toAccountId:mvToAccount?Number(mvToAccount):null,categoryId:mvCat&&mvCat!=="__new__"?Number(mvCat):null,subcategory:mvSub||undefined,budgetId:(mvType==="expense"||mvType==="debt_payment")?mvBudget:undefined,date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null),receipt:receipt?{dataBase64:receipt.dataBase64,mimeType:receipt.mimeType}:undefined,...taxArgs});
+    return await api.saveMovement({id:editingMv??undefined,householdId:data!.household!.id,type:mvType,amount:Number(mvAmount),currency:mvCurrencyEffective,toAmount:mvToAmount??undefined,concept:mvConceptToSave,accountId:mvAccount?Number(mvAccount):null,toAccountId:mvToAccount?Number(mvToAccount):null,categoryId:mvCat&&mvCat!=="__new__"?Number(mvCat):null,subcategory:mvSub||undefined,budgetId:(mvType==="expense"||mvType==="debt_payment")?mvBudget:undefined,date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null),receipt:receipt?{dataBase64:receipt.dataBase64,mimeType:receipt.mimeType}:undefined,...taxArgs});
   },onSuccess:(r)=>{
     if(mvSplit && mvType==="expense" && r?.splitGroupId && r?.ids){
       const gid=r.splitGroupId;
       const oldParts=(data?.movements ?? []).filter(m=>m.splitGroupId===gid);
-      const base={type:"expense" as const,concept:mvConcept,accountId:mvAccount?Number(mvAccount):null,toAccountId:null,subcategory:null,date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null)};
+      const base={type:"expense" as const,concept:mvConceptToSave,accountId:mvAccount?Number(mvAccount):null,toAccountId:null,subcategory:null,date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null)};
       const newParts:SavedMovement[]=mvSplitLines.map((l,i)=>{ const partEquiv = mvRate ? previewEquivalent(Number(l.amount), mvRate) : null; return {...base,id:r.ids?.[i] ?? 0,amount:partEquiv ?? Number(l.amount),categoryId:Number(l.categoryId),budgetId:l.budgetId ?? null,splitGroupId:gid,originalAmount:mvShowCurrency ? Number(l.amount) : null,originalCurrency:mvShowCurrency ? mvCurrencyEffective : null,exchangeRate:mvRate?.rate ?? null,exchangeRateDate:mvRate?.date ?? null,transferToAmount:null,taxRate:null,taxAmount:null}; });
       for(const old of oldParts) projectMovementChange({kind:"delete",previous:old});
       for(const np of newParts) projectMovementChange({kind:"create",movement:np});
       refreshAfterMovementSave();resetMvForm();setMvAssignPendingSql(r?.savedBudgetAssignment===false);setMvConversionPendingSql(r?.savedConversion===false);if(inicioMvOpenRef.current){inicioMvOpenRef.current=false;setInicioMvOpen(false);}logUsageEvent(data!.household!.id,"movimientos","guardar_movimiento");
       return;
     }
-    const wasRepeat=mvRepeat && editingMv==null && mvType==="expense";const repData=wasRepeat?{concept:mvConcept,amount:Number(mvAmount),accountId:mvAccount?Number(mvAccount):null,categoryId:mvCat&&mvCat!=="__new__"?Number(mvCat):null,date:mvDate,visibility:mvVis,freq:mvRepeatFreq,day:mvRepeatFreq==="monthly"?Number(mvRepeatDay||mvDate.slice(8,10)):null,weekday:mvRepeatFreq==="weekly"?Number(mvRepeatWeekday):null}:null;const previous=editingMv!=null?data?.movements.find(m=>m.id===editingMv)??null:null;const saved=savedMovementFromForm(r?.id ?? editingMv ?? 0);projectMovementChange(previous?{kind:"edit",movement:saved,previous}:{kind:"create",movement:saved});refreshAfterMovementSave();resetMvForm();setMvAssignPendingSql(r?.savedBudgetAssignment===false);setMvConversionPendingSql(r?.savedConversion===false);if(inicioMvOpenRef.current){inicioMvOpenRef.current=false;setInicioMvOpen(false);}logUsageEvent(data!.household!.id,"movimientos","guardar_movimiento");if(repData && repData.accountId){ void api.saveRecurringRule({householdId:data!.household!.id,concept:repData.concept,amount:repData.amount,accountId:repData.accountId,categoryId:repData.categoryId,frequency:repData.freq,dayOfMonth:repData.day,weekday:repData.weekday,startDate:repData.date,visibility:repData.visibility,lastPromptedDate:repData.date}).then(()=>{ qc.invalidateQueries({queryKey:["recurringRules"]}); }).catch((e)=>{ setMvRepeatError(`El gasto se guardó, pero no se pudo crear la regla: ${String(e)}`); }); }
+    const wasRepeat=mvRepeat && editingMv==null && mvType==="expense";const repData=wasRepeat?{concept:mvConceptToSave,amount:Number(mvAmount),accountId:mvAccount?Number(mvAccount):null,categoryId:mvCat&&mvCat!=="__new__"?Number(mvCat):null,date:mvDate,visibility:mvVis,freq:mvRepeatFreq,day:mvRepeatFreq==="monthly"?Number(mvRepeatDay||mvDate.slice(8,10)):null,weekday:mvRepeatFreq==="weekly"?Number(mvRepeatWeekday):null}:null;const previous=editingMv!=null?data?.movements.find(m=>m.id===editingMv)??null:null;const saved=savedMovementFromForm(r?.id ?? editingMv ?? 0);projectMovementChange(previous?{kind:"edit",movement:saved,previous}:{kind:"create",movement:saved});refreshAfterMovementSave();resetMvForm();setMvAssignPendingSql(r?.savedBudgetAssignment===false);setMvConversionPendingSql(r?.savedConversion===false);if(inicioMvOpenRef.current){inicioMvOpenRef.current=false;setInicioMvOpen(false);}logUsageEvent(data!.household!.id,"movimientos","guardar_movimiento");if(repData && repData.accountId){ void api.saveRecurringRule({householdId:data!.household!.id,concept:repData.concept,amount:repData.amount,accountId:repData.accountId,categoryId:repData.categoryId,frequency:repData.freq,dayOfMonth:repData.day,weekday:repData.weekday,startDate:repData.date,visibility:repData.visibility,lastPromptedDate:repData.date}).then(()=>{ qc.invalidateQueries({queryKey:["recurringRules"]}); }).catch((e)=>{ setMvRepeatError(`El gasto se guardó, pero no se pudo crear la regla: ${String(e)}`); }); }
   }});
   const [confirmDeleteMvId,setConfirmDeleteMvId]=useState<number|null>(null);
   const [expandedSplit,setExpandedSplit]=useState<Set<string>>(new Set());
@@ -1792,7 +1804,7 @@ export function App(){
     const setNotice=target==="mv"?setOcrNoticeMv:setOcrNoticePers;
     const setDetail=target==="mv"?setOcrDetailMv:setOcrDetailPers;
     const setErrDetail=target==="mv"?setOcrErrDetailMv:setOcrErrDetailPers;
-    setBusy(true); setError(""); setNotice(""); setDetail(null); setErrDetail(""); setProgress("Preparando la lectura…");
+    setBusy(true); setError(""); setNotice(""); setDetail(null); if(target==="mv") setMvEditedItems(null); setErrDetail(""); setProgress("Preparando la lectura…");
     try{
       const jpeg=await imageFileToJpeg(file);
       setProgress("Leyendo el comprobante en su dispositivo…");
@@ -1803,6 +1815,7 @@ export function App(){
       const cat=resolveReceiptCategory(data.categories,parsed,"expense",rules);
       if(target==="mv"){
         setMvAmount(String(parsed.total));
+        setMvEditedItems(parsed.items.map((it) => ({ ...it })));
         // IVA leído del ticket (2026-12-05): el importe manda sobre la
         // tasa; si solo viene la tasa, la sección calcula en vivo.
         if(parsed.ivaAmount != null || parsed.ivaRate != null){
@@ -1810,7 +1823,6 @@ export function App(){
           setMvTaxRate(parsed.ivaRate);
           setMvTaxFromReceipt(true);
         }
-        if(parsed.store){ setMvConcept(parsed.store); applyRuleTo(parsed.store,"mv"); }
         // La fecha leída solo se aplica si es verosímil (de este año y no
         // futura). Si es de otro año o futura, casi seguro el año salió
         // mal leído: no se aplica, queda la fecha de hoy y se pide
@@ -1823,6 +1835,13 @@ export function App(){
         if(cat && "id" in cat){ if(mvCat==="") setMvCat(String(cat.id)); setOcrLabelMv(""); }
         else if(cat && "label" in cat){ setOcrLabelMv(cat.label); setOcrNewCatName(cat.label); }
         else setOcrLabelMv("");
+        // Concepto autollenado (#4): solo si el campo está vacío.
+        // 1) comercio limpio; 2) artículo de mayor importe; 3) categoría resuelta.
+        if(mvConcept.trim()===""){
+          const catName=cat && "id" in cat ? getCatName(cat.id) : cat && "label" in cat ? cat.label : null;
+          const prefill=conceptFromReceipt(parsed,catName);
+          if(prefill){ setMvConcept(prefill); if(parsed.store) applyRuleTo(prefill,"mv"); }
+        }
         // La revisión va por pasos con «Siguiente»: datos leídos (paso 1) →
         // categoría (paso 2, con crear la sugerida si no está) → revisar y
         // guardar (paso 3, con el detalle leído en «Más opciones»).
@@ -1856,6 +1875,27 @@ export function App(){
   // ticket, con la misma API del módulo Categorías (sin SQL nuevo).
   const [ocrDetailMv,setOcrDetailMv]=useState<ReceiptRead|null>(null);
   const [ocrDetailPers,setOcrDetailPers]=useState<ReceiptRead|null>(null);
+  // Artículos editados del comprobante (#4): se inicializan con los
+  // artículos leídos en cada lectura exitosa y se limpian con
+  // resetMvForm y al quitar la foto. Volver a leer resetea los edits.
+  const [mvEditedItems,setMvEditedItems]=useState<ReceiptItem[]|null>(null);
+  // Quitar o corregir un artículo del desglose. Si el total deriva de los
+  // artículos (totalFromItems), el Importe se actualiza en vivo con la
+  // suma editada; si no, manda el total leído y el Importe no cambia. El
+  // IVA no depende de los artículos. Si se quitan todos, el importe queda
+  // en su último valor y la persona lo corrige a mano.
+  const removeMvItem=(index:number)=>{
+    if(!mvEditedItems) return;
+    const next=mvEditedItems.filter((_,i)=>i!==index);
+    setMvEditedItems(next);
+    if(ocrDetailMv?.totalFromItems && next.length>0) setMvAmount(String(editedItemsSum(next)));
+  };
+  const correctMvItemAmount=(index:number,amount:number)=>{
+    if(!mvEditedItems) return;
+    const next=mvEditedItems.map((it,i)=>i===index?{...it,amount}:it);
+    setMvEditedItems(next);
+    if(ocrDetailMv?.totalFromItems) setMvAmount(String(editedItemsSum(next)));
+  };
   const [ocrLabelMv,setOcrLabelMv]=useState(""); const [ocrLabelPers,setOcrLabelPers]=useState("");
   const [ocrNewCatName,setOcrNewCatName]=useState("");
   const createCat=useMutation({mutationFn:async(v:{target:"mv"|"pers";name:string;kind:"income"|"expense"})=>await api.saveCategory({householdId:data!.household!.id,name:v.name,kind:v.kind,subcategories:[],isActive:1}),onSuccess:(r,v)=>{inv(); if(v.target==="mv"){ if(r.id) setMvCat(String(r.id)); setOcrLabelMv(""); } else { if(r.id) setPersCat(String(r.id)); setOcrLabelPers(""); } setOcrNewCatName(""); setNewCatName(""); }});
@@ -1865,7 +1905,7 @@ export function App(){
   // limpiaban algunos campos y la nota «Leído del comprobante» (con el
   // nombre leído) y la fecha leída se quedaban, así que el siguiente gasto
   // heredaba el anterior.
-  const resetMvForm=()=>{ setMvType("expense"); setMvStep(1); setMvAmount(""); setMvCurrency(""); setMvConversionPendingSql(false); setMvConcept(""); setMvAccount(""); setMvAccountError(""); setMvToAccount(""); setMvCat(""); setMvSub(""); setMvBudget(null); setMvDate(todayISO()); setMvVis("shared"); setMvProfile(""); setMvMore(false); setEditingMv(null); setReceipt(null); setOcrDetailMv(null); setOcrLabelMv(""); setOcrNewCatName(""); setOcrNoticeMv(""); setOcrErrorMv(""); setOcrErrDetailMv(""); setOcrProgressMv(""); setOcrBusyMv(false); setOcrDateCheckMv(null); setOcrDateErrorMv(""); setAppliedRuleMv(null); setVoiceNoticeMv(""); setVoiceErrorMv(""); setVoiceBusyMv(false); setNewSubName(""); setNewCatName(""); setMvRepeat(false); setMvRepeatFreq("monthly"); setMvRepeatDay(""); setMvRepeatWeekday(""); setMvRepeatError(""); setMvSplit(false); setMvSplitLines([]); setEditingSplitGroup(null); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); };
+  const resetMvForm=()=>{ setMvType("expense"); setMvStep(1); setMvAmount(""); setMvCurrency(""); setMvConversionPendingSql(false); setMvConcept(""); setMvAccount(""); setMvAccountError(""); setMvToAccount(""); setMvCat(""); setMvSub(""); setMvBudget(null); setMvDate(todayISO()); setMvVis("shared"); setMvProfile(""); setMvMore(false); setEditingMv(null); setReceipt(null); setOcrDetailMv(null); setMvEditedItems(null); setOcrLabelMv(""); setOcrNewCatName(""); setOcrNoticeMv(""); setOcrErrorMv(""); setOcrErrDetailMv(""); setOcrProgressMv(""); setOcrBusyMv(false); setOcrDateCheckMv(null); setOcrDateErrorMv(""); setAppliedRuleMv(null); setVoiceNoticeMv(""); setVoiceErrorMv(""); setVoiceBusyMv(false); setNewSubName(""); setNewCatName(""); setMvRepeat(false); setMvRepeatFreq("monthly"); setMvRepeatDay(""); setMvRepeatWeekday(""); setMvRepeatError(""); setMvSplit(false); setMvSplitLines([]); setEditingSplitGroup(null); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); };
   const resetPersForm=()=>{ setPersAmt(""); setPersConcept(""); setPersReceipt(null); setPersCat(""); setPersAccount(""); setPersAccountError(""); setAppliedRulePers(null); setPersStep(1); setPersMore(false); setOcrDetailPers(null); setOcrLabelPers(""); setOcrNewCatName(""); setOcrNoticePers(""); setOcrErrorPers(""); setOcrErrDetailPers(""); setOcrProgressPers(""); setOcrBusyPers(false); setVoiceNoticePers(""); setVoiceErrorPers(""); setVoiceBusyPers(false); setNewCatName(""); };
   // Registro rápido desde Inicio: se queda en Inicio y abre el formulario
   // de movimientos en un pop-up, sin ir a Movimientos. Al guardar, el
@@ -2799,7 +2839,7 @@ export function App(){
     <p className="text-sm font-bold">¿Tiene el comprobante?</p>
     <p className="text-xs text-[var(--dim)]">Suba la foto y la app lee el importe, el concepto y la categoría. Puede revisar y corregir todo antes de guardar.</p>
     <label className={btnPrimary+" w-full mt-2 text-center cursor-pointer"} aria-label="Subir foto del comprobante al empezar">Subir foto del comprobante<input type="file" accept="image/*" className="hidden" aria-label="Archivo del comprobante" onChange={e=>{ const f=e.target.files?.[0]; void pickAndReadReceipt(f,"mv"); e.target.value=""; }} /></label>
-    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
+    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
     {receipt && <div className="mt-2">
       <button type="button" aria-label="Leer el comprobante de nuevo y llenar el formulario" className={btnGhost+" w-full"} disabled={ocrBusyMv} onClick={()=>void runOcr("mv")}>{ocrBusyMv?"Leyendo el comprobante…":"Leer el comprobante de nuevo"}</button>
       {ocrProgressMv && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressMv}</p>}
@@ -2872,11 +2912,13 @@ export function App(){
   <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setMvStep(1); scrollFormTop("mv-form");}}>Atrás</button><button type="button" className={btnPrimary+" flex-1"} disabled={mvCat==="__new__"} onClick={()=>{setMvStep(3); scrollFormTop("mv-form");}}>Siguiente</button></div>
   </>}
   {mvStep===3 && <>
-  <div><Label htmlFor="mv-concept">Concepto</Label><div className="flex gap-2"><input id="mv-concept" aria-label="Concepto del movimiento" required className={inputCls+" flex-1"} value={mvConcept} onChange={e=>{setMvConcept(e.target.value);applyRuleTo(e.target.value,"mv");}} placeholder="Ej. Súper semanal" />{(mvType==="expense"||mvType==="debt_payment") && <button type="button" aria-label={voiceBusyMv?"Escuchando…":"Dictar el gasto por voz"} title="Dictar por voz" className="shrink-0 w-11 rounded-xl border border-[var(--border)] bg-[var(--surface2)] flex items-center justify-center" disabled={voiceBusyMv} onClick={()=>startVoice("mv")}>{micIcon}</button>}</div>
+  <div><Label htmlFor="mv-concept">Concepto</Label><div className="flex gap-2"><input id="mv-concept" aria-label="Concepto del movimiento" className={inputCls+" flex-1"} value={mvConcept} onChange={e=>{setMvConcept(e.target.value);applyRuleTo(e.target.value,"mv");}} placeholder="Ej. Súper semanal" />{(mvType==="expense"||mvType==="debt_payment") && <button type="button" aria-label={voiceBusyMv?"Escuchando…":"Dictar el gasto por voz"} title="Dictar por voz" className="shrink-0 w-11 rounded-xl border border-[var(--border)] bg-[var(--surface2)] flex items-center justify-center" disabled={voiceBusyMv} onClick={()=>startVoice("mv")}>{micIcon}</button>}</div>
+  {mvConcept.trim()==="" && <p className="text-xs text-[var(--dim)] mt-1">Se guardará como «{mvConceptFallback}».</p>}
   {voiceBusyMv && <p className="text-xs text-[var(--dim)] mt-1">Escuchando… Diga, por ejemplo, «gasté 320 en el súper».</p>}
   {voiceErrorMv && <p className="text-xs text-[var(--red)] mt-1">{voiceErrorMv}</p>}
   {voiceNoticeMv && <p className="text-xs text-[var(--green)] mt-1">{voiceNoticeMv}</p>}
   {appliedRuleMv && <p className="text-xs text-[var(--dim)] mt-1">Regla aplicada: «{appliedRuleMv.keyword}» → {appliedRuleMv.categoryName}. Puede cambiarla en el paso 2.</p>}</div>
+  {ocrDetailMv && <OcrDetail detail={ocrDetailMv} items={mvEditedItems ?? undefined} onRemoveItem={removeMvItem} onCorrectItemAmount={correctMvItemAmount} />}
   <div><Label htmlFor="mv-account">{mvType==="income"?"¿A qué cuenta entra?":mvType==="transfer"?"¿De qué cuenta sale?":"¿De dónde se descuenta?"}</Label><select id="mv-account" aria-label="Cuenta del movimiento" className={inputCls} value={mvAccount} onChange={e=>{setMvAccount(e.target.value); setMvAccountError(""); setMvCurrency("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
   {mvShowCurrency && <div><Label htmlFor="mv-currency">Moneda del movimiento</Label><select id="mv-currency" aria-label="Moneda del movimiento" className={inputCls} value={mvCurrencyEffective} onChange={e=>setMvCurrency(e.target.value)}>{CURRENCIES.map(c=><option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</select>{mvFxLabel && <p className="text-sm font-bold mt-1">{mvFxLabel}</p>}{mvRateNotice && <p className="text-xs text-[var(--dim)] mt-1">{mvRateNotice}</p>}</div>}
   {mvAccountError && <p className="text-sm text-[var(--red)]">{mvAccountError}</p>}
@@ -2931,14 +2973,13 @@ export function App(){
     <Label htmlFor="mv-receipt">Foto del comprobante (opcional)</Label>
     <input id="mv-receipt" aria-label="Adjuntar foto del comprobante" type="file" accept="image/*" className="w-full text-sm" onChange={e=>{ void pickReceipt(e.target.files?.[0], setReceipt); }} />
     <p className="text-xs text-[var(--dim)] mt-1">Se guarda como comprobante.</p>
-    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
+    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
     {receipt && (mvType==="expense"||mvType==="debt_payment") && <div className="mt-2">
       <button type="button" aria-label="Leer el comprobante y llenar el formulario" className={btnPrimary+" w-full"} disabled={ocrBusyMv} onClick={()=>void runOcr("mv")}>{ocrBusyMv?"Leyendo el comprobante…":"Leer el comprobante"}</button>
       {ocrProgressMv && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressMv}</p>}
       {ocrErrorMv && <p className="text-xs text-[var(--red)] mt-1">{ocrErrorMv}</p>}
       {ocrErrDetailMv && <p className="text-xs text-[var(--dim)] mt-1">Detalle: {ocrErrDetailMv}</p>}
       {ocrNoticeMv && <p className="text-xs text-[var(--green)] mt-1">{ocrNoticeMv}</p>}
-      {ocrDetailMv && <OcrDetail detail={ocrDetailMv} />}
       <p className="text-xs text-[var(--dim)] mt-1">La lectura se hace en su dispositivo, sin costo.</p>
     </div>}
   </div>
@@ -2961,7 +3002,7 @@ export function App(){
   {Number(mvAmount)>=hh.approvalThreshold && mvVis==="shared" && mvType==="expense" && <Help>Supera el umbral de {money(hh.approvalThreshold)}: requiere un Acuerdo.</Help>}
   {mvSplit && !mvSplitValid && <p className="text-sm text-[var(--red)]">{mvSplitDupCat ? "No repita la misma categoría en la división." : mvSplitLines.some(l=>l.categoryId==="" || !(Number(l.amount)>0)) ? "Cada parte necesita categoría e importe mayor que cero." : `Las partes deben sumar ${money(Number(mvAmount)||0)}: ${mvSplitDiff>0 ? `faltan ${money(mvSplitDiff)}` : `sobran ${money(-mvSplitDiff)}`}.`}</p>}
   {saveMv.error && <p className="text-sm text-[var(--red)]">{String(saveMv.error)}</p>}
-  <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setMvStep(2); scrollFormTop("mv-form");}}>Atrás</button><button className={btnPrimary+" flex-1"} disabled={saveMv.isPending || !mvAmount || !mvConcept || (mvSplit && !mvSplitValid)}>{saveMv.isPending?"Guardando…":editingMv?"Guardar cambios":"Finalizar"}</button></div>
+  <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setMvStep(2); scrollFormTop("mv-form");}}>Atrás</button><button className={btnPrimary+" flex-1"} disabled={saveMv.isPending || !mvAmount || (mvSplit && !mvSplitValid)}>{saveMv.isPending?"Guardando…":editingMv?"Guardar cambios":"Finalizar"}</button></div>
   {editingMv && <button type="button" className={btnGhost+" w-full"} onClick={()=>{setEditingMv(null);setEditingSplitGroup(null);setMvStep(1);}}>Cancelar edición</button>}
   {data.accounts.length===0 && <Help>Si no tiene cuentas, los movimientos se descuentan de Efectivo.</Help>}
   </>}
