@@ -550,6 +550,14 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   });
   const d = q.data;
   const s = d?.summary;
+  // Desplegable según el plan (2026-12-06): sin plan el desplegable muestra
+  // solo las 4 vistas libres; con plan se suman ISR, DIOT y Biblioteca.
+  // El candado sigue en el servidor y dentro de cada vista; aquí solo se
+  // filtra la lista. Mientras el análisis carga (d indefinido), 4
+  // (fail-closed): nunca se muestran las 3 premium antes de que el
+  // servidor confirme el plan.
+  const FREE_VIEW_IDS: AnalysisView[] = ["resumen", "iva", "tendencias", "presupuestos"];
+  const visibleViews = VIEWS.filter((v) => FREE_VIEW_IDS.includes(v.id) || d?.isrPremium === true);
   const top3 = d ? d.byCategory.slice(0, 3) : [];
   const last3 = d ? d.series.slice(-3) : [];
   const maxSeries = d ? Math.max(1, ...d.series.map((m) => Math.max(m.income, m.expense))) : 1;
@@ -682,7 +690,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
               aria-label="Elegir vista del análisis"
               className="absolute left-0 top-full mt-2 z-50 w-[min(288px,100%)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl"
             >
-              {VIEWS.map((v) => {
+              {visibleViews.map((v) => {
                 const active = view === v.id;
                 return (
                   <button
