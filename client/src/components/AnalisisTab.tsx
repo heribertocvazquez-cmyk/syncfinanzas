@@ -40,6 +40,10 @@ function fmtMonthShort(ym: string): string {
   const [y = 2026, m = 1] = ym.split("-").map(Number);
   return new Date(y, (m || 1) - 1, 1).toLocaleDateString("es-MX", { month: "short", year: "numeric" });
 }
+function fmtShortDate(iso: string): string {
+  const [y = 2026, m = 1, day = 1] = iso.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, day).toLocaleDateString("es-MX", { day: "numeric", month: "short" });
+}
 function shiftMonth(ym: string, delta: number): string {
   const [y = 2026, m = 1] = ym.split("-").map(Number);
   const d = new Date(y, (m || 1) - 1 + delta, 1);
@@ -125,6 +129,71 @@ function TaxPayableCard({ d }: { d: AnalysisData }) {
   );
 }
 
+// Tarjeta «Gastos deducibles» (2026-12-06, mejora #6 del pull de
+// 1,000): los gastos del mes marcados deducibles para ISR, con la
+// revisión según las reglas generales del SAT (art. 27, fr. III,
+// LISR) como lista de revisión, no como veredicto. Deducible (ISR)
+// NO es acreditable (IVA): la marca no cambia el IVA a pagar, el IVA
+// acreditable, los saldos ni los presupuestos. Solo en Resumen, nunca
+// en la vista IVA. Sin la columna, dice «Deducibles no disponibles».
+// Sin los campos (respuesta vieja), la tarjeta no se muestra: nunca
+// un «$NaN». Sin `deductibleReview` pero con los totales, muestra los
+// totales y «Revisión no disponible».
+function DeductibleCard({ d }: { d: AnalysisData }) {
+  const s = d.summary;
+  if (d.deductibleAvailable == null) return null;
+  if (!d.deductibleAvailable) {
+    return (
+      <div id="deducibles" className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">Gastos deducibles</p>
+        <p className="text-sm text-[var(--dim)] mt-1">Deducibles no disponibles: falta aplicar la migración en la base de datos (add-movements-deductible.sql).</p>
+      </div>
+    );
+  }
+  if (s.deductibleAmount == null || s.deductibleCount == null || s.nonDeductibleAmount == null || s.nonDeductibleCount == null || s.markedExpenseCount == null || s.unmarkedExpenseAmount == null) return null;
+  const review = d.deductibleReview;
+  const toReview = review ? review.items.filter((it) => it.reasons.length > 0) : [];
+  const okItems = review ? review.items.filter((it) => it.reasons.length === 0) : [];
+  const reasonLabel = (r: string) => (r === "sin_factura" ? "Sin factura" : "Efectivo mayor a $2,000");
+  return (
+    <div id="deducibles" className="rounded-xl border border-[var(--border)] p-3">
+      <p className="font-bold">Gastos deducibles</p>
+      <p className="text-xs text-[var(--dim)] mt-1">La marca es para ISR, no es IVA acreditable: no cambia el IVA a pagar, el IVA acreditable, los saldos ni los presupuestos.</p>
+      <p className="font-bold text-lg mt-2">Deducibles {money2(s.deductibleAmount)} <span className="text-sm font-normal text-[var(--dim)]">({s.deductibleCount} {s.deductibleCount === 1 ? "gasto" : "gastos"})</span></p>
+      {review && (
+        <p className="text-sm mt-1">
+          <span className="text-[var(--accent)] font-semibold">Cumplen {money2(review.okAmount)}</span> ({review.okCount} {review.okCount === 1 ? "gasto" : "gastos"}) ·{" "}
+          <span className="text-[var(--gold)] font-semibold">Por revisar {money2(review.reviewAmount)}</span> ({review.reviewCount} {review.reviewCount === 1 ? "gasto" : "gastos"})
+        </p>
+      )}
+      <p className="text-sm mt-1">No deducibles {money2(s.nonDeductibleAmount)} ({s.nonDeductibleCount} {s.nonDeductibleCount === 1 ? "gasto" : "gastos"})</p>
+      <p className="text-sm text-[var(--dim)] mt-1">{s.markedExpenseCount} de {s.totalExpenseCount} gastos con marca · {s.totalExpenseCount - s.markedExpenseCount} sin marca ({money2(s.unmarkedExpenseAmount)})</p>
+      {review ? (
+        <>
+          {toReview.length === 0 ? (
+            <p className="text-sm mt-2">Sin gastos por revisar este mes.</p>
+          ) : (
+            <ul className="mt-2 space-y-2">
+              {toReview.map((it) => (
+                <li key={it.movementId} className="text-sm">
+                  <span className="flex justify-between gap-2"><span className="font-semibold">{it.concept}</span><span>{money2(it.amount)}</span></span>
+                  <span className="text-xs text-[var(--dim)]">{fmtShortDate(it.date)} · {it.reasons.map(reasonLabel).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {okItems.length > 0 && (
+            <p className="text-sm text-[var(--dim)] mt-2">Cumplen: {okItems.map((it) => `${it.concept} ${money2(it.amount)}`).join(", ")}.</p>
+          )}
+        </>
+      ) : (
+        <p className="text-sm text-[var(--dim)] mt-2">Revisión no disponible.</p>
+      )}
+      <p className="text-xs text-[var(--dim)] mt-2">Recomendación según las reglas generales del SAT (art. 27 LISR): un gasto deducible necesita su CFDI y, si pasa de $2,000, pagarse por un medio rastreable. Depende de su régimen; no es asesoría fiscal y la decisión es suya o de su contador. Esto no es una declaración: solo suma los gastos marcados del mes.</p>
+    </div>
+  );
+}
+
 export function AnalisisTab({ householdId, onGoMovements }: { householdId: number; onGoMovements?: () => void }) {
   const [month, setMonth] = useState(todayMonth);
   const [view, setView] = useState<AnalysisView>("resumen");
@@ -164,6 +233,10 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
         break;
       case "movimientos":
         onGoMovements?.();
+        break;
+      case "deducibles":
+        setView("resumen");
+        window.setTimeout(() => { document.getElementById("deducibles")?.scrollIntoView?.(); }, 60);
         break;
       case "tendencias":
         setView("tendencias");
@@ -293,6 +366,8 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
               {s.taxPayable != null && <p className="text-sm font-semibold mt-1">{s.taxPayable >= 0 ? `IVA a pagar: ${money2(s.taxPayable)}` : `Saldo a favor: ${money2(-s.taxPayable)}`}</p>}
             </div>
           )}
+
+          <DeductibleCard d={d} />
 
           <div className="rounded-xl border border-[var(--border)] p-3">
             <p className="font-bold">Por categoría</p>

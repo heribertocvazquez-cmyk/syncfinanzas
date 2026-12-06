@@ -49,6 +49,10 @@ export interface SavedMovement {
   // moneda del hogar; nulos cuando no se registró. Solo en gastos.
   taxRate: number | null;
   taxAmount: number | null;
+  // Marca deducible (add-movements-deductible.sql, mejora #6): true =
+  // deducible, false = marcado como no deducible, null = sin marca.
+  // Solo en gastos simples.
+  isDeductible: boolean | null;
 }
 
 export type MovementChange =
@@ -415,6 +419,11 @@ export function applyMovementChange(
         date: today,
         visibility: change.previous.visibility,
         profileId: change.previous.profileId,
+        taxRate: null,
+        taxAmount: null,
+        // Una reversión nunca lleva marca deducible (la marca es del
+        // gasto original, no de su reversión).
+        isDeductible: null,
         receiptUrl: null,
         reversalOfId: change.previous.id,
         isReversed: false,
@@ -505,6 +514,9 @@ export function applyMovementChange(
         exchangeRate: added.exchangeRate,
         exchangeRateDate: added.exchangeRateDate,
         transferToAmount: added.transferToAmount,
+        taxRate: added.taxRate,
+        taxAmount: added.taxAmount,
+        isDeductible: added.isDeductible,
         date: added.date,
         visibility: added.visibility,
         profileId: added.profileId,

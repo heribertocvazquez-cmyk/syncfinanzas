@@ -377,6 +377,38 @@ async function taxColumnsExist(db: Ctx["db"], householdId: number): Promise<bool
     return true;
   } catch { return false; }
 }
+// ---- Marca deducible de un gasto (supabase/add-movements-deductible.sql,
+// mejora #6 del pull de 1,000, 2026-12-06) ----
+// movements.is_deductible (TRUE = deducible, FALSE = marcado como no
+// deducible, NULL = sin marca). Solo en gastos: la validación vive en
+// saveMovement. Mismo patrón que el IVA: la columna NO está en el esquema
+// Drizzle, acceso por SQL directo con listas explícitas, tolerante — sin
+// el SQL, las lecturas devuelven vacío y las escrituras false, y el
+// análisis muestra «Deducibles no disponibles» en vez de romperse.
+async function readMovementDeductible(db: Ctx["db"], householdId: number): Promise<Map<number, boolean | null>> {
+  const out = new Map<number, boolean | null>();
+  try {
+    const res = (await db.execute(sql`SELECT id, is_deductible FROM movements WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number; is_deductible: boolean | null }[] } | { id: number; is_deductible: boolean | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const r of rows) out.set(r.id, r.is_deductible);
+  } catch { /* columna aún no creada */ }
+  return out;
+}
+async function writeMovementDeductible(db: Ctx["db"], movementId: number, value: boolean | null): Promise<boolean> {
+  try {
+    await db.execute(sql`UPDATE movements SET is_deductible = ${value} WHERE id = ${movementId}`);
+    return true;
+  } catch { return false; }
+}
+// ¿Existe la columna de la marca deducible? Una sola sonda: si la
+// consulta falla, el SQL aún no se corrió y la tarjeta muestra
+// «Deducibles no disponibles» en vez de romperse.
+async function deductibleColumnsExist(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT is_deductible FROM movements WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
 // IVA de un importe con tasa, redondeado a centavos: el IVA es la parte
 // del total que corresponde a la tasa (total − total/(1+tasa/100)).
 // Ejemplo: $1,000.00 al 16% → subtotal $862.07, IVA $137.93.
@@ -519,7 +551,7 @@ function rowsOfSql<T>(res: unknown): T[] {
 }
 // Filas de las consultas agrupadas de getFinancialAnalysis: los importes
 // llegan como número (double precision) y los conteos como número.
-type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number; tax_collected: number; collected_with_tax_count: number; collected_with_tax_amount: number; collected_without_tax_count: number; collected_without_tax_amount: number; total_income_count: number };
+type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number; tax_collected: number; collected_with_tax_count: number; collected_with_tax_amount: number; collected_without_tax_count: number; collected_without_tax_amount: number; total_income_count: number; deductible_amount: number; deductible_count: number; marked_expense_count: number; unmarked_expense_amount: number };
 type AnalysisCategoryRow = { category_id: number | null; expense: number; tax: number };
 type AnalysisTaxRateRow = { tax_rate: number | null; amount: number; tax: number; count: number };
 type AnalysisSeriesRow = { month: string; income: number; expense: number; tax: number };
@@ -2051,7 +2083,7 @@ const tandaViewSchema = z.object({ id: z.number(), householdId: z.number(), isAd
 // Esquema de una fila de movimiento (lo comparten getOverview y
 // listMovements): un movimiento es siempre el mismo objeto, venga del
 // mes visible o de una página del historial.
-const movementRowSchema = z.object({ id: z.number(), type: z.string(), amount: z.number(), concept: z.string(), accountId: z.number().nullable(), toAccountId: z.number().nullable(), categoryId: z.number().nullable(), subcategory: z.string().nullable(), budgetId: z.number().nullable(), splitGroupId: z.string().nullable(), originalAmount: z.number().nullable(), originalCurrency: z.string().nullable(), exchangeRate: z.number().nullable(), exchangeRateDate: z.string().nullable(), transferToAmount: z.number().nullable(), taxRate: z.number().nullable(), taxAmount: z.number().nullable(), date: z.string(), createdAt: z.string().nullable().optional(), visibility: z.string(), profileId: z.number().nullable(), receiptUrl: z.string().nullable(), reversalOfId: z.number().nullable(), isReversed: z.boolean(), mine: z.boolean() });
+const movementRowSchema = z.object({ id: z.number(), type: z.string(), amount: z.number(), concept: z.string(), accountId: z.number().nullable(), toAccountId: z.number().nullable(), categoryId: z.number().nullable(), subcategory: z.string().nullable(), budgetId: z.number().nullable(), splitGroupId: z.string().nullable(), originalAmount: z.number().nullable(), originalCurrency: z.string().nullable(), exchangeRate: z.number().nullable(), exchangeRateDate: z.string().nullable(), transferToAmount: z.number().nullable(), taxRate: z.number().nullable(), taxAmount: z.number().nullable(), isDeductible: z.boolean().nullable(), date: z.string(), createdAt: z.string().nullable().optional(), visibility: z.string(), profileId: z.number().nullable(), receiptUrl: z.string().nullable(), reversalOfId: z.number().nullable(), isReversed: z.boolean(), mine: z.boolean() });
 type MovementRow = z.infer<typeof movementRowSchema>;
 
 // Normalización de concepto: la MISMA que el cliente (smart.ts normText
@@ -2086,8 +2118,8 @@ async function signedUrls(ctx: Ctx, keys: (string | null | undefined)[]): Promis
 // resuelta (o null). `urls` debe venir de signedUrls sobre las mismas
 // filas, en el mismo orden. `mine` marca si el perfil del movimiento es
 // del usuario que consulta (lo usa el cliente para el filtro por perfil).
-function toMovementRows(rows: (typeof schema.movements.$inferSelect)[], urls: (string | null)[], reversedIds: Set<number>, myProfileIds: Set<number>, budgetIds?: Map<number, number>, splitGroups?: Map<number, string>, fx?: Map<number, MovementFx>, tax?: Map<number, MovementTax>): MovementRow[] {
-  return rows.map((m, i) => ({ id: m.id, type: m.type, amount: m.amount, concept: m.concept, accountId: m.accountId ?? null, toAccountId: m.toAccountId ?? null, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null, budgetId: budgetIds?.get(m.id) ?? null, splitGroupId: splitGroups?.get(m.id) ?? null, originalAmount: fx?.get(m.id)?.originalAmount ?? null, originalCurrency: fx?.get(m.id)?.originalCurrency ?? null, exchangeRate: fx?.get(m.id)?.exchangeRate ?? null, exchangeRateDate: fx?.get(m.id)?.exchangeRateDate ?? null, transferToAmount: fx?.get(m.id)?.transferToAmount ?? null, taxRate: tax?.get(m.id)?.taxRate ?? null, taxAmount: tax?.get(m.id)?.taxAmount ?? null, date: m.date, createdAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : (m.createdAt != null ? String(m.createdAt) : null), visibility: m.visibility, profileId: m.profileId ?? null, receiptUrl: urls[i] ?? null, reversalOfId: m.reversalOfId ?? null, isReversed: reversedIds.has(m.id), mine: m.profileId != null && myProfileIds.has(m.profileId) }));
+function toMovementRows(rows: (typeof schema.movements.$inferSelect)[], urls: (string | null)[], reversedIds: Set<number>, myProfileIds: Set<number>, budgetIds?: Map<number, number>, splitGroups?: Map<number, string>, fx?: Map<number, MovementFx>, tax?: Map<number, MovementTax>, ded?: Map<number, boolean | null>): MovementRow[] {
+  return rows.map((m, i) => ({ id: m.id, type: m.type, amount: m.amount, concept: m.concept, accountId: m.accountId ?? null, toAccountId: m.toAccountId ?? null, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null, budgetId: budgetIds?.get(m.id) ?? null, splitGroupId: splitGroups?.get(m.id) ?? null, originalAmount: fx?.get(m.id)?.originalAmount ?? null, originalCurrency: fx?.get(m.id)?.originalCurrency ?? null, exchangeRate: fx?.get(m.id)?.exchangeRate ?? null, exchangeRateDate: fx?.get(m.id)?.exchangeRateDate ?? null, transferToAmount: fx?.get(m.id)?.transferToAmount ?? null, taxRate: tax?.get(m.id)?.taxRate ?? null, taxAmount: tax?.get(m.id)?.taxAmount ?? null, isDeductible: ded?.get(m.id) ?? null, date: m.date, createdAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : (m.createdAt != null ? String(m.createdAt) : null), visibility: m.visibility, profileId: m.profileId ?? null, receiptUrl: urls[i] ?? null, reversalOfId: m.reversalOfId ?? null, isReversed: reversedIds.has(m.id), mine: m.profileId != null && myProfileIds.has(m.profileId) }));
 }
 
 // ---- Vista de una tanda (la misma que getOverview arma por hogar) ----
@@ -3032,6 +3064,9 @@ export const Actions = {
       // sin tocar la consulta combinada de conversión/presupuesto/grupo
       // (que seguiría funcionando como hoy).
       const mvTax = movsR.length > 0 ? await readMovementTax(db, hid) : new Map<number, MovementTax>();
+      // Marca deducible (add-movements-deductible.sql, mejora #6):
+      // lectura aparte, tolerante, igual que el IVA.
+      const mvDed = movsR.length > 0 ? await readMovementDeductible(db, hid) : new Map<number, boolean | null>();
       const fundFx = fundMovsR.length > 0 ? await readFundMovementFx(db, hid) : new Map<number, number>();
       const storedRates = await listStoredRates(db);
       // Latencia (punto 3): qué invitaciones tienen enlace se resuelve
@@ -3302,7 +3337,7 @@ export const Actions = {
       const scopedTargets = visibleMovs.filter(m=>targetIds.has(m.id) && !scopedIds.has(m.id));
       const scopedAll = [...scopedRows, ...scopedTargets].sort((a,b)=> b.date.localeCompare(a.date) || b.id-a.id);
       const scopedUrls = await signedUrls(ctx, scopedAll.map(m=>m.receiptBlobKey));
-      const movementsOut = toMovementRows(scopedAll, scopedUrls, reversedIds, myProfileIds, movementBudgetIds, movementSplitGroups, mvFx, mvTax);
+      const movementsOut = toMovementRows(scopedAll, scopedUrls, reversedIds, myProfileIds, movementBudgetIds, movementSplitGroups, mvFx, mvTax, mvDed);
       const totalMovements = visibleMovs.length;
       const monthsWithMovements = [...new Set(visibleMovs.map(m=>m.date.slice(0,7)))].sort().reverse();
       const cashCandidates = accountsR.filter(a=>a.type==="cash" || a.name.trim().toLowerCase()==="efectivo");
@@ -3536,8 +3571,9 @@ export const Actions = {
       const mvSplitGroupsList = await readMovementSplitGroups(db, hid);
       const mvFxList = await readMovementFx(db, hid);
       const mvTaxList = await readMovementTax(db, hid);
-      const rowsOut = toMovementRows(pageRows, urls.slice(0, pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList);
-      const linkedOut = toMovementRows(linkedRows, urls.slice(pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList);
+      const mvDedList = await readMovementDeductible(db, hid);
+      const rowsOut = toMovementRows(pageRows, urls.slice(0, pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList, mvDedList);
+      const linkedOut = toMovementRows(linkedRows, urls.slice(pageRows.length), reversedIds, myProfileIds, mvBudgetIdsList, mvSplitGroupsList, mvFxList, mvTaxList, mvDedList);
       return { rows: rowsOut, linked: linkedOut, nextCursor, total, incomeTotal, expenseTotal };
     },
   }),
@@ -3567,6 +3603,11 @@ export const Actions = {
       currency: z.string(),
       householdName: z.string(),
       taxAvailable: z.boolean(),
+      deductibleAvailable: z.boolean(),
+      deductibleReview: z.object({
+        okAmount: z.number(), okCount: z.number(), reviewAmount: z.number(), reviewCount: z.number(),
+        items: z.array(z.object({ movementId: z.number(), concept: z.string(), amount: z.number(), date: z.string(), hasInvoice: z.boolean(), isCash: z.boolean(), cashCheckSkipped: z.boolean(), reasons: z.array(z.enum(["sin_factura", "efectivo_mayor_2000"])) })),
+      }).optional(),
       invoicesAvailable: z.boolean(),
       balances: z.object({
         accounts: z.array(z.object({ name: z.string(), balance: z.number() })),
@@ -3584,7 +3625,7 @@ export const Actions = {
           linkedConcept: z.string().nullable(), linkedPrivate: z.boolean(),
         })),
       }),
-      summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number(), taxCollected: z.number(), collectedWithTaxCount: z.number(), collectedWithTaxAmount: z.number(), collectedWithoutTaxCount: z.number(), collectedWithoutTaxAmount: z.number(), totalIncomeCount: z.number(), taxPayable: z.number() }),
+      summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number(), taxCollected: z.number(), collectedWithTaxCount: z.number(), collectedWithTaxAmount: z.number(), collectedWithoutTaxCount: z.number(), collectedWithoutTaxAmount: z.number(), totalIncomeCount: z.number(), taxPayable: z.number(), deductibleAmount: z.number(), deductibleCount: z.number(), nonDeductibleAmount: z.number(), nonDeductibleCount: z.number(), markedExpenseCount: z.number(), unmarkedExpenseAmount: z.number() }),
       byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number(), invoiceTax: z.number() })),
       taxByRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), tax: z.number(), count: z.number() })),
       taxCollectedByRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), tax: z.number(), count: z.number() })),
@@ -3661,9 +3702,27 @@ export const Actions = {
         ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NULL THEN amount ELSE 0 END), 0)`
         : sql`COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0)`;
       const totalIncomeCountSql = sql`COALESCE(SUM(CASE WHEN type = 'income' THEN 1 ELSE 0 END), 0)`;
+      // Marca deducible (mejora #6): mismas puertas que el IVA — sin
+      // la columna, ningún importe entra en los deducibles y todo gasto
+      // queda «sin marca». El no deducible es el gasto menos el
+      // deducible, para que cuadre exacto; el importe sin marca no se
+      // deriva de los demás campos, así que se suma aparte.
+      const deductibleAvailable = await deductibleColumnsExist(db, hid);
+      const deductibleSumSql = deductibleAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND is_deductible IS TRUE THEN amount ELSE 0 END), 0)`
+        : sql`0`;
+      const deductibleCountSql = deductibleAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND is_deductible IS TRUE THEN 1 ELSE 0 END), 0)`
+        : sql`0`;
+      const markedExpenseCountSql = deductibleAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND is_deductible IS NOT NULL THEN 1 ELSE 0 END), 0)`
+        : sql`0`;
+      const unmarkedExpenseAmountSql = deductibleAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND is_deductible IS NULL THEN amount ELSE 0 END), 0)`
+        : sql`0`;
       // Resumen del mes (una consulta agrupada).
-      const monthRows = rowsOfSql<AnalysisMonthRow>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0) AS expense_count, ${taxSumSql} AS tax, ${withTaxCountSql} AS with_tax_count, ${withTaxAmountSql} AS with_tax_amount, ${withoutTaxCountSql} AS without_tax_count, ${withoutTaxAmountSql} AS without_tax_amount, ${collectedSumSql} AS tax_collected, ${collectedWithTaxCountSql} AS collected_with_tax_count, ${collectedWithTaxAmountSql} AS collected_with_tax_amount, ${collectedWithoutTaxCountSql} AS collected_without_tax_count, ${collectedWithoutTaxAmountSql} AS collected_without_tax_amount, ${totalIncomeCountSql} AS total_income_count FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
-      const mRow: AnalysisMonthRow = monthRows[0] ?? { income: 0, expense: 0, expense_count: 0, tax: 0, with_tax_count: 0, with_tax_amount: 0, without_tax_count: 0, without_tax_amount: 0, tax_collected: 0, collected_with_tax_count: 0, collected_with_tax_amount: 0, collected_without_tax_count: 0, collected_without_tax_amount: 0, total_income_count: 0 };
+      const monthRows = rowsOfSql<AnalysisMonthRow>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0) AS expense_count, ${taxSumSql} AS tax, ${withTaxCountSql} AS with_tax_count, ${withTaxAmountSql} AS with_tax_amount, ${withoutTaxCountSql} AS without_tax_count, ${withoutTaxAmountSql} AS without_tax_amount, ${collectedSumSql} AS tax_collected, ${collectedWithTaxCountSql} AS collected_with_tax_count, ${collectedWithTaxAmountSql} AS collected_with_tax_amount, ${collectedWithoutTaxCountSql} AS collected_without_tax_count, ${collectedWithoutTaxAmountSql} AS collected_without_tax_amount, ${totalIncomeCountSql} AS total_income_count, ${deductibleSumSql} AS deductible_amount, ${deductibleCountSql} AS deductible_count, ${markedExpenseCountSql} AS marked_expense_count, ${unmarkedExpenseAmountSql} AS unmarked_expense_amount FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
+      const mRow: AnalysisMonthRow = monthRows[0] ?? { income: 0, expense: 0, expense_count: 0, tax: 0, with_tax_count: 0, with_tax_amount: 0, without_tax_count: 0, without_tax_amount: 0, tax_collected: 0, collected_with_tax_count: 0, collected_with_tax_amount: 0, collected_without_tax_count: 0, collected_without_tax_amount: 0, total_income_count: 0, deductible_amount: 0, deductible_count: 0, marked_expense_count: 0, unmarked_expense_amount: 0 };
       const monthIncomeSql = r2n(mRow.income);
       const monthExpenseSql = r2n(mRow.expense);
       const withTaxCount = Math.round(r2n(mRow.with_tax_count));
@@ -3677,6 +3736,15 @@ export const Actions = {
       const collectedWithoutTaxCount = Math.round(r2n(mRow.collected_without_tax_count));
       const collectedWithoutTaxAmount = round2(r2n(mRow.collected_without_tax_amount));
       const totalIncomeCount = Math.round(r2n(mRow.total_income_count));
+      // Marca deducible (mejora #6): el no deducible es el gasto menos
+      // el deducible, para que cuadre exacto; sin la columna, todo en
+      // ceros y la tarjeta dice «Deducibles no disponibles».
+      const deductibleAmount = deductibleAvailable ? round2(r2n(mRow.deductible_amount)) : 0;
+      const deductibleCount = deductibleAvailable ? Math.round(r2n(mRow.deductible_count)) : 0;
+      const markedExpenseCount = deductibleAvailable ? Math.round(r2n(mRow.marked_expense_count)) : 0;
+      const unmarkedExpenseAmount = deductibleAvailable ? round2(r2n(mRow.unmarked_expense_amount)) : 0;
+      const nonDeductibleAmount = deductibleAvailable ? round2(monthExpenseSql - deductibleAmount) : 0;
+      const nonDeductibleCount = deductibleAvailable ? Math.round(r2n(mRow.expense_count)) - deductibleCount : 0;
       // IVA por categoría del mes (una consulta agrupada).
       const catRows = rowsOfSql<AnalysisCategoryRow>(await db.execute(sql`SELECT category_id, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY category_id ORDER BY tax DESC, expense DESC`));
       const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
@@ -3926,12 +3994,52 @@ export const Actions = {
           const monthIn = fundId == null || !visibleFundIds.has(fundId) ? 0 : round2(fundMovsR.filter((x) => x.fundId === fundId && x.date.startsWith(args.month) && x.type === "contribution" && x.note !== "Saldo inicial de la meta").reduce((s, x) => s + x.amount, 0));
           return { name: g.name, target: g.targetAmount, saved: round2(g.savedAmount), pct: g.targetAmount > 0 ? Math.round(g.savedAmount / g.targetAmount * 100) : 0, monthIn };
         });
+      // Revisión de deducibles según las reglas generales del SAT (mejora
+      // #6, art. 27, fr. III, LISR): lista de revisión, no veredicto.
+      // Solo los gastos marcados deducibles del mes, mismos filtros que
+      // el resumen. R1: ¿tiene su CFDI ligado? R2: ¿efectivo y monto
+      // mayor a $2,000.00? La R2 solo se evalúa en MXN (el tope de la
+      // ley es en pesos). Sin la columna, el bloque no viene.
+      type DeductibleReviewItem = { movementId: number; concept: string; amount: number; date: string; hasInvoice: boolean; isCash: boolean; cashCheckSkipped: boolean; reasons: ("sin_factura" | "efectivo_mayor_2000")[] };
+      let deductibleReview: { okAmount: number; okCount: number; reviewAmount: number; reviewCount: number; items: DeductibleReviewItem[] } | undefined;
+      if (deductibleAvailable) {
+        const dedMap = await readMovementDeductible(db, hid);
+        const dedMonthMovsR = await db.select().from(schema.movements).where(and(eq(schema.movements.householdId, hid), gte(schema.movements.date, monthStart), lt(schema.movements.date, monthEnd)));
+        const dedReversedIds = new Set(dedMonthMovsR.filter((mm) => mm.reversalOfId != null).map((mm) => mm.reversalOfId as number));
+        const dedCanSee = (mm: { visibility: string; profileId: number | null }): boolean => isAdmin || mm.visibility === "shared" || (mm.profileId != null && myProfileIds.has(mm.profileId));
+        const accountById = new Map(accountsR.map((a) => [a.id, a]));
+        const dedIsCash = (accountId: number | null): boolean => {
+          if (accountId == null) return false;
+          const a = accountById.get(accountId);
+          return a != null && (a.type === "cash" || a.name.trim().toLowerCase() === "efectivo");
+        };
+        const cashCheckSkipped = currency !== "MXN";
+        const items: DeductibleReviewItem[] = [];
+        let okAmount = 0, okCount = 0, reviewAmount = 0, reviewCount = 0;
+        for (const mm of dedMonthMovsR) {
+          if (mm.type !== "expense" || mm.reversalOfId != null || dedReversedIds.has(mm.id)) continue;
+          if (!dedCanSee(mm)) continue;
+          if (dedMap.get(mm.id) !== true) continue;
+          const hasInvoice = allLinkedMovementIds.has(mm.id);
+          const isCash = dedIsCash(mm.accountId ?? null);
+          const reasons: ("sin_factura" | "efectivo_mayor_2000")[] = [];
+          if (!hasInvoice) reasons.push("sin_factura");
+          if (!cashCheckSkipped && isCash && mm.amount > 2000) reasons.push("efectivo_mayor_2000");
+          items.push({ movementId: mm.id, concept: mm.concept, amount: round2(mm.amount), date: mm.date, hasInvoice, isCash, cashCheckSkipped, reasons });
+          if (reasons.length === 0) { okAmount = round2(okAmount + mm.amount); okCount++; }
+          else { reviewAmount = round2(reviewAmount + mm.amount); reviewCount++; }
+        }
+        items.sort((a, b) => a.date.localeCompare(b.date) || a.movementId - b.movementId);
+        deductibleReview = { okAmount, okCount, reviewAmount, reviewCount, items };
+      }
       return {
         ok: true as const,
         month: args.month,
         currency,
         householdName,
         taxAvailable,
+        deductibleAvailable,
+        deductibleReview,
         invoicesAvailable,
         balances: { accounts: accountsBal, funds: fundsBal, goals: goalsBal },
         invoices: {
@@ -3973,6 +4081,12 @@ export const Actions = {
           collectedWithoutTaxAmount,
           totalIncomeCount,
           taxPayable: round2(monthTaxCollected - invCreditable),
+          deductibleAmount,
+          deductibleCount,
+          nonDeductibleAmount,
+          nonDeductibleCount,
+          markedExpenseCount,
+          unmarkedExpenseAmount,
         },
         byCategory,
         taxByRate,
@@ -4438,9 +4552,9 @@ export const Actions = {
 
   saveMovement: defineAction({
     description: "Creates or updates a movement (income, expense, transfer, debt payment).",
-    request: z.object({ id: z.number().optional(), householdId: z.number(), type: z.enum(["income","expense","transfer","debt_payment"]), amount: z.number().positive().max(100_000_000), currency: z.enum(["MXN","USD","EUR"]).optional(), toAmount: z.number().positive().max(100_000_000).optional(), concept: z.string().min(1).max(200), accountId: z.number().nullable().optional(), toAccountId: z.number().nullable().optional(), categoryId: z.number().nullable().optional(), subcategory: z.string().max(60).optional(), budgetId: z.number().nullable().optional(), taxRate: z.number().nullable().optional(), taxAmount: z.number().nullable().optional(), splits: z.array(z.object({ categoryId: z.number(), amount: z.number().positive().max(100_000_000), budgetId: z.number().nullable().optional() })).min(2).max(20).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), visibility: vis, profileId: z.number().nullable().optional(), receipt: z.object({ dataBase64: z.string().max(16_000_000), mimeType: z.string() }).optional() }),
-    response: z.object({ ok: z.literal(true), id: z.number().optional(), savedBudgetAssignment: z.boolean(), savedConversion: z.boolean(), savedTax: z.boolean(), splitGroupId: z.string().nullable().optional(), ids: z.array(z.number()).optional() }),
-    async handler(ctx,args): Promise<{ ok: true; id?: number; savedBudgetAssignment: boolean; savedConversion: boolean; savedTax: boolean; splitGroupId?: string | null; ids?: number[] }>{ const db=ctx.db; let receiptBlobKey: string|null|undefined = undefined;
+    request: z.object({ id: z.number().optional(), householdId: z.number(), type: z.enum(["income","expense","transfer","debt_payment"]), amount: z.number().positive().max(100_000_000), currency: z.enum(["MXN","USD","EUR"]).optional(), toAmount: z.number().positive().max(100_000_000).optional(), concept: z.string().min(1).max(200), accountId: z.number().nullable().optional(), toAccountId: z.number().nullable().optional(), categoryId: z.number().nullable().optional(), subcategory: z.string().max(60).optional(), budgetId: z.number().nullable().optional(), taxRate: z.number().nullable().optional(), taxAmount: z.number().nullable().optional(), isDeductible: z.boolean().nullable().optional(), splits: z.array(z.object({ categoryId: z.number(), amount: z.number().positive().max(100_000_000), budgetId: z.number().nullable().optional() })).min(2).max(20).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), visibility: vis, profileId: z.number().nullable().optional(), receipt: z.object({ dataBase64: z.string().max(16_000_000), mimeType: z.string() }).optional() }),
+    response: z.object({ ok: z.literal(true), id: z.number().optional(), savedBudgetAssignment: z.boolean(), savedConversion: z.boolean(), savedTax: z.boolean(), savedDeductible: z.boolean(), splitGroupId: z.string().nullable().optional(), ids: z.array(z.number()).optional() }),
+    async handler(ctx,args): Promise<{ ok: true; id?: number; savedBudgetAssignment: boolean; savedConversion: boolean; savedTax: boolean; savedDeductible: boolean; splitGroupId?: string | null; ids?: number[] }>{ const db=ctx.db; let receiptBlobKey: string|null|undefined = undefined;
       if (args.receipt) { const okTypes=["image/jpeg","image/png","image/webp"]; if (!okTypes.includes(args.receipt.mimeType)) throw new Error("La foto del comprobante debe estar en formato JPG, PNG o WebP."); const key=`receipts/${args.householdId}/${Date.now()}-${Math.floor(Math.random()*1e9)}`; const bytes=Buffer.from(args.receipt.dataBase64,"base64"); await ctx.blobs.put(key, bytes, { contentType: args.receipt.mimeType }); receiptBlobKey=key; }
       // Permisos por hogar: toda referencia (cuenta, categoría, perfil) debe pertenecer al mismo
       // hogar del movimiento; una referencia de otro hogar se rechaza en el servidor.
@@ -4469,7 +4583,7 @@ export const Actions = {
           splitFx = { originalAmount: args.amount, originalCurrency: mvCurrency, exchangeRate: rate.rate, exchangeRateDate: rate.rateDate, transferToAmount: null };
         }
         const splitRes = await saveSplitMovement(ctx, { ...args, splits: args.splits }, receiptBlobKey ?? null, { movementCurrency: mvCurrency, householdCurrency: hhCurrency, fx: splitFx });
-        return { ...splitRes, savedTax: true };
+        return { ...splitRes, savedTax: true, savedDeductible: true };
       }
       if (args.id) { const r = await requireMovementVisible(ctx, db, args.id, args.householdId); if (r.reversalOfId != null) throw new Error("Una reversión no puede editarse; forma parte del registro de auditoría."); }
       // Asignación a un presupuesto (pregunta al meter el gasto): si el
@@ -4544,7 +4658,24 @@ export const Actions = {
         if (taxToStore == null) return true;
         return await writeMovementTax(db, movementId, taxToStore);
       };
-      const vals={householdId:args.householdId,type:args.type,amount:equivalent,concept:args.concept,accountId:args.accountId??null,toAccountId:args.toAccountId??null,categoryId:args.categoryId??null,subcategory:args.subcategory||null,date:args.date,visibility:args.visibility,profileId:args.profileId??null, ...(receiptBlobKey!==undefined?{receiptBlobKey}:{})}; if(args.id){ await db.update(schema.movements).set(vals).where(eq(schema.movements.id,args.id)); const savedAssignment = await storeAssignment(args.id); const savedConversion = fx ? await writeMovementFx(db, args.id, fx) : true; const savedTax = await storeTax(args.id); await logActivity(ctx, args.householdId, "Movimiento editado", `${args.concept} · $${args.amount}`); ctx.invalidateQueries(); return {ok:true as const,id:args.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax}; } const [r]=await db.insert(schema.movements).values(vals).returning({id:schema.movements.id}); const savedAssignment = r?.id ? await storeAssignment(r.id) : true; const savedConversion = r?.id && fx ? await writeMovementFx(db, r.id, fx) : true; const savedTax = r?.id ? await storeTax(r.id) : true; await logActivity(ctx, args.householdId, "Movimiento registrado", `${args.concept} · $${args.amount}`); if(r?.id) await checkMovementAlerts(ctx, { householdId: args.householdId, movementId: r.id, type: args.type, amount: equivalent, categoryId: args.categoryId ?? null, visibility: args.visibility, date: args.date }); ctx.invalidateQueries(); return {ok:true as const,id:r?.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax}; },
+      // Marca deducible (add-movements-deductible.sql, mejora #6): solo
+      // gastos simples; los divididos no llevan marca en v1 (las partes
+      // nacen sin marca) y las reversiones tampoco. La validación va
+      // ANTES de guardar, para no dejar el movimiento creado con una
+      // marca imposible.
+      // - Sin mandar nada (otros formularios): se conserva lo guardado.
+      // - Mandar null explícito al editar: se limpia la marca.
+      // - Mandar true/false: se guarda la marca.
+      let deductibleToStore: boolean | null | undefined = undefined;
+      if (args.isDeductible !== undefined) {
+        if (args.type !== "expense") throw new Error("La marca deducible solo aplica a gastos.");
+        deductibleToStore = args.isDeductible;
+      }
+      const storeDeductible = async (movementId: number): Promise<boolean> => {
+        if (deductibleToStore === undefined) return true;
+        return await writeMovementDeductible(db, movementId, deductibleToStore);
+      };
+      const vals={householdId:args.householdId,type:args.type,amount:equivalent,concept:args.concept,accountId:args.accountId??null,toAccountId:args.toAccountId??null,categoryId:args.categoryId??null,subcategory:args.subcategory||null,date:args.date,visibility:args.visibility,profileId:args.profileId??null, ...(receiptBlobKey!==undefined?{receiptBlobKey}:{})}; if(args.id){ await db.update(schema.movements).set(vals).where(eq(schema.movements.id,args.id)); const savedAssignment = await storeAssignment(args.id); const savedConversion = fx ? await writeMovementFx(db, args.id, fx) : true; const savedTax = await storeTax(args.id); const savedDeductible = await storeDeductible(args.id); await logActivity(ctx, args.householdId, "Movimiento editado", `${args.concept} · $${args.amount}`); ctx.invalidateQueries(); return {ok:true as const,id:args.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax,savedDeductible}; } const [r]=await db.insert(schema.movements).values(vals).returning({id:schema.movements.id}); const savedAssignment = r?.id ? await storeAssignment(r.id) : true; const savedConversion = r?.id && fx ? await writeMovementFx(db, r.id, fx) : true; const savedTax = r?.id ? await storeTax(r.id) : true; const savedDeductible = r?.id ? await storeDeductible(r.id) : true; await logActivity(ctx, args.householdId, "Movimiento registrado", `${args.concept} · $${args.amount}`); if(r?.id) await checkMovementAlerts(ctx, { householdId: args.householdId, movementId: r.id, type: args.type, amount: equivalent, categoryId: args.categoryId ?? null, visibility: args.visibility, date: args.date }); ctx.invalidateQueries(); return {ok:true as const,id:r?.id,savedBudgetAssignment:savedAssignment,savedConversion,savedTax,savedDeductible}; },
   }),
   deleteMovement: defineAction({ description: "Deletes a movement.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const rows=await db.select().from(schema.movements).where(eq(schema.movements.id,args.id)); const row=rows[0]; if(row) await requireMovementVisibleRow(ctx, db, row, ctx.householdId); if(row && row.reversalOfId!=null) throw new Error("Una reversión no puede eliminarse por separado; forma parte del registro de auditoría. Si elimina el movimiento original, su reversión se elimina junto con él."); if (row) { const gid = await readMovementSplitGroupId(db, row.id); if (gid) { const partIds = await readSplitGroupPartIds(db, gid, row.householdId); if (partIds.length > 0) { await db.delete(schema.movements).where(inArray(schema.movements.reversalOfId, partIds)); await db.delete(schema.movements).where(inArray(schema.movements.id, partIds)); await logActivity(ctx, row.householdId, "Gasto dividido eliminado", `${row.concept} · ${partIds.length} partes`); ctx.invalidateQueries(); return {ok:true}; } } } await db.delete(schema.movements).where(eq(schema.movements.reversalOfId,args.id)); await db.delete(schema.movements).where(eq(schema.movements.id,args.id)); if(row) await logActivity(ctx, row.householdId, "Movimiento eliminado", `${row.concept} · $${row.amount}`); ctx.invalidateQueries(); return {ok:true}; } }),
 

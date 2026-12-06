@@ -207,6 +207,33 @@ export async function buildMonthPdf(data: AnalysisData): Promise<Blob> {
     text("IVA no disponible", 10);
   }
 
+  // Deducibles (mejora #6): después de «IVA», antes de «Gastos por
+  // categoría». Sin la columna, «Deducibles no disponibles». Con la
+  // guarda de respuestas viejas (sin los campos, la sección no se
+  // agrega: el título va dentro de cada rama). La lista de por revisar
+  // es lo que el contador necesita ver; la nota final del PDF no cambia.
+  if (data.deductibleAvailable === false) {
+    section("Deducibles");
+    text("Deducibles no disponibles", 10);
+  } else if (s.deductibleAmount != null && s.nonDeductibleAmount != null) {
+    section("Deducibles");
+    const rev = data.deductibleReview;
+    const parts = [`Deducibles: ${fmtMoney(s.deductibleAmount)} (${s.deductibleCount} gastos)`];
+    if (rev) {
+      parts.push(`Cumplen: ${fmtMoney(rev.okAmount)} (${rev.okCount})`);
+      parts.push(`Por revisar: ${fmtMoney(rev.reviewAmount)} (${rev.reviewCount})`);
+    }
+    parts.push(`No deducibles: ${fmtMoney(s.nonDeductibleAmount)} (${s.nonDeductibleCount} gastos)`);
+    parts.push(`${s.markedExpenseCount} de ${s.totalExpenseCount} gastos con marca`);
+    text(parts.join(" · "), 10);
+    if (rev) {
+      for (const it of rev.items.filter((i) => i.reasons.length > 0)) {
+        text(`${it.concept} ${fmtMoney(it.amount)} — ${it.reasons.map((r) => (r === "sin_factura" ? "Sin factura" : "Efectivo mayor a $2,000")).join(" · ")}`, 10);
+      }
+    }
+    text("Recomendación según las reglas generales del SAT (art. 27 LISR): un gasto deducible necesita su CFDI y, si pasa de $2,000, pagarse por un medio rastreable. Depende de su régimen; no es asesoría fiscal y la decisión es suya o de su contador.", 9);
+  }
+
   section("Gastos por categoría");
   if (data.byCategory.length === 0) {
     text("Sin gastos en el mes.", 10);
@@ -341,6 +368,17 @@ export async function buildMonthXlsx(data: AnalysisData): Promise<Blob> {
   addMoneyRow("Te queda del mes", s.remaining);
   addMoneyRow("Gastos mes anterior", s.prevMonthExpense);
   if (data.taxAvailable) addMoneyRow("IVA mes anterior", s.prevMonthTax);
+  // Deducibles (mejora #6): 4 filas como NÚMEROS, con la guarda de
+  // respuestas viejas (sin los campos, no se agregan). Sin la columna
+  // no se agrega nada: la hoja no miente con ceros.
+  if (data.deductibleAvailable && s.deductibleAmount != null && s.nonDeductibleAmount != null) {
+    addMoneyRow("Gastos deducibles", s.deductibleAmount);
+    if (data.deductibleReview) {
+      addMoneyRow("Deducibles que cumplen", data.deductibleReview.okAmount);
+      addMoneyRow("Deducibles por revisar", data.deductibleReview.reviewAmount);
+    }
+    addMoneyRow("Gastos no deducibles", s.nonDeductibleAmount);
+  }
   wsR.addRow([]);
   wsR.addRow(["Nota", "Esto no es una declaración: solo suma los movimientos, el IVA y las facturas del mes."]);
   for (const r of moneyRows) {
@@ -489,6 +527,18 @@ export function buildSummaryText(data: AnalysisData): string {
     if (s.taxPayable != null) lines.push(s.taxPayable >= 0 ? `IVA a pagar: ${fmtMoney(s.taxPayable)}` : `Saldo a favor: ${fmtMoney(-s.taxPayable)}`);
   } else {
     lines.push("IVA pagado: no disponible");
+  }
+  // Deducibles (mejora #6): después de la línea de IVA a pagar. Con
+  // la guarda de respuestas viejas (sin los campos, no se agrega).
+  if (data.deductibleAvailable && s.deductibleAmount != null && s.nonDeductibleAmount != null) {
+    const rev = data.deductibleReview;
+    const parts = [`Deducibles: ${fmtMoney(s.deductibleAmount)}`];
+    if (rev) {
+      parts.push(`Cumplen: ${fmtMoney(rev.okAmount)}`);
+      parts.push(`Por revisar: ${fmtMoney(rev.reviewAmount)} (${rev.reviewCount} gastos)`);
+    }
+    parts.push(`No deducibles: ${fmtMoney(s.nonDeductibleAmount)}`);
+    lines.push(parts.join(" · "));
   }
   const top3 = [...data.byCategory].sort((a, b) => b.expense - a.expense).slice(0, 3);
   if (top3.length > 0) {

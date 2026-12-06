@@ -19,7 +19,8 @@ export type SuggestionTarget =
   | { kind: "iva-facturas" }
   | { kind: "categoria"; categoryId: number | null }
   | { kind: "movimientos" }
-  | { kind: "tendencias" };
+  | { kind: "tendencias" }
+  | { kind: "deducibles" };
 
 export interface AnalysisSuggestion {
   id: string;
@@ -36,6 +37,8 @@ export interface AnalysisSuggestion {
 export interface AnalysisForSuggestions {
   month: string;
   taxAvailable: boolean;
+  deductibleAvailable: boolean;
+  deductibleReview?: { okAmount: number; okCount: number; reviewAmount: number; reviewCount: number; items: { movementId: number; concept: string; amount: number; date: string; hasInvoice: boolean; isCash: boolean; cashCheckSkipped: boolean; reasons: ("sin_factura" | "efectivo_mayor_2000")[] }[] };
   invoicesAvailable: boolean;
   summary: {
     income: number;
@@ -49,6 +52,12 @@ export interface AnalysisForSuggestions {
     totalExpenseCount: number;
     prevMonthExpense: number;
     prevMonthTax: number;
+    deductibleAmount: number;
+    deductibleCount: number;
+    nonDeductibleAmount: number;
+    nonDeductibleCount: number;
+    markedExpenseCount: number;
+    unmarkedExpenseAmount: number;
   };
   byCategory: { categoryId: number | null; name: string; expense: number; tax: number; invoiceTax: number }[];
   prevByCategory?: { categoryId: number | null; name: string; expense: number; tax: number }[];
@@ -222,6 +231,45 @@ export function computeSuggestions(d: AnalysisForSuggestions): AnalysisSuggestio
       line: `Tiene ${money2(d.invoices.creditableVat)} de IVA acreditable este mes en ${n === 1 ? "1 factura" : `${n} facturas`}.`,
       actionLabel: "Ver las facturas",
       target: { kind: "iva-facturas" },
+    });
+  }
+
+  // Regla 9 (mejora #6): gastos del mes sin marca de deducible
+  // (importe sin marca ≥ $500.00). Última prioridad, modelo regla 6:
+  // sin la columna, todo el gasto quedaría «sin marca» y el aviso
+  // mentiría (el problema es la migración, no la marca), así que la
+  // puerta deductibleAvailable manda.
+  if (d.deductibleAvailable && d.summary.unmarkedExpenseAmount >= 500) {
+    const n = d.summary.totalExpenseCount - d.summary.markedExpenseCount;
+    out.push({
+      id: "gastos-sin-marca-deducible",
+      rule: 9,
+      title: n === 1 ? "1 gasto sin marca de deducible" : `${n} gastos sin marca de deducible`,
+      detail: `${money2(d.summary.unmarkedExpenseAmount)} en gastos sin marca de deducible.`,
+      line: n === 1
+        ? `1 gasto por ${money2(d.summary.unmarkedExpenseAmount)} no tiene marca de deducible.`
+        : `${n} gastos por ${money2(d.summary.unmarkedExpenseAmount)} no tienen marca de deducible.`,
+      actionLabel: "Ver en Movimientos",
+      target: { kind: "movimientos" },
+    });
+  }
+
+  // Regla 10 (mejora #6): gastos marcados deducibles que la revisión
+  // del SAT deja por revisar (sin CFDI o efectivo mayor a $2,000),
+  // con importe por revisar ≥ $500.00. Última prioridad, después de
+  // la regla 9.
+  if (d.deductibleAvailable && d.deductibleReview && d.deductibleReview.reviewAmount >= 500) {
+    const n = d.deductibleReview.reviewCount;
+    out.push({
+      id: "deducibles-por-revisar",
+      rule: 10,
+      title: n === 1 ? "1 gasto deducible por revisar" : `${n} gastos deducibles por revisar`,
+      detail: `${money2(d.deductibleReview.reviewAmount)} en gastos deducibles por revisar.`,
+      line: n === 1
+        ? `1 gasto deducible por ${money2(d.deductibleReview.reviewAmount)} tiene su CFDI o su pago por revisar.`
+        : `${n} gastos deducibles por ${money2(d.deductibleReview.reviewAmount)} tienen su CFDI o su pago por revisar.`,
+      actionLabel: "Ver la revisión",
+      target: { kind: "deducibles" },
     });
   }
 
