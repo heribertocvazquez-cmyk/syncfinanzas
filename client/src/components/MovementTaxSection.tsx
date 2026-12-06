@@ -1,7 +1,9 @@
-// Sección «IVA (opcional)» del formulario de gasto (2026-12-05).
-// Presentacional: recibe el importe y el IVA elegido y avisa cuando la
-// persona toca un chip. El importe total NUNCA cambia: el IVA es una
-// parte del total que usted pagó.
+// Sección «IVA (opcional)» del formulario de gasto e ingreso (2026-12-05;
+// mejora #3 del pull de 1,000: el ingreso lleva la misma sección que el
+// gasto, con el texto en «cobró»). Presentacional: recibe el importe y
+// el IVA elegido y avisa cuando la persona toca un chip. El importe
+// total NUNCA cambia: el IVA es una parte del total que usted pagó (o
+// cobró, en un ingreso).
 // - Sin IVA: sin tasa y sin importe (predeterminado).
 // - Tasa 16/8/0 sin importe leído: IVA = importe − importe/(1+tasa/100),
 //   en vivo, redondeado a centavos.
@@ -23,6 +25,7 @@ export function MovementTaxSection({
   taxAmount,
   readFromReceipt,
   onChange,
+  kind = "expense",
 }: {
   /** Importe del gasto en la moneda de la cuenta. */
   amount: number;
@@ -34,6 +37,8 @@ export function MovementTaxSection({
   readFromReceipt: boolean;
   /** (tasa, importe, leído del comprobante) tras tocar un chip. */
   onChange: (rate: number | null, taxAmount: number | null, readFromReceipt: boolean) => void;
+  /** «expense» (pagó) o «income» (cobró): solo cambia el texto. */
+  kind?: "expense" | "income";
 }) {
   const iva = taxAmount ?? (rate != null ? taxFromRate(amount, rate) : null);
   const subtotal = iva == null ? null : Math.round((amount - iva) * 100) / 100;
@@ -63,7 +68,7 @@ export function MovementTaxSection({
           {readFromReceipt && taxAmount != null && <span className="ml-1 font-bold text-[var(--accent)]">· Leído del comprobante</span>}
         </p>
       )}
-      <p className="mt-1 text-xs text-[var(--dim)]">El importe no cambia: el IVA es una parte del total que usted pagó.</p>
+      <p className="mt-1 text-xs text-[var(--dim)]">El importe no cambia: el IVA es una parte del total que usted {kind === "income" ? "cobró" : "pagó"}.</p>
     </div>
   );
 }

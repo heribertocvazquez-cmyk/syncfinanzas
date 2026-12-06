@@ -1169,7 +1169,7 @@ export function App(){
   // IVA en moneda del hogar para la proyección optimista: el importe leído
   // (moneda de la cuenta) se convierte en proporción al importe, como el
   // servidor; con solo tasa, se calcula sobre el equivalente.
-  const mvTaxEquivalent: number | null = mvType === "expense" && !mvSplit && (mvTaxRate != null || mvTaxAmount != null)
+  const mvTaxEquivalent: number | null = (mvType === "expense" || mvType === "income") && !mvSplit && (mvTaxRate != null || mvTaxAmount != null)
     ? (mvTaxAmount != null
       ? (mvRate && Number(mvAmount) > 0 ? Math.round((mvTaxAmount * (mvEquivalent ?? Number(mvAmount))) / Number(mvAmount) * 100) / 100 : mvTaxAmount)
       : taxFromRate(mvEquivalent ?? Number(mvAmount), mvTaxRate!))
@@ -1235,7 +1235,7 @@ export function App(){
     date: mvDate,
     visibility: mvVis,
     profileId: mvProfile ? Number(mvProfile) : (me ? me.id : null),
-    taxRate: mvType === "expense" && !mvSplit ? mvTaxRate : null,
+    taxRate: (mvType === "expense" || mvType === "income") && !mvSplit ? mvTaxRate : null,
     taxAmount: mvTaxEquivalent,
   });
   const saveMv=useMutation({mutationFn:async()=>{
@@ -1243,10 +1243,10 @@ export function App(){
       if(!mvSplitValid) throw new Error("Las partes deben sumar exactamente el total del gasto.");
       return await api.saveMovement({id:editingMv??undefined,householdId:data!.household!.id,type:"expense",amount:Number(mvAmount),currency:mvCurrencyEffective,concept:mvConcept,accountId:mvAccount?Number(mvAccount):null,categoryId:null,splits:mvSplitLines.map(l=>({categoryId:Number(l.categoryId),amount:Number(l.amount),budgetId:l.budgetId??undefined})),date:mvDate,visibility:mvVis,profileId:mvProfile?Number(mvProfile):(me?me.id:null),receipt:receipt?{dataBase64:receipt.dataBase64,mimeType:receipt.mimeType}:undefined});
     }
-    // IVA (2026-12-05): solo gastos simples. Al crear, solo se manda
+    // IVA (2026-12-05): solo gastos e ingresos simples. Al crear, solo se manda
     // cuando hay tasa; al editar se mandan los nulos explícitos para
     // borrar el IVA guardado si la persona eligió «Sin IVA».
-    const taxArgs = mvType === "expense" && !mvSplit
+    const taxArgs = (mvType === "expense" || mvType === "income") && !mvSplit
       ? (editingMv != null
         ? { taxRate: mvTaxRate, taxAmount: mvTaxAmount }
         : ((mvTaxRate != null || mvTaxAmount != null) ? { taxRate: mvTaxRate, ...(mvTaxAmount != null ? { taxAmount: mvTaxAmount } : {}) } : {}))
@@ -2793,7 +2793,7 @@ export function App(){
   {mvStep===1 && <>
   {mvRepeatError && <p className="text-sm text-[var(--red)]">{mvRepeatError}</p>}
   <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Tipo de movimiento">
-    {(["expense","income","transfer","debt_payment"] as const).map(t=><button type="button" key={t} aria-label={TYPE_LABEL[t]} disabled={editingSplitGroup!=null} onClick={()=>{setMvType(t);setMvCat("");setMvSub("");if(t!=="expense"){setMvSplit(false);setMvSplitLines([]);}}} className={`rounded-full py-2 text-[12px] font-bold ${mvType===t?"bg-[var(--accent)] text-[var(--accent-text)]":"border border-[var(--border)]"} disabled:opacity-50`}>{TYPE_LABEL[t]}</button>)}
+    {(["expense","income","transfer","debt_payment"] as const).map(t=><button type="button" key={t} aria-label={TYPE_LABEL[t]} disabled={editingSplitGroup!=null} onClick={()=>{setMvType(t);setMvCat("");setMvSub("");setMvTaxRate(null);setMvTaxAmount(null);setMvTaxFromReceipt(false);if(t!=="expense"){setMvSplit(false);setMvSplitLines([]);}}} className={`rounded-full py-2 text-[12px] font-bold ${mvType===t?"bg-[var(--accent)] text-[var(--accent-text)]":"border border-[var(--border)]"} disabled:opacity-50`}>{TYPE_LABEL[t]}</button>)}
   </div>
   {(mvType==="expense"||mvType==="debt_payment") && <div className="border border-dashed border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
     <p className="text-sm font-bold">¿Tiene el comprobante?</p>
@@ -2809,7 +2809,7 @@ export function App(){
     </div>}
   </div>}
   <div><Label htmlFor="mv-amount">Importe ($)</Label><input id="mv-amount" aria-label="Importe del movimiento" type="number" min="0.01" step="0.01" required className={inputCls+" text-xl font-bold py-2"} value={mvAmount} onChange={e=>setMvAmount(e.target.value)} /></div>
-  {mvType==="expense" && !mvSplit && <MovementTaxSection amount={Number(mvAmount) || 0} rate={mvTaxRate} taxAmount={mvTaxAmount} readFromReceipt={mvTaxFromReceipt} onChange={(rate, amount, fromReceipt)=>{ setMvTaxRate(rate); setMvTaxAmount(amount); setMvTaxFromReceipt(fromReceipt); }} />}
+  {(mvType==="expense"||mvType==="income") && !mvSplit && <MovementTaxSection amount={Number(mvAmount) || 0} rate={mvTaxRate} taxAmount={mvTaxAmount} readFromReceipt={mvTaxFromReceipt} onChange={(rate, amount, fromReceipt)=>{ setMvTaxRate(rate); setMvTaxAmount(amount); setMvTaxFromReceipt(fromReceipt); }} kind={mvType==="income" ? "income" : "expense"} />}
   <button type="button" className={btnPrimary+" w-full"} disabled={!mvAmount} onClick={()=>{setMvStep(2); scrollFormTop("mv-form");}}>Siguiente</button>
   </>}
   {mvStep===2 && <>
@@ -3344,8 +3344,8 @@ export function App(){
                 {(() => { const n = movementRateNotice(m.originalCurrency ?? "", hhCur, m.exchangeRate, m.exchangeRateDate); return n ? <p className="text-[11px] text-[var(--dim)]">{n}</p> : null; })()}
                 {m.isReversed && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}
                 {!!m.reversalOfId && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-[var(--surface2)]">REVERSIÓN</span> <span className="text-xs text-[var(--dim)]">Anula «{reversalConceptById.get(m.reversalOfId)||""}».</span></p>}
-                </div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${m.type==="income"?"text-[var(--green)]":""} ${annulled?"line-through":""}`}>{m.type==="income"?"+":"−"}{fxLabel(m.originalAmount, m.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</p>{m.type==="expense" && m.taxAmount != null && <p className="text-xs text-[var(--dim)]">IVA {money2(m.taxAmount)}{m.taxRate != null ? ` (${m.taxRate}%)` : ""}</p>}{m.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={m.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(m.receiptUrl)}>Ver comprobante</button></span>}
-                {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate(m.type==="expense"?(m.taxRate ?? null):null);setMvTaxAmount(m.type==="expense"&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button><button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
+                </div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${m.type==="income"?"text-[var(--green)]":""} ${annulled?"line-through":""}`}>{m.type==="income"?"+":"−"}{fxLabel(m.originalAmount, m.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</p>{(m.type==="expense"||m.type==="income") && m.taxAmount != null && <p className="text-xs text-[var(--dim)]">{m.type==="income"?"IVA cobrado":"IVA"} {money2(m.taxAmount)}{m.taxRate != null ? ` (${m.taxRate}%)` : ""}</p>}{m.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={m.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(m.receiptUrl)}>Ver comprobante</button></span>}
+                {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate((m.type==="expense"||m.type==="income")?(m.taxRate ?? null):null);setMvTaxAmount((m.type==="expense"||m.type==="income")&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button><button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
                 </div></div>
                 {confirmReverseId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>? Ambos quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${m.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(m.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}
                 {confirmDeleteMvId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este movimiento?</p><p className="text-xs text-[var(--dim)] mt-1">«{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${m.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(m.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}

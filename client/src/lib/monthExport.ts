@@ -196,6 +196,13 @@ export async function buildMonthPdf(data: AnalysisData): Promise<Blob> {
       const iv = data.invoices;
       text(`Facturas: ${iv.count} · IVA trasladado ${fmtMoney(iv.transferredVat)} · IVA retenido ${fmtMoney(iv.withheldVat)} · IVA acreditable ${fmtMoney(iv.creditableVat)} · IEPS ${fmtMoney(iv.ieps)} · Gastos con IVA sin factura ligada: ${fmtMoney(iv.expensesWithoutInvoiceVat)}`, 10);
     }
+    // IVA a pagar (mejora #3): cobrado − acreditable (solo facturas
+    // recibidas). El guion es ASCII: jsPDF usa WinAnsi y el menos
+    // tipográfico no es seguro. La guarda existe por las respuestas
+    // viejas sin estos campos (la suite de la mejora #2 las usa).
+    if (s.taxCollected != null && s.taxPayable != null) {
+      text(s.taxPayable >= 0 ? `IVA a pagar: ${fmtMoney(s.taxPayable)} (cobrado ${fmtMoney(s.taxCollected)} - acreditable ${fmtMoney(data.invoices.creditableVat)})` : `Saldo a favor: ${fmtMoney(-s.taxPayable)} (cobrado ${fmtMoney(s.taxCollected)} - acreditable ${fmtMoney(data.invoices.creditableVat)})`, 10);
+    }
   } else {
     text("IVA no disponible", 10);
   }
@@ -362,6 +369,19 @@ export async function buildMonthXlsx(data: AnalysisData): Promise<Blob> {
     totRow.font = { bold: true };
     money(wsI, totRow.number, 2, totBase);
     money(wsI, totRow.number, 3, totTax);
+    // IVA a pagar (mejora #3): cobrado − acreditable. La guarda existe
+    // por las respuestas viejas sin estos campos (la suite de la mejora
+    // #2 las usa): sin ellos no se agrega la línea.
+    if (s.taxCollected != null && s.taxPayable != null) {
+      wsI.addRow([]);
+      const cobRow = wsI.addRow(["IVA cobrado", s.taxCollected]);
+      money(wsI, cobRow.number, 2, s.taxCollected);
+      const acrRow = wsI.addRow(["IVA acreditable", data.invoices.creditableVat]);
+      money(wsI, acrRow.number, 2, data.invoices.creditableVat);
+      const payRow = wsI.addRow([s.taxPayable >= 0 ? "IVA a pagar" : "Saldo a favor", Math.abs(s.taxPayable)]);
+      payRow.font = { bold: true };
+      money(wsI, payRow.number, 2, Math.abs(s.taxPayable));
+    }
   } else {
     wsI.addRow(["IVA no disponible"]);
   }
@@ -464,6 +484,9 @@ export function buildSummaryText(data: AnalysisData): string {
       .filter((r) => r.count > 0)
       .map((r) => `${r.rate}%: ${fmtMoney(r.tax)}`);
     lines.push(`IVA pagado: ${fmtMoney(s.tax)}${parts.length > 0 ? ` (${parts.join(" · ")})` : ""}`);
+    // IVA a pagar (mejora #3). La guarda existe por las respuestas
+    // viejas sin este campo (la suite de la mejora #2 las usa).
+    if (s.taxPayable != null) lines.push(s.taxPayable >= 0 ? `IVA a pagar: ${fmtMoney(s.taxPayable)}` : `Saldo a favor: ${fmtMoney(-s.taxPayable)}`);
   } else {
     lines.push("IVA pagado: no disponible");
   }

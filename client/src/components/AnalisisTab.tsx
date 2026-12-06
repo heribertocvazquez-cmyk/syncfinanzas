@@ -56,8 +56,9 @@ type TaxByRateRow = { rate: number | null; base: number; tax: number; count: num
 // Tarjeta «IVA por tasa» (2026-12-05, mejora #1 del pull de 1,000): base
 // e IVA del mes por tasa 16/8/0, más la fila «Sin tasa» solo cuando tiene
 // movimientos (IVA conocido, tasa nula). Las tres tasas se muestran
-// siempre, aunque estén en ceros. El total es la suma de las filas.
-function TaxByRateTable({ taxByRate }: { taxByRate: TaxByRateRow[] }) {
+// siempre, aunque estén en ceros. El total es la suma de las filas. La
+// mejora #3 la reutiliza para el IVA cobrado por tasa (prop `title`).
+function TaxByRateTable({ taxByRate, title }: { taxByRate: TaxByRateRow[]; title?: string }) {
   const row = (rate: number): TaxByRateRow => taxByRate.find((r) => r.rate === rate) ?? { rate, base: 0, tax: 0, count: 0 };
   const rows = [16, 8, 0].map(row);
   const noRate = taxByRate.find((r) => r.rate == null && r.count > 0);
@@ -66,7 +67,7 @@ function TaxByRateTable({ taxByRate }: { taxByRate: TaxByRateRow[] }) {
   const label = (r: TaxByRateRow) => (r.rate == null ? "Sin tasa" : r.rate === 0 ? "0% (exento)" : `${r.rate}%`);
   return (
     <div className="rounded-xl border border-[var(--border)] p-3">
-      <p className="font-bold">IVA por tasa</p>
+      <p className="font-bold">{title ?? "IVA por tasa"}</p>
       <table className="w-full mt-2 text-sm">
         <thead><tr className="text-left text-[var(--dim)]"><th className="font-semibold py-1">Tasa</th><th className="font-semibold py-1 text-right">Base</th><th className="font-semibold py-1 text-right">IVA</th><th className="font-semibold py-1 text-right">Movimientos</th></tr></thead>
         <tbody>
@@ -76,6 +77,50 @@ function TaxByRateTable({ taxByRate }: { taxByRate: TaxByRateRow[] }) {
           <tr className="border-t-2 border-[var(--border)] font-bold"><td className="py-1">Total</td><td className="py-1 text-right">{money2(total.base)}</td><td className="py-1 text-right">{money2(total.tax)}</td><td className="py-1 text-right">{total.count}</td></tr>
         </tbody>
       </table>
+    </div>
+  );
+}
+
+type AnalysisData = NonNullable<Awaited<ReturnType<typeof api.getFinancialAnalysis>>>;
+
+// Tarjeta «IVA a pagar» (2026-12-05, mejora #3 del pull de 1,000): el
+// IVA cobrado del mes menos el IVA acreditable de las facturas
+// recibidas (trasladado − retenido). El IVA de los gastos sin factura
+// NO se resta aquí: vive en la brecha (gastos sin factura) y solo el
+// IVA de facturas recibidas es acreditable. Negativo = saldo a favor,
+// que se muestra por su valor absoluto, nunca como un negativo sin
+// explicar. Segunda tarjeta de la vista IVA, después de «IVA por
+// tasa», en ambas ramas. Sin columnas de IVA, dice «IVA no disponible».
+function TaxPayableCard({ d }: { d: AnalysisData }) {
+  const s = d.summary;
+  if (!d.taxAvailable) {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">IVA a pagar</p>
+        <p className="text-sm text-[var(--dim)] mt-1">IVA no disponible</p>
+      </div>
+    );
+  }
+  // Sin los campos (respuesta vieja, como los fixtures de las suites
+  // #1 y #2), la tarjeta no se muestra: nunca un «$NaN».
+  if (s.taxCollected == null || s.taxPayable == null) return null;
+  const creditable = d.invoices.creditableVat;
+  return (
+    <div className="rounded-xl border-2 border-[var(--gold)] p-3">
+      <p className="font-bold">IVA a pagar</p>
+      <div className="mt-2 text-sm">
+        <div className="flex justify-between"><span>IVA cobrado</span><span className="font-bold">{money2(s.taxCollected)}</span></div>
+        <p className="text-xs text-[var(--dim)] mt-0.5">{s.collectedWithTaxCount === 0 ? "Sin ingresos con IVA registrado" : `${s.collectedWithTaxCount} de ${s.totalIncomeCount} ingresos con IVA registrado (${money2(s.collectedWithTaxAmount)}) · ${s.collectedWithoutTaxCount} sin IVA (${money2(s.collectedWithoutTaxAmount)})`}</p>
+        <div className="flex justify-between mt-2"><span>IVA acreditable</span><span className="font-bold">{money2(creditable)}</span></div>
+        <p className="text-xs text-[var(--dim)] mt-0.5">trasladado {money2(d.invoices.transferredVat)} − retenido {money2(d.invoices.withheldVat)}</p>
+      </div>
+      <p className="text-lg font-extrabold mt-3">{s.taxPayable >= 0 ? `IVA a pagar ${money2(s.taxPayable)}` : `Saldo a favor ${money2(-s.taxPayable)}`}</p>
+      {s.taxCollected > 0 && (
+        <div className="mt-3">
+          <TaxByRateTable taxByRate={d.taxCollectedByRate ?? []} title="IVA cobrado por tasa" />
+        </div>
+      )}
+      <p className="text-xs text-[var(--dim)] mt-3">Solo el IVA de las facturas recibidas es acreditable; el IVA de gastos sin factura no se resta aquí.</p>
     </div>
   );
 }
@@ -245,6 +290,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
               <p className="text-sm text-[var(--dim)]">
                 {s.taxPctOfExpense}% del gasto · {s.withTaxCount} de {s.totalExpenseCount} gastos con IVA registrado ({money2(s.withTaxAmount)}) · {s.withoutTaxCount} sin IVA ({money2(s.withoutTaxAmount)})
               </p>
+              {s.taxPayable != null && <p className="text-sm font-semibold mt-1">{s.taxPayable >= 0 ? `IVA a pagar: ${money2(s.taxPayable)}` : `Saldo a favor: ${money2(-s.taxPayable)}`}</p>}
             </div>
           )}
 
@@ -321,15 +367,17 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
           {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
             <>
               <TaxByRateTable taxByRate={d.taxByRate ?? []} />
+              <TaxPayableCard d={d} />
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <p className="font-bold">Sin IVA registrado</p>
                 <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
-                <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o lea el comprobante.</p>
+                <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o un ingreso, o lea el comprobante.</p>
               </div>
             </>
           ) : (
             <>
               {d.taxAvailable && <TaxByRateTable taxByRate={d.taxByRate ?? []} />}
+              <TaxPayableCard d={d} />
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <p className="font-bold">IVA pagado · últimos 3 meses</p>
                 <div className="mt-3 flex items-end gap-3 h-28">

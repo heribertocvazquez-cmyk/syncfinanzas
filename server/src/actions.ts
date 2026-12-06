@@ -519,7 +519,7 @@ function rowsOfSql<T>(res: unknown): T[] {
 }
 // Filas de las consultas agrupadas de getFinancialAnalysis: los importes
 // llegan como número (double precision) y los conteos como número.
-type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number };
+type AnalysisMonthRow = { income: number; expense: number; expense_count: number; tax: number; with_tax_count: number; with_tax_amount: number; without_tax_count: number; without_tax_amount: number; tax_collected: number; collected_with_tax_count: number; collected_with_tax_amount: number; collected_without_tax_count: number; collected_without_tax_amount: number; total_income_count: number };
 type AnalysisCategoryRow = { category_id: number | null; expense: number; tax: number };
 type AnalysisTaxRateRow = { tax_rate: number | null; amount: number; tax: number; count: number };
 type AnalysisSeriesRow = { month: string; income: number; expense: number; tax: number };
@@ -3584,9 +3584,10 @@ export const Actions = {
           linkedConcept: z.string().nullable(), linkedPrivate: z.boolean(),
         })),
       }),
-      summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number() }),
+      summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number(), taxCollected: z.number(), collectedWithTaxCount: z.number(), collectedWithTaxAmount: z.number(), collectedWithoutTaxCount: z.number(), collectedWithoutTaxAmount: z.number(), totalIncomeCount: z.number(), taxPayable: z.number() }),
       byCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number(), invoiceTax: z.number() })),
       taxByRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), tax: z.number(), count: z.number() })),
+      taxCollectedByRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), tax: z.number(), count: z.number() })),
       prevByCategory: z.array(z.object({ categoryId: z.number().nullable(), name: z.string(), expense: z.number(), tax: z.number() })),
       series: z.array(z.object({ month: z.string(), label: z.string(), income: z.number(), expense: z.number(), tax: z.number() })),
       budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), name: z.string(), subcategory: z.string().nullable(), amount: z.number(), spent: z.number(), remaining: z.number(), pct: z.number(), tax: z.number() })),
@@ -3640,9 +3641,29 @@ export const Actions = {
       const withoutTaxAmountSql = taxAvailable
         ? sql`COALESCE(SUM(CASE WHEN type = 'expense' AND tax_amount IS NULL THEN amount ELSE 0 END), 0)`
         : sql`COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0)`;
+      // IVA cobrado (mejora #3): misma puerta que el IVA pagado — sin
+      // las columnas, ningún importe entra en el cobrado y todo ingreso
+      // queda «sin IVA registrado». La cobertura (con/sin IVA) es por
+      // ingreso, igual que la del gasto.
+      const collectedSumSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NOT NULL THEN tax_amount ELSE 0 END), 0)`
+        : sql`0`;
+      const collectedWithTaxCountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NOT NULL THEN 1 ELSE 0 END), 0)`
+        : sql`0`;
+      const collectedWithTaxAmountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NOT NULL THEN amount ELSE 0 END), 0)`
+        : sql`0`;
+      const collectedWithoutTaxCountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NULL THEN 1 ELSE 0 END), 0)`
+        : sql`COALESCE(SUM(CASE WHEN type = 'income' THEN 1 ELSE 0 END), 0)`;
+      const collectedWithoutTaxAmountSql = taxAvailable
+        ? sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NULL THEN amount ELSE 0 END), 0)`
+        : sql`COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0)`;
+      const totalIncomeCountSql = sql`COALESCE(SUM(CASE WHEN type = 'income' THEN 1 ELSE 0 END), 0)`;
       // Resumen del mes (una consulta agrupada).
-      const monthRows = rowsOfSql<AnalysisMonthRow>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0) AS expense_count, ${taxSumSql} AS tax, ${withTaxCountSql} AS with_tax_count, ${withTaxAmountSql} AS with_tax_amount, ${withoutTaxCountSql} AS without_tax_count, ${withoutTaxAmountSql} AS without_tax_amount FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
-      const mRow: AnalysisMonthRow = monthRows[0] ?? { income: 0, expense: 0, expense_count: 0, tax: 0, with_tax_count: 0, with_tax_amount: 0, without_tax_count: 0, without_tax_amount: 0 };
+      const monthRows = rowsOfSql<AnalysisMonthRow>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, COALESCE(SUM(CASE WHEN type = 'expense' THEN 1 ELSE 0 END), 0) AS expense_count, ${taxSumSql} AS tax, ${withTaxCountSql} AS with_tax_count, ${withTaxAmountSql} AS with_tax_amount, ${withoutTaxCountSql} AS without_tax_count, ${withoutTaxAmountSql} AS without_tax_amount, ${collectedSumSql} AS tax_collected, ${collectedWithTaxCountSql} AS collected_with_tax_count, ${collectedWithTaxAmountSql} AS collected_with_tax_amount, ${collectedWithoutTaxCountSql} AS collected_without_tax_count, ${collectedWithoutTaxAmountSql} AS collected_without_tax_amount, ${totalIncomeCountSql} AS total_income_count FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
+      const mRow: AnalysisMonthRow = monthRows[0] ?? { income: 0, expense: 0, expense_count: 0, tax: 0, with_tax_count: 0, with_tax_amount: 0, without_tax_count: 0, without_tax_amount: 0, tax_collected: 0, collected_with_tax_count: 0, collected_with_tax_amount: 0, collected_without_tax_count: 0, collected_without_tax_amount: 0, total_income_count: 0 };
       const monthIncomeSql = r2n(mRow.income);
       const monthExpenseSql = r2n(mRow.expense);
       const withTaxCount = Math.round(r2n(mRow.with_tax_count));
@@ -3650,6 +3671,12 @@ export const Actions = {
       const withoutTaxCount = Math.round(r2n(mRow.without_tax_count));
       const withoutTaxAmount = round2(r2n(mRow.without_tax_amount));
       const monthTax = round2(r2n(mRow.tax));
+      const monthTaxCollected = round2(r2n(mRow.tax_collected));
+      const collectedWithTaxCount = Math.round(r2n(mRow.collected_with_tax_count));
+      const collectedWithTaxAmount = round2(r2n(mRow.collected_with_tax_amount));
+      const collectedWithoutTaxCount = Math.round(r2n(mRow.collected_without_tax_count));
+      const collectedWithoutTaxAmount = round2(r2n(mRow.collected_without_tax_amount));
+      const totalIncomeCount = Math.round(r2n(mRow.total_income_count));
       // IVA por categoría del mes (una consulta agrupada).
       const catRows = rowsOfSql<AnalysisCategoryRow>(await db.execute(sql`SELECT category_id, COALESCE(SUM(CASE WHEN type IN ('expense', 'debt_payment') THEN amount ELSE 0 END), 0) AS expense, ${taxSumSql} AS tax FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY category_id ORDER BY tax DESC, expense DESC`));
       const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
@@ -3741,6 +3768,21 @@ export const Actions = {
         taxByRate = [16, 8, 0].map((rate) => ({ rate, ...(byRate.get(rate) ?? { base: 0, tax: 0, count: 0 }) }));
         const noRate = byRate.get(null);
         if (noRate && noRate.count > 0) taxByRate.push({ rate: null, ...noRate });
+      }
+      // IVA cobrado por tasa (mejora #3): misma agrupación que el IVA
+      // pagado, pero sobre los ingresos con IVA registrado del mes
+      // (mismos filtros: mes, sin reversiones, misma visibilidad). El
+      // ingreso con IVA no necesita factura ligada: basta el campo.
+      let taxCollectedByRate: TaxByRateRow[] = [];
+      if (taxAvailable) {
+        const collectedRows = rowsOfSql<AnalysisTaxRateRow>(await db.execute(sql`SELECT tax_rate, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount, COALESCE(SUM(tax_amount), 0) AS tax FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND type = 'income' AND tax_amount IS NOT NULL AND ${activeSql} AND ${visSql} GROUP BY tax_rate`));
+        const collectedByRate = new Map<number | null, { base: number; tax: number; count: number }>();
+        for (const r of collectedRows) {
+          collectedByRate.set(r.tax_rate as number | null, { base: round2(r2n(r.amount) - r2n(r.tax)), tax: round2(r2n(r.tax)), count: Math.round(r2n(r.count)) });
+        }
+        taxCollectedByRate = [16, 8, 0].map((rate) => ({ rate, ...(collectedByRate.get(rate) ?? { base: 0, tax: 0, count: 0 }) }));
+        const noRateCollected = collectedByRate.get(null);
+        if (noRateCollected && noRateCollected.count > 0) taxCollectedByRate.push({ rate: null, ...noRateCollected });
       }
       // Gasto e IVA por categoría del mes anterior (una consulta agrupada
       // más, misma forma que byCategory y mismo filtro de visibilidad):
@@ -3920,9 +3962,21 @@ export const Actions = {
           totalExpenseCount: Math.round(r2n(mRow.expense_count)),
           prevMonthExpense: round2(prev.expense),
           prevMonthTax: round2(prev.tax),
+          // IVA a pagar = cobrado − acreditable (solo facturas
+          // recibidas). El IVA de gastos sin factura no entra: vive en
+          // expensesWithoutInvoiceVat y no se resta aquí. Negativo =
+          // saldo a favor (el cliente lo muestra por su valor absoluto).
+          taxCollected: monthTaxCollected,
+          collectedWithTaxCount,
+          collectedWithTaxAmount,
+          collectedWithoutTaxCount,
+          collectedWithoutTaxAmount,
+          totalIncomeCount,
+          taxPayable: round2(monthTaxCollected - invCreditable),
         },
         byCategory,
         taxByRate,
+        taxCollectedByRate,
         prevByCategory,
         series,
         budgets,
@@ -4459,11 +4513,11 @@ export const Actions = {
         return true;
       };
       const { equivalent, fx } = await resolveMovementConversion(db, { householdId: args.householdId, householdCurrency: hhCurrency, movementCurrency: mvCurrency, amount: args.amount, type: args.type, toAccountId: args.toAccountId ?? null, toAmount: args.toAmount ?? null, destCurrency, currencyProvided: args.currency != null, existingId: args.id });
-      // IVA (add-movements-iva.sql): solo gastos simples, nunca ingresos,
-      // traspasos ni pagos de deuda; los divididos no llevan IVA en v1
-      // (las partes nacen sin IVA) y las reversiones tampoco (se crean
-      // sin campos de IVA). La validación va ANTES de guardar, para no
-      // dejar el movimiento creado con un IVA imposible.
+      // IVA (add-movements-iva.sql): solo gastos e ingresos simples,
+      // nunca traspasos ni pagos de deuda; los divididos no llevan IVA
+      // en v1 (las partes nacen sin IVA) y las reversiones tampoco (se
+      // crean sin campos de IVA). La validación va ANTES de guardar,
+      // para no dejar el movimiento creado con un IVA imposible.
       // - Solo viene la tasa: tax_amount se calcula del importe ya
       //   convertido a moneda del hogar.
       // - Viene el importe leído del comprobante: manda el ticket; con
@@ -4474,13 +4528,13 @@ export const Actions = {
       //   nada (otros formularios): se conserva lo guardado.
       let taxToStore: MovementTax | null = null;
       if (args.taxRate !== undefined || args.taxAmount !== undefined) {
-        if (args.type !== "expense") throw new Error("El IVA solo aplica a gastos");
+        if (args.type !== "expense" && args.type !== "income") throw new Error("El IVA solo aplica a gastos e ingresos.");
         if (args.taxRate != null && args.taxRate !== 16 && args.taxRate !== 8 && args.taxRate !== 0) throw new Error("La tasa de IVA debe ser 16%, 8% o 0% (exento).");
         if (args.taxRate == null && args.taxAmount == null) {
           taxToStore = { taxRate: null, taxAmount: null };
         } else if (args.taxAmount != null) {
           const stored = equivalent === args.amount ? round2(args.taxAmount) : round2(args.taxAmount * equivalent / args.amount);
-          if (!(stored >= 0 && stored < equivalent)) throw new Error("El IVA debe ser menor que el importe del gasto.");
+          if (!(stored >= 0 && stored < equivalent)) throw new Error("El IVA debe ser menor que el importe.");
           taxToStore = { taxRate: args.taxRate ?? null, taxAmount: stored };
         } else if (args.taxRate != null) {
           taxToStore = { taxRate: args.taxRate, taxAmount: taxFromRate(equivalent, args.taxRate) };
