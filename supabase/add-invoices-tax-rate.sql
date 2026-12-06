@@ -1,0 +1,25 @@
+-- SyncFinanzas — Tasa de IVA por factura (pista #8 del paquete contable: DIOT).
+-- Cómo aplicarlo: en Supabase, abra SQL Editor > New query, pegue TODO este
+-- archivo y pulse Run. Puede ejecutarse dos veces sin duplicar nada.
+-- Debe ejecutarse ANTES del despliegue que trae la DIOT.
+--
+-- Qué agrega: una columna en invoices, con la tasa de IVA que trae el XML
+-- de cada CFDI 4.0 que usted sube:
+--   tax_rate SMALLINT — 16, 8, 0 o NULL (NULL = exento o sin dato: la
+--     tasa se lee de TasaOCuota en el teléfono y se guarda al subir; al
+--     ligar después, la tasa queda nula porque el XML ya no está en el
+--     teléfono, y la DIOT la recupera del gasto ligado o la deriva del
+--     cociente IVA/subtotal).
+--
+-- Hueco que cierra (especificación diot-especificacion.md §2.1b): el
+-- cliente ya leía la tasa del XML (client/src/lib/cfdi.ts) y el esquema
+-- de subida ya la aceptaba, pero el INSERT no la guardaba; solo
+-- sobrevivía si la factura se ligaba al subir (se escribía en el gasto).
+--
+-- Sin esta columna la app sigue funcionando: el servidor la lee con SQL
+-- directo tolerante (try/catch, sin Drizzle, como el IVA) y la DIOT
+-- deriva las tasas; la vista avisa qué falta. Sin RLS que tocar (la
+-- tabla ya lo tiene con denegación total); solo el servidor con
+-- service_role accede.
+ALTER TABLE public.invoices
+  ADD COLUMN IF NOT EXISTS tax_rate SMALLINT;

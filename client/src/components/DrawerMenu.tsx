@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { ReactNode } from "react";
 import type { Tab } from "../App";
+import type { FinanzasRowId } from "../lib/drawerOrder";
 import type { QuickShortcutId } from "../lib/quickBar";
 
 // Texto grande (Vista, mejora «Acceso más fácil para mayores»,
@@ -70,11 +71,14 @@ const rowIcon = (tid: Tab): ReactNode => TAB_ICONS[tid];
 
 export type DrawerMenuTab =
   | { id: Tab; label: string }
-  | { action: "nuevo-gasto"; label: string };
+  | { action: "nuevo-gasto"; label: string }
+  // Fila de Finanzas (pista #7): no es un módulo (no tiene analítica
+  // ni estrella): abre una vista de Análisis financiero con un mes.
+  | { finanzas: FinanzasRowId; label: string };
 export type DrawerMenuSection = { title: string; tabs: DrawerMenuTab[]; config?: boolean };
 
-/** Id del atajo que fija o quita una fila (el módulo, o la acción Nuevo gasto). */
-const rowShortcutId = (t: DrawerMenuTab): QuickShortcutId => ("action" in t ? t.action : t.id);
+/** Id del atajo que fija o quita una fila (el módulo, o la acción Nuevo gasto). Las filas de Finanzas no se fijan. */
+const rowShortcutId = (t: DrawerMenuTab): string => ("action" in t ? t.action : "finanzas" in t ? `finanzas:${t.finanzas}` : t.id);
 
 // Estrella chica para fijar o quitar un atajo (16 px, como en la vista
 // previa aprobada 2026-11-24): dorada rellena si está fijado, contorno
@@ -94,7 +98,7 @@ function PinStar(p: { pinned: boolean; current: boolean }) {
 // siempre; el clic que cierra una pulsación larga se ignora (el padre lo
 // marca con guardLongPressClick).
 function NavRow(p: {
-  id: QuickShortcutId;
+  id: string;
   label: string;
   ariaLabel: string;
   icon: ReactNode;
@@ -102,8 +106,8 @@ function NavRow(p: {
   pinned: boolean;
   revealed: boolean;
   onNavigate: () => void;
-  onTogglePin: (id: QuickShortcutId) => void;
-  onPressStart: (id: QuickShortcutId) => (e: ReactPointerEvent) => void;
+  onTogglePin: (id: string) => void;
+  onPressStart: (id: string) => (e: ReactPointerEvent) => void;
   onPressMove: (e: ReactPointerEvent) => void;
   onPressEnd: () => void;
   onPressCancel: () => void;
@@ -178,6 +182,11 @@ export function DrawerMenu(p: {
   // para el invitado sin hogar (que hoy no tenía forma de salir). Es la
   // misma acción que Seguridad → «Cerrar sesión en este dispositivo».
   onSignOut?: () => void;
+  // Filas de Finanzas (pista #7): la fila actual (para la marca
+  // «Actual» y abrir su grupo) y la navegación al tocar una fila.
+  // No se fijan con estrella (no son módulos).
+  currentFinanzasRow?: FinanzasRowId | null;
+  onNavigateFinanzas?: (row: FinanzasRowId) => void;
 }) {
   const [textoGrandeLocal, setTextoGrandeLocal] = useState<boolean>(() => readTextoGrande());
   const textoGrandeActivo = p.textoGrande ?? textoGrandeLocal;
@@ -195,14 +204,14 @@ export function DrawerMenu(p: {
   // navegar al soltar el dedo.
   const LONG_PRESS_MS = 500;
   const LONG_PRESS_MOVE_PX = 10;
-  const [revealedId, setRevealedId] = useState<QuickShortcutId | null>(null);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
   const pressTimer = useRef<number | null>(null);
   const pressStart = useRef<{ x: number; y: number } | null>(null);
   const longPressed = useRef(false);
   const clearPressTimer = () => {
     if (pressTimer.current !== null) { window.clearTimeout(pressTimer.current); pressTimer.current = null; }
   };
-  const startPress = (id: QuickShortcutId) => (e: ReactPointerEvent) => {
+  const startPress = (id: string) => (e: ReactPointerEvent) => {
     longPressed.current = false;
     pressStart.current = { x: e.clientX, y: e.clientY };
     clearPressTimer();
@@ -220,12 +229,15 @@ export function DrawerMenu(p: {
     if (longPressed.current) { longPressed.current = false; return true; }
     return false;
   };
-  const navRowProps = (id: QuickShortcutId, label: string, ariaLabel: string, icon: ReactNode, current: boolean, onNavigate: () => void) => ({
+  // Las filas de Finanzas no se fijan (pinnable=false): sin estrella
+  // y sin pulsación larga, para no confundirlas con los módulos.
+  const navRowProps = (id: string, label: string, ariaLabel: string, icon: ReactNode, current: boolean, onNavigate: () => void, pinnable = true) => ({
     id, label, ariaLabel, icon, current,
-    pinned: (p.pinned ?? []).includes(id),
-    revealed: revealedId === id,
-    onNavigate, onTogglePin: p.onTogglePin ?? (() => {}),
-    onPressStart: startPress, onPressMove: movePress, onPressEnd: endPress,
+    pinned: pinnable && (p.pinned ?? []).includes(id as QuickShortcutId),
+    revealed: pinnable && revealedId === id,
+    onNavigate, onTogglePin: (fid: string) => { p.onTogglePin?.(fid as QuickShortcutId); },
+    onPressStart: pinnable ? startPress : (() => () => {}),
+    onPressMove: movePress, onPressEnd: endPress,
     onPressCancel: cancelPress, guardLongPressClick,
   });
   return (
@@ -277,7 +289,7 @@ export function DrawerMenu(p: {
           )}
         </div>
       ); }
-      const g=sec; const open = p.openGroups[g.title] ?? g.tabs.some(t=>"id" in t && t.id===p.currentTab); return (
+      const g=sec; const open = p.openGroups[g.title] ?? (g.title === "Finanzas" ? p.currentFinanzasRow != null : g.tabs.some(t=>"id" in t && t.id===p.currentTab)); return (
         <div key={g.title} className="mt-2 first:mt-0">
           <button type="button" aria-label={open ? `Cerrar grupo ${g.title}` : `Abrir grupo ${g.title}`} aria-expanded={open} onClick={()=>p.onToggleGroup(g.title, !open)} className="w-full flex items-center gap-2 rounded-xl px-2 py-2 text-left">
             <span className="flex-1 text-[11px] font-bold tracking-widest text-[var(--dim)]">{g.title.toUpperCase()}</span>
@@ -286,6 +298,13 @@ export function DrawerMenu(p: {
           {open && (
           <ul className="mt-1 space-y-0.5">
             {g.tabs.map(t => {
+              if ("finanzas" in t) {
+                const icon = t.finanzas === "analisis-financiero" ? TAB_ICONS.analisis : t.finanzas === "declaracion-iva" ? TAB_ICONS.legales : TAB_ICONS.guia;
+                const current = p.currentFinanzasRow === t.finanzas;
+                return (
+                  <NavRow key={`finanzas:${t.finanzas}`} {...navRowProps(`finanzas:${t.finanzas}`, t.label, `Ir a ${t.label}`, icon, current, () => { p.onNavigateFinanzas?.(t.finanzas); }, false)} />
+                );
+              }
               const id = rowShortcutId(t);
               const icon = "action" in t
                 ? tabIcon(<><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>)

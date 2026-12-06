@@ -9,6 +9,7 @@ import {
 } from "./mercadopago.js";
 import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getRate, listStoredRates, toHousehold } from "./exchange.js";
+import { ART96_MONTHLY, ART152_ANNUAL, applyTariff, resicoMonthIsr } from "./lib/isrTables.js";
 import { randomUUID } from "node:crypto";
 import * as schema from "./schema.js";
 import { fmtDateEs, notifyTandaNoReadAuthorization, notifyTandaOrganizer, notifyTandaOrganizerAcceptOtherEmail, notifyTandaOrganizerFine } from "./tandaNotify.js";
@@ -78,7 +79,7 @@ async function requireMovementVisible(ctx: Ctx, db: Ctx["db"], movementId: numbe
 // la operación principal: si la tabla aún no existe (falta correr
 // supabase/notifications.sql), la inserción falla en silencio y la app
 // sigue funcionando sin avisos.
-type NotifInput = { type: "nuevo_integrante" | "gasto_umbral" | "presupuesto_excedido" | "presupuesto_80" | "gasto_anomalo" | "suscripcion_sube" | "tarjeta_corte" | "tarjeta_pago" | "plan_aporte" | "plan_mes_sin_aporte" | "plan_en_riesgo" | "meta_cumplida" | "ajuste_gasto" | "ajuste_sobrante" | "pago_tanda" | "nueva_opinion" | "respuesta_opinion" | "aceptacion_otro_correo" | "recordatorio_tanda" | "presupuesto_sugerido" | "gasto_recurrente" | "exclusion_tanda"; title: string; body: string; amount?: number | null; target: string };
+type NotifInput = { type: "nuevo_integrante" | "gasto_umbral" | "presupuesto_excedido" | "presupuesto_80" | "gasto_anomalo" | "suscripcion_sube" | "tarjeta_corte" | "tarjeta_pago" | "plan_aporte" | "plan_mes_sin_aporte" | "plan_en_riesgo" | "meta_cumplida" | "ajuste_gasto" | "ajuste_sobrante" | "pago_tanda" | "nueva_opinion" | "respuesta_opinion" | "aceptacion_otro_correo" | "recordatorio_tanda" | "presupuesto_sugerido" | "gasto_recurrente" | "exclusion_tanda" | "recordatorio_iva"; title: string; body: string; amount?: number | null; target: string };
 async function notifyHousehold(ctx: Ctx, householdId: number, n: NotifInput, excludeUserId?: string | null) {
   try {
     const members = await ctx.db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, householdId));
@@ -139,6 +140,9 @@ async function guestTandaHouseholdIds(db: Ctx["db"], userId: string, userEmail: 
   return out;
 }
 const moneyShort = (n: number) => `$${Math.round(n * 100) / 100}`;
+// Dinero con dos decimales y separador de miles («$1,346.62»): el
+// formato del cuerpo del aviso del recordatorio de IVA (pista #7).
+const money2s = (n: number) => `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 // Texto del aviso de sugerencia de presupuesto: el promedio es honesto —
 // sin meses con datos no hay promedio que mostrar (con 18 días de
 // historia, el promedio de 3 meses sería $0 y no dice nada); con 1-2
@@ -409,6 +413,94 @@ async function deductibleColumnsExist(db: Ctx["db"], householdId: number): Promi
     return true;
   } catch { return false; }
 }
+// ---- Régimen fiscal y plan premium del hogar (supabase/
+// add-households-tax-regime.sql, pista ISR del paquete contable,
+// 2026-12-06) ----
+// households.tax_regime ('resico' | 'actividad_empresarial', NULL = sin
+// elegir), tax_regime_set_at, is_premium y premium_until. Las columnas
+// NO están en el esquema Drizzle (lección Drizzle): acceso por SQL
+// directo, tolerante — sin el SQL, todo nulo / isPremium false y la
+// vista ISR muestra «ISR no disponible» en vez de romperse.
+// Premium (contrato §2, reconciliación R1): modo 'familiar' Y
+// is_premium IS TRUE Y (premium_until IS NULL O premium_until > now()).
+// Un hogar Personal nunca es premium, aunque la marca esté puesta.
+export type TaxRegime = "resico" | "actividad_empresarial";
+export type HouseholdTaxSettings = {
+  columnsExist: boolean;
+  mode: string;
+  taxRegime: TaxRegime | null;
+  taxRegimeSetAt: string | null;
+  isPremium: boolean;
+  premiumUntil: string | null;
+};
+const toIsoString = (v: unknown): string | null => {
+  if (v == null) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  const s = String(v);
+  return s === "" ? null : s;
+};
+async function readHouseholdTaxSettings(db: Ctx["db"], householdId: number): Promise<HouseholdTaxSettings> {
+  const fallback: HouseholdTaxSettings = { columnsExist: false, mode: "familiar", taxRegime: null, taxRegimeSetAt: null, isPremium: false, premiumUntil: null };
+  try {
+    const rows = rowsOfSql<{ mode: string; tax_regime: string | null; tax_regime_set_at: string | Date | null; is_premium: boolean | null; premium_until: string | Date | null }>(await db.execute(sql`SELECT mode, tax_regime, tax_regime_set_at, is_premium, premium_until FROM households WHERE id = ${householdId} LIMIT 1`));
+    const r = rows[0];
+    if (!r) return fallback;
+    const regime = r.tax_regime === "resico" || r.tax_regime === "actividad_empresarial" ? r.tax_regime : null;
+    return {
+      columnsExist: true,
+      mode: r.mode ?? "familiar",
+      taxRegime: regime,
+      taxRegimeSetAt: toIsoString(r.tax_regime_set_at),
+      isPremium: r.is_premium === true,
+      premiumUntil: toIsoString(r.premium_until),
+    };
+  } catch { return fallback; }
+}
+function isPremiumHousehold(settings: HouseholdTaxSettings, now: Date = new Date()): boolean {
+  if (settings.mode !== "familiar") return false;
+  if (!settings.isPremium) return false;
+  if (settings.premiumUntil == null) return true;
+  const until = new Date(settings.premiumUntil);
+  return !Number.isNaN(until.getTime()) && until.getTime() > now.getTime();
+}
+// Revisión de deducibles según las reglas generales del SAT (mejora
+// #6, art. 27, fr. III, LISR): lista de revisión, no veredicto. Solo
+// los gastos marcados deducibles del rango [start, end), mismos filtros
+// que el resumen. R1: ¿tiene su CFDI ligado? R2: ¿efectivo y monto
+// mayor a $2,000.00? La R2 solo se evalúa en MXN (el tope de la ley es
+// en pesos). Se usa para el mes y para el acumulado del ejercicio.
+export type DeductibleReviewItem = { movementId: number; concept: string; amount: number; date: string; hasInvoice: boolean; isCash: boolean; cashCheckSkipped: boolean; reasons: ("sin_factura" | "efectivo_mayor_2000")[] };
+export type DeductibleReview = { okAmount: number; okCount: number; reviewAmount: number; reviewCount: number; items: DeductibleReviewItem[] };
+async function computeDeductibleReview(db: Ctx["db"], hid: number, start: string, end: string, opts: { isAdmin: boolean; myProfileIds: Set<number>; accounts: { id: number; type: string; name: string }[]; allLinkedMovementIds: Set<number>; currency: string }): Promise<DeductibleReview> {
+  const dedMap = await readMovementDeductible(db, hid);
+  const movsR = await db.select().from(schema.movements).where(and(eq(schema.movements.householdId, hid), gte(schema.movements.date, start), lt(schema.movements.date, end)));
+  const reversedIds = new Set(movsR.filter((mm) => mm.reversalOfId != null).map((mm) => mm.reversalOfId as number));
+  const canSee = (mm: { visibility: string; profileId: number | null }): boolean => opts.isAdmin || mm.visibility === "shared" || (mm.profileId != null && opts.myProfileIds.has(mm.profileId));
+  const accountById = new Map(opts.accounts.map((a) => [a.id, a]));
+  const isCash = (accountId: number | null): boolean => {
+    if (accountId == null) return false;
+    const a = accountById.get(accountId);
+    return a != null && (a.type === "cash" || a.name.trim().toLowerCase() === "efectivo");
+  };
+  const cashCheckSkipped = opts.currency !== "MXN";
+  const items: DeductibleReviewItem[] = [];
+  let okAmount = 0, okCount = 0, reviewAmount = 0, reviewCount = 0;
+  for (const mm of movsR) {
+    if (mm.type !== "expense" || mm.reversalOfId != null || reversedIds.has(mm.id)) continue;
+    if (!canSee(mm)) continue;
+    if (dedMap.get(mm.id) !== true) continue;
+    const hasInvoice = opts.allLinkedMovementIds.has(mm.id);
+    const cash = isCash(mm.accountId ?? null);
+    const reasons: ("sin_factura" | "efectivo_mayor_2000")[] = [];
+    if (!hasInvoice) reasons.push("sin_factura");
+    if (!cashCheckSkipped && cash && mm.amount > 2000) reasons.push("efectivo_mayor_2000");
+    items.push({ movementId: mm.id, concept: mm.concept, amount: round2(mm.amount), date: mm.date, hasInvoice, isCash: cash, cashCheckSkipped, reasons });
+    if (reasons.length === 0) { okAmount = round2(okAmount + mm.amount); okCount++; }
+    else { reviewAmount = round2(reviewAmount + mm.amount); reviewCount++; }
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.movementId - b.movementId);
+  return { okAmount, okCount, reviewAmount, reviewCount, items };
+}
 // IVA de un importe con tasa, redondeado a centavos: el IVA es la parte
 // del total que corresponde a la tasa (total − total/(1+tasa/100)).
 // Ejemplo: $1,000.00 al 16% → subtotal $862.07, IVA $137.93.
@@ -421,21 +513,26 @@ const taxFromRate = (amount: number, rate: number): number => round2(amount - am
 // (lección Drizzle): acceso por SQL directo con listas explícitas,
 // tolerante — sin el SQL, las lecturas devuelven vacío y las escrituras
 // fallan con mensaje formal, y la app sigue como hoy. El ligado vive en
-// invoices.movement_id (movements no cambia); la tasa del XML NO se
-// guarda en la factura (la SQL no tiene columna): al ligar en la subida
-// se escribe en el gasto, y al ligar después la tasa queda nula (solo se
-// conoce el importe del documento).
+// invoices.movement_id (movements no cambia). La tasa del XML SÍ se
+// guarda en la factura desde la pista #8 (supabase/
+// add-invoices-tax-rate.sql): al subir se escribe en invoices.tax_rate
+// (16, 8, 0 o NULL = exento); al ligar después, la tasa queda nula
+// (el XML ya no está en el teléfono) y la DIOT la recupera del gasto
+// ligado o la deriva del cociente IVA/subtotal. Sin la columna, la
+// lectura reintenta sin ella y taxRate llega nulo.
 export type InvoiceRow = {
   id: number; householdId: number; uuid: string; issuedDate: string;
   issuerRfc: string; issuerName: string | null; receiverRfc: string; receiverName: string | null;
   cfdiType: string; serie: string | null; folio: string | null;
   subtotal: number; discount: number; total: number; currency: string;
   vatAmount: number; vatWithheld: number; iepsAmount: number;
+  taxRate: number | null;
   cfdiUse: string | null; paymentForm: string | null; paymentMethod: string | null;
   conceptsCount: number; firstConcept: string | null;
   movementId: number | null; linkedAt: string | null; createdByProfileId: number | null; createdAt: string | null;
 };
 const INVOICE_COLUMNS = "id, household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id, created_at";
+const INVOICE_COLUMNS_WITH_TAX_RATE = `${INVOICE_COLUMNS}, tax_rate`;
 // postgres.js devuelve el bigint (int8) como TEXTO: id, household_id,
 // movement_id y created_by_profile_id pueden llegar como "1" (mismo
 // defecto que revocar passkeys, dfd8786); toInvoiceRow los convierte
@@ -446,6 +543,7 @@ type InvoiceDbRow = {
   cfdi_type: string; serie: string | null; folio: string | null;
   subtotal: number; discount: number; total: number; currency: string;
   vat_amount: number; vat_withheld: number; ieps_amount: number;
+  tax_rate?: number | string | null;
   cfdi_use: string | null; payment_form: string | null; payment_method: string | null;
   concepts_count: number; first_concept: string | null;
   movement_id: number | string | null; linked_at: string | Date | null; created_by_profile_id: number | string | null; created_at: string | Date | null;
@@ -458,6 +556,7 @@ function toInvoiceRow(r: InvoiceDbRow): InvoiceRow {
     cfdiType: r.cfdi_type, serie: r.serie, folio: r.folio,
     subtotal: r.subtotal, discount: r.discount, total: r.total, currency: r.currency,
     vatAmount: r.vat_amount, vatWithheld: r.vat_withheld, iepsAmount: r.ieps_amount,
+    taxRate: r.tax_rate == null ? null : Number(r.tax_rate),
     cfdiUse: r.cfdi_use, paymentForm: r.payment_form, paymentMethod: r.payment_method,
     conceptsCount: r.concepts_count, firstConcept: r.first_concept,
     movementId: r.movement_id == null ? null : Number(r.movement_id), linkedAt: r.linked_at == null ? null : (r.linked_at instanceof Date ? r.linked_at.toISOString() : String(r.linked_at)),
@@ -471,12 +570,29 @@ async function invoicesTableExists(db: Ctx["db"], householdId: number): Promise<
     return true;
   } catch { return false; }
 }
+// ¿Existe la columna de la tasa por factura? Una sola sonda: si la
+// consulta falla, el SQL add-invoices-tax-rate.sql aún no se corrió y
+// la DIOT deriva las tasas (la lectura reintenta sin la columna).
+async function invoicesTaxRateColumnExists(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT tax_rate FROM invoices WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
 async function readInvoices(db: Ctx["db"], householdId: number): Promise<InvoiceRow[]> {
   try {
-    const res = (await db.execute(sql`SELECT ${sql.raw(INVOICE_COLUMNS)} FROM invoices WHERE household_id = ${householdId} ORDER BY issued_date DESC, id DESC`)) as unknown as { rows?: InvoiceDbRow[] } | InvoiceDbRow[];
+    const res = (await db.execute(sql`SELECT ${sql.raw(INVOICE_COLUMNS_WITH_TAX_RATE)} FROM invoices WHERE household_id = ${householdId} ORDER BY issued_date DESC, id DESC`)) as unknown as { rows?: InvoiceDbRow[] } | InvoiceDbRow[];
     const rows = Array.isArray(res) ? res : (res.rows ?? []);
     return rows.map(toInvoiceRow);
-  } catch { return []; }
+  } catch {
+    // Sin la columna tax_rate (el SQL aún no se corrió): reintento con
+    // la lista vieja; taxRate llega nulo y la DIOT deriva las tasas.
+    try {
+      const res = (await db.execute(sql`SELECT ${sql.raw(INVOICE_COLUMNS)} FROM invoices WHERE household_id = ${householdId} ORDER BY issued_date DESC, id DESC`)) as unknown as { rows?: InvoiceDbRow[] } | InvoiceDbRow[];
+      const rows = Array.isArray(res) ? res : (res.rows ?? []);
+      return rows.map(toInvoiceRow);
+    } catch { return []; }
+  }
 }
 // Campos extraídos de un CFDI que el cliente envía: exactamente los del
 // §3 de la especificación, nada más. .strict() rechaza cualquier clave
@@ -541,6 +657,303 @@ async function applyInvoiceTaxToMovement(db: Ctx["db"], movementId: number, vatA
 }
 function invoicesMissingError(): Error {
   return new Error("Las facturas no están disponibles: falta aplicar la migración add-invoices.sql.");
+}
+// ---- DIOT (pista #8 del paquete contable, 2026-12-06) ----
+// Archivo nuevo diot-YYYY-MM.txt: un renglón por proveedor y tipo de
+// operación, 54 campos separados por |, sin encabezados, CRLF, layout
+// del Instructivo SAT enero 2025. Base: lo pagado, no lo facturado
+// (PUE entra en el mes de la factura; PPD queda fuera y se lista).
+// Solo se descarga lo resuelto. La app no envía nada al SAT.
+// Ajustes por proveedor en diot_providers (supabase/
+// add-diot-providers.sql); sin la tabla, operación 85 por defecto.
+// Sin candado premium (contrato §2: pistas sin candado #7, #8, #10).
+export type DiotProviderSetting = { operationType: string; thirdPartyType: string; borderRegion: string | null };
+export type DiotRowReason = "operacion_por_elegir" | "region_por_elegir" | "tasa_por_confirmar" | "proveedor_extranjero" | "iva_supera_tope";
+export type DiotRow = {
+  issuerRfc: string; issuerName: string; operationType: string; thirdPartyType: string; borderRegion: string | null;
+  invoiceCount: number;
+  value16: number; vat16: number; valueBorderN: number; vatBorderN: number; valueBorderS: number; vatBorderS: number;
+  value0: number; valueExempt: number; withheld: number; manifest: string;
+  status: "ok" | "revisar"; reasons: DiotRowReason[];
+  // Adiciones de la pista (la vista las necesita): base sin tasa
+  // resuelta que el usuario puede elegir como 0% o exento en la vista
+  // (§4.4), base 8% sin región elegida, y facturas tomadas como
+  // pagadas por no traer método de pago (§4.3).
+  unresolvedCount: number; unresolvedBase: number; unresolvedVat: number;
+  unplaced8Count: number; unplaced8Base: number;
+  assumedPaidCount: number;
+};
+export type DiotBlock = {
+  providersAvailable: boolean; taxRateAvailable: boolean;
+  rows: DiotRow[];
+  totals: { providers: number; invoices: number; transferred: number; withheld: number; creditable: number; readyRows: number; reviewRows: number; pendingPpdCount: number; pendingPpdAmount: number };
+  pendingPpd: { issuerName: string; issuerRfc: string; total: number; issuedDate: string }[];
+};
+// Tipos de operación por tipo de tercero (instructivo SAT §3.4): para
+// 04 valen 02, 03, 06, 08 y 85; para 15 solo 87.
+const DIOT_OPERATIONS_04 = ["02", "03", "06", "08", "85"];
+const DIOT_OPERATIONS_15 = ["87"];
+const DIOT_FOREIGN_GENERIC_RFC = "XEXX010101000";
+// Redondeo a pesos enteros (CFF art. 20, por confirmar con el
+// contador): de .01 a .50 baja a la unidad inmediata anterior; de .51
+// a .99 sube a la inmediata superior. Una sola vez por proveedor y por
+// campo, sobre el total del mes; nunca factura por factura. Los
+// importes aquí nunca son negativos.
+const roundDiotPesos = (n: number): number => {
+  const cents = Math.round(n * 100);
+  const pesos = Math.floor(cents / 100);
+  return cents % 100 > 50 ? pesos + 1 : pesos;
+};
+// El IVA acreditable de un bloque solo se escribe cuando el valor de
+// los actos es mayor que cero y no puede exceder el 16% del valor del
+// acto (redondeado): guarda defensiva del validador del SAT (§4.1).
+function diotBlockCapOk(valueRounded: number, vatRounded: number): boolean {
+  if (vatRounded === 0) return true;
+  if (valueRounded <= 0) return false;
+  return vatRounded <= roundDiotPesos(valueRounded * 0.16);
+}
+// ¿Existe la tabla de ajustes DIOT por proveedor? Una sola sonda: sin
+// ella, operación 85 y tercero 04 por defecto y la vista avisa.
+async function diotProvidersTableExists(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT household_id FROM diot_providers WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
+// Ajustes DIOT del hogar, por RFC en mayúsculas (el RFC no distingue
+// mayúsculas de minúsculas y el XML no siempre lo trae en mayúsculas).
+async function readDiotProviders(db: Ctx["db"], householdId: number): Promise<Map<string, DiotProviderSetting>> {
+  const out = new Map<string, DiotProviderSetting>();
+  try {
+    const res = (await db.execute(sql`SELECT issuer_rfc, operation_type, third_party_type, border_region FROM diot_providers WHERE household_id = ${householdId}`)) as unknown as { rows?: { issuer_rfc: string; operation_type: string; third_party_type: string; border_region: string | null }[] } | { issuer_rfc: string; operation_type: string; third_party_type: string; border_region: string | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const r of rows) out.set(String(r.issuer_rfc).toUpperCase(), { operationType: r.operation_type, thirdPartyType: r.third_party_type, borderRegion: r.border_region });
+  } catch { /* tabla aún no creada: ajustes por defecto */ }
+  return out;
+}
+function diotProvidersMissingError(): Error {
+  return new Error("Los ajustes de DIOT no están disponibles: falta aplicar la migración add-diot-providers.sql.");
+}
+// Tasa de una factura para la DIOT (§4.4), en orden: la columna nueva
+// (el XML la trae de TasaOCuota); la del gasto ligado (al ligar al
+// subir se escribe en movements.tax_rate); la derivación por cociente
+// IVA/base con tolerancia de $0.05. Con IVA 0 no se distingue 0% de
+// exento: queda «por confirmar» y no entra en el archivo hasta que se
+// elija en la vista. La columna nueva con NULL e IVA 0 es exento: el
+// XML no trajo traslados de IVA (cfdi.ts devuelve null solo entonces,
+// o con tasas mezcladas; con IVA mayor que cero y sin tasa conocida se
+// sigue por el gasto ligado y la derivación).
+type DiotRateKind = "16" | "8" | "0" | "exento" | "revisar";
+function resolveDiotRate(inv: InvoiceRow, movementTaxRate: number | null, taxRateAvailable: boolean): DiotRateKind {
+  const base = round2(inv.subtotal - inv.discount);
+  if (inv.taxRate === 16) return "16";
+  if (inv.taxRate === 8) return "8";
+  if (inv.taxRate === 0) return "0";
+  // La tasa del gasto ligado va antes que «exento»: una factura vieja
+  // ligada al subir trae su tasa en el gasto (applyInvoiceTaxToMovement
+  // la escribió), y esa tasa manda sobre la suposición de exento.
+  if (movementTaxRate === 16) return "16";
+  if (movementTaxRate === 8) return "8";
+  if (movementTaxRate === 0) return "0";
+  if (taxRateAvailable && inv.taxRate == null && inv.vatAmount === 0) return "exento";
+  if (base > 0) {
+    if (Math.abs(inv.vatAmount - base * 0.16) <= 0.05) return "16";
+    if (Math.abs(inv.vatAmount - base * 0.08) <= 0.05) return "8";
+  }
+  return "revisar";
+}
+// ---- Validación SAT por metadata (supabase/add-invoices-sat-status.sql
+// y supabase/add-sat-validations.sql, pista #5 del paquete contable,
+// 2026-12-06) ----
+// La metadata del SAT la baja usted del portal («Consulta, cancela y
+// recupera tus facturas») y la sube a la app: sin API del SAT, sin e.firma
+// en la app, sin consulta en vivo. El archivo se lee en el teléfono y solo
+// viajan los campos extraídos. El servidor cruza por UUID + total en 5
+// estados (coincide / cancelada / no coincide / sin metadata / solo en
+// SAT) y guarda la corrida en `pendiente`: subir no cambia ninguna cifra;
+// solo «Confirmar y aplicar» (administrador) excluye las canceladas del
+// acreditable. El análisis es un informe con plantillas fijas a partir del
+// cruce (la app no tiene ningún servicio de IA y la regla es no generar
+// costos): el cruce lo hacen reglas, determinista y reproducible.
+// Candado premium (contrato compartido, §2; reconciliación R1 del
+// consolidado): premium = hogar en modo `familiar` Y `is_premium IS TRUE`
+// Y (`premium_until IS NULL` O `premium_until > now()`). Las columnas
+// `is_premium` / `premium_until` las define el SQL unificado
+// add-households-tax-regime.sql (pista ISR); aquí se leen por SQL directo
+// con try/catch, como si existieran: sin ellas, no hay premium y nada se
+// rompe. La activación es manual por Heriberto hasta que exista IAP: no
+// hay ningún flujo de pago en la app.
+export type SatStatus = "vigente" | "cancelada" | "sin_metadata" | "no_coincide" | "cancelada_confirmada";
+type SatInvoiceMark = { status: SatStatus | null; cancelledAt: string | null; total: number | null };
+async function readInvoiceSatMarks(db: Ctx["db"], householdId: number): Promise<Map<number, SatInvoiceMark>> {
+  const out = new Map<number, SatInvoiceMark>();
+  try {
+    const res = (await db.execute(sql`SELECT id, sat_status, sat_cancelled_at, sat_total FROM invoices WHERE household_id = ${householdId}`)) as unknown as { rows?: { id: number | string; sat_status: string | null; sat_cancelled_at: string | Date | null; sat_total: number | null }[] } | { id: number | string; sat_status: string | null; sat_cancelled_at: string | Date | null; sat_total: number | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    for (const r of rows) {
+      const cancelledAt = r.sat_cancelled_at == null ? null : (r.sat_cancelled_at instanceof Date ? r.sat_cancelled_at.toISOString().slice(0, 10) : String(r.sat_cancelled_at).slice(0, 10));
+      out.set(Number(r.id), { status: (r.sat_status as SatStatus | null) ?? null, cancelledAt, total: r.sat_total ?? null });
+    }
+  } catch { /* columnas aún no creadas */ }
+  return out;
+}
+// ¿Existen las columnas de estado SAT en invoices? Una sola sonda: si la
+// consulta falla, el SQL aún no se corrió y la validación muestra
+// «Validación no disponible» en vez de romperse.
+async function satColumnsExist(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT sat_status FROM invoices WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
+// ¿Existe la tabla de corridas de validación? Misma sonda tolerante.
+async function satValidationsExist(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    await db.execute(sql`SELECT id FROM sat_validations WHERE household_id = ${householdId} LIMIT 1`);
+    return true;
+  } catch { return false; }
+}
+function satValidationsMissingError(): Error {
+  return new Error("Validación no disponible: falta aplicar la migración en la base de datos (add-invoices-sat-status.sql y add-sat-validations.sql).");
+}
+// Premium del hogar (reconciliación R1): modo familiar, is_premium en
+// TRUE y premium_until en NULL (sin vencimiento, activación manual del
+// piloto) o en el futuro (prueba gratuita de 30 días: activación + 30
+// días). Sin las columnas (el SQL unificado aún no se corrió), no hay
+// premium: nunca rompe, solo cierra la puerta.
+async function readHouseholdPremium(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    const res = (await db.execute(sql`SELECT mode, is_premium, premium_until FROM households WHERE id = ${householdId} LIMIT 1`)) as unknown as { rows?: { mode: string; is_premium: boolean | null; premium_until: string | Date | null }[] } | { mode: string; is_premium: boolean | null; premium_until: string | Date | null }[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    const row = rows[0];
+    if (!row) return false;
+    if (row.mode !== "familiar") return false;
+    if (row.is_premium !== true) return false;
+    if (row.premium_until == null) return true;
+    const until = row.premium_until instanceof Date ? row.premium_until : new Date(row.premium_until);
+    return Number.isFinite(until.getTime()) && until.getTime() > Date.now();
+  } catch { return false; }
+}
+async function requirePremiumHousehold(db: Ctx["db"], householdId: number): Promise<void> {
+  if (!(await readHouseholdPremium(db, householdId))) throw new Error("La validación SAT es parte del plan Familiar.");
+}
+function requireSatAdmin(ctx: Ctx): void {
+  if (ctx.userRole !== "admin") throw new Error("Solo el administrador del hogar puede validar las facturas contra el SAT.");
+}
+async function myProfileIdOf(db: Ctx["db"], householdId: number, userId: string): Promise<number | null> {
+  const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, householdId), eq(schema.profiles.userId, userId)));
+  return profs[0]?.id ?? null;
+}
+// Fila de metadata ya parseada en el teléfono: exactamente los campos
+// extraídos, nada más. .strict() rechaza cualquier clave extra (el archivo
+// crudo nunca sale del teléfono). El estado y el efecto se validan por
+// fila en el handler (una fila con estado no válido se rechaza con su
+// motivo sin abortar la corrida), así que aquí van como texto libre.
+const satMetadataRowSchema = z.object({
+  uuid: z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/),
+  issuerRfc: z.string().min(12).max(13),
+  issuerName: z.string().max(250).nullable(),
+  total: z.number().positive().max(100_000_000),
+  issuedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: z.string().min(1).max(20),
+  cancelledAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  efecto: z.string().max(10).nullable(),
+}).strict();
+type SatMetadataRowInput = z.infer<typeof satMetadataRowSchema>;
+// El análisis generado (plantillas fijas, §7.2 de la especificación): se
+// guarda en sat_validations.analysis_json tal como se mostró, para que el
+// exportar lo reproduzca exacto. Los importes son los del cruce; los
+// textos son fijos y solo cambian las cifras, los nombres y las fechas.
+const satValidationAnalysisSchema = z.object({
+  summary: z.string(),
+  counts: z.object({ rows: z.number(), matched: z.number(), vigente: z.number(), cancelada: z.number(), noCoincide: z.number(), sinMetadata: z.number(), soloSat: z.number() }),
+  vigentes: z.array(z.object({ invoiceId: z.number(), issuerName: z.string(), total: z.number(), vat: z.number() })),
+  canceladas: z.array(z.object({ invoiceId: z.number(), issuerName: z.string(), total: z.number(), vat: z.number(), cancelledAt: z.string().nullable(), alreadyExcluded: z.boolean() })),
+  noCoinciden: z.array(z.object({ invoiceId: z.number(), issuerName: z.string(), appTotal: z.number(), satTotal: z.number(), vat: z.number() })),
+  sinMetadata: z.array(z.object({ invoiceId: z.number(), issuerName: z.string(), total: z.number(), vat: z.number(), previouslyExcluded: z.boolean() })),
+  soloSat: z.array(z.object({ uuid: z.string(), issuerName: z.string(), issuerRfc: z.string(), total: z.number(), issuedDate: z.string(), status: z.string(), efecto: z.string().nullable() })),
+  efecto: z.object({ creditableBefore: z.number(), creditableAfter: z.number(), taxPayableBefore: z.number(), taxPayableAfter: z.number(), delta: z.number() }),
+  checklist: z.array(z.string()),
+});
+type SatValidationAnalysis = z.infer<typeof satValidationAnalysisSchema>;
+const satValidationCountsSchema = z.object({ rows: z.number(), matched: z.number(), vigente: z.number(), cancelada: z.number(), noCoincide: z.number(), sinMetadata: z.number(), soloSat: z.number() });
+// Una corrida de validación tal como la ve el cliente: la última del mes
+// (o la que devuelve validate/confirm). Sin premium o sin el SQL, el
+// análisis responde satValidation: null.
+const satValidationSchema = z.object({
+  validationId: z.number(),
+  status: z.enum(["pendiente", "confirmado"]),
+  fileName: z.string(),
+  uploadedAt: z.string(),
+  confirmedAt: z.string().nullable(),
+  counts: satValidationCountsSchema,
+  creditableBefore: z.number(),
+  creditableAfter: z.number(),
+  taxPayableBefore: z.number(),
+  taxPayableAfter: z.number(),
+  excludedVat: z.number(),
+  analysis: satValidationAnalysisSchema,
+});
+type SatValidationView = z.infer<typeof satValidationSchema>;
+type SatValidationDbRow = {
+  id: number | string; household_id: number | string; month: string; file_name: string;
+  uploaded_at: string | Date; uploaded_by_profile_id: number | string | null; status: string;
+  confirmed_at: string | Date | null; confirmed_by_profile_id: number | string | null;
+  rows_count: number; matched_count: number; vigente_count: number; cancelada_count: number;
+  no_coincide_count: number; sin_metadata_count: number; solo_sat_count: number;
+  analysis_json: SatValidationAnalysis | string | null;
+};
+function satValidationFromRow(r: SatValidationDbRow): SatValidationView | null {
+  const analysis = typeof r.analysis_json === "string" ? (JSON.parse(r.analysis_json) as SatValidationAnalysis) : r.analysis_json;
+  if (analysis == null) return null;
+  const dstr = (v: string | Date | null): string | null => (v == null ? null : (v instanceof Date ? v.toISOString() : String(v)));
+  return {
+    validationId: Number(r.id),
+    status: r.status === "confirmado" ? "confirmado" : "pendiente",
+    fileName: r.file_name,
+    uploadedAt: dstr(r.uploaded_at) ?? "",
+    confirmedAt: dstr(r.confirmed_at),
+    counts: {
+      rows: r.rows_count, matched: r.matched_count, vigente: r.vigente_count, cancelada: r.cancelada_count,
+      noCoincide: r.no_coincide_count, sinMetadata: r.sin_metadata_count, soloSat: r.solo_sat_count,
+    },
+    creditableBefore: analysis.efecto.creditableBefore,
+    creditableAfter: analysis.efecto.creditableAfter,
+    taxPayableBefore: analysis.efecto.taxPayableBefore,
+    taxPayableAfter: analysis.efecto.taxPayableAfter,
+    excludedVat: round2(analysis.efecto.creditableBefore - analysis.efecto.creditableAfter),
+    analysis,
+  };
+}
+async function readLatestSatValidation(db: Ctx["db"], householdId: number, month: string): Promise<SatValidationView | null> {
+  try {
+    const res = (await db.execute(sql`SELECT * FROM sat_validations WHERE household_id = ${householdId} AND month = ${month} ORDER BY id DESC LIMIT 1`)) as unknown as { rows?: SatValidationDbRow[] } | SatValidationDbRow[];
+    const rows = Array.isArray(res) ? res : (res.rows ?? []);
+    const row = rows[0];
+    if (!row) return null;
+    return satValidationFromRow(row);
+  } catch { return null; }
+}
+async function readSatValidationById(db: Ctx["db"], householdId: number, validationId: number): Promise<SatValidationDbRow | null> {
+  const res = (await db.execute(sql`SELECT * FROM sat_validations WHERE household_id = ${householdId} AND id = ${validationId} LIMIT 1`)) as unknown as { rows?: SatValidationDbRow[] } | SatValidationDbRow[];
+  const rows = Array.isArray(res) ? res : (res.rows ?? []);
+  return rows[0] ?? null;
+}
+type SatMetadataDbRow = {
+  id: number | string; validation_id: number | string; household_id: number | string; uuid: string;
+  issuer_rfc: string; issuer_name: string | null; total: number; issued_date: string | Date;
+  status: string; cancelled_at: string | Date | null; efecto: string | null;
+  matched_invoice_id: number | string | null;
+};
+async function readSatMetadataRows(db: Ctx["db"], validationId: number): Promise<SatMetadataDbRow[]> {
+  const res = (await db.execute(sql`SELECT * FROM sat_metadata_rows WHERE validation_id = ${validationId} ORDER BY id`)) as unknown as { rows?: SatMetadataDbRow[] } | SatMetadataDbRow[];
+  return Array.isArray(res) ? res : (res.rows ?? []);
+}
+// Dinero para el resumen generado en el servidor ($1,453.38): mismo
+// formato determinista que fmtMoney del cliente, sin depender de Intl.
+function fmtMoneySat(n: number): string {
+  const parts = Math.abs(Math.round(n * 100) / 100).toFixed(2).split(".");
+  return `$${(parts[0] ?? "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${parts[1] ?? "00"}`;
 }
 // Filas de una consulta SQL directa: postgres.js devuelve { rows } y
 // pg-mem un arreglo; el mismo patrón que el resto del archivo.
@@ -834,7 +1247,7 @@ function computeBudgetSpents(movs: { categoryId: number | null; subcategory: str
 // contenido). Debe mantenerse igual que USAGE_MODULES/USAGE_ACTIONS en
 // client/src/lib/usageLog.ts.
 const USAGE_MODULES: string[] = ["inicio", "personal", "tandas", "movimientos", "cuentas", "categorias", "presupuestos", "fondos", "aportaciones", "metas", "acuerdos", "patrimonio", "perfiles", "hogar", "seguridad", "guia", "desarrollador", "legales", "recurrentes", "analisis"];
-const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta", "subir_facturas", "exportar_pdf", "exportar_excel", "copiar_resumen"];
+const USAGE_ACTIONS: string[] = ["ver_modulo", "guardar_movimiento", "guardar_cuenta", "guardar_presupuesto", "guardar_meta", "guardar_fondo", "aportar_meta", "retirar_meta", "subir_facturas", "validar_sat", "exportar_pdf", "exportar_excel", "copiar_resumen", "exportar_diot"];
 // Versiones vigentes de los documentos legales y del apartado «Versión de
 // prueba». La aceptación de un usuario vale solo si coincide con las
 // cuatro: si cambia la versión de algún documento (o del apartado), la
@@ -1099,6 +1512,134 @@ async function checkPeriodicAlerts(ctx: Ctx, householdId: number): Promise<{ cre
         }
       }
     }
+  } catch { /* los avisos nunca bloquean la app */ }
+  return { created };
+}
+
+// ---- Recordatorio de la declaración mensual de IVA (pista #7) ----
+// El cliente llama a checkIvaReminder una vez por día al abrir la
+// app (con fecha guardada en localStorage, clave
+// «sf-iva-reminder-date»), mismo patrón notify-and-wait que
+// checkDueRecurring y checkPeriodicAlerts: el aviso llega con las
+// cifras ya calculadas y nada se registra solo. Calendario: primer
+// aviso el día 10, recordatorio el día 16, fecha límite el 17; el día
+// 16 (o 17) el aviso anterior sin leer se marca como leído, así nunca
+// hay dos avisos del mismo mes en la campana. El mes declarado es el
+// anterior. Sin SQL nuevo: el tipo recordatorio_iva solo se añade a la
+// lista del enum (la columna es TEXT).
+// Las cifras salen de getFinancialAnalysis del mes declarado (misma
+// llamada interna, sin duplicar la aritmética). La línea de facturas
+// lee el resumen de validación de la pista 1 (#5) cuando existe; sin
+// ella, usa el respaldo ya definido: facturas recibidas sin ligar. No
+// se finge una revisión que no existe.
+// El cuerpo siempre nombra el mes declarado («de noviembre de 2026»):
+// esa frase es la clave de deduplicación, así que la primera línea la
+// lleva («IVA a pagar de noviembre de 2026: …»).
+const monthNameEs = (ym: string) => { const { y, m } = ymParts(ym); return new Date(y, m - 1, 1).toLocaleDateString("es-MX", { month: "long" }); };
+const dayMonthEs = (y: number, m: number, d: number) => `${d} de ${new Date(y, m - 1, d).toLocaleDateString("es-MX", { month: "long" })}`;
+const weekdayEs = (y: number, m: number, d: number) => new Date(y, m - 1, d).toLocaleDateString("es-MX", { weekday: "long" });
+// Fecha límite de la declaración del mes declarado: día 17 del mes en
+// curso; si cae en fin de semana, el siguiente día hábil (CFF art. 12,
+// quinto párrafo). Los días inhábiles de la RMF 2026 no están
+// verificados: quedan como pregunta para el contador.
+function ivaDeadline(curYm: string): { y: number; m: number; d: number } {
+  const { y, m } = ymParts(curYm);
+  let d = 17;
+  let wd = new Date(y, m - 1, d).getDay();
+  while (wd === 0 || wd === 6) { d++; wd = new Date(y, m - 1, d).getDay(); }
+  return { y, m, d };
+}
+// ¿Ya se creó hoy un aviso de este mes? (idempotencia dentro del día:
+// el cliente solo llama una vez por día, pero una segunda llamada no
+// debe duplicar el aviso del día 16 o 17, que reemplaza al anterior.)
+async function ivaNotifCreatedToday(ctx: Ctx, householdId: number, key: string, todayUtc: string): Promise<boolean> {
+  try {
+    const rows = await ctx.db.select().from(schema.notifications).where(and(eq(schema.notifications.householdId, householdId), eq(schema.notifications.type, "recordatorio_iva"), gte(schema.notifications.createdAt, new Date(`${todayUtc}T00:00:00.000Z`))));
+    return rows.some(r => r.body.includes(key));
+  } catch { return false; }
+}
+// Marca como leídos los avisos sin leer de este mes (el recordatorio
+// del día 16 o 17 reemplaza al anterior: un solo aviso en la campana).
+async function markIvaNotifsRead(ctx: Ctx, householdId: number, key: string): Promise<void> {
+  try {
+    const rows = await ctx.db.select().from(schema.notifications).where(and(eq(schema.notifications.householdId, householdId), eq(schema.notifications.type, "recordatorio_iva"), eq(schema.notifications.isRead, 0)));
+    for (const r of rows.filter(x => x.body.includes(key))) {
+      await ctx.db.update(schema.notifications).set({ isRead: 1 }).where(eq(schema.notifications.id, r.id));
+    }
+  } catch { /* el reemplazo nunca bloquea el aviso nuevo */ }
+}
+type IvaReminderAnalysis = {
+  summary: { taxCollected: number; taxPayable: number };
+  invoices: { creditableVat: number; unlinkedCount: number; unlinkedVat: number; validation?: { pendientes: number; canceladas: number } };
+  deductibleReview?: { reviewCount: number; reviewAmount: number };
+};
+async function checkIvaReminderInternal(ctx: Ctx, householdId: number): Promise<{ created: number }> {
+  let created = 0;
+  try {
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const curMonth = todayUtc.slice(0, 7);
+    const day = Number(todayUtc.slice(8, 10));
+    if (day < 10 || day > 17) return { created: 0 };
+    const declaredMonth = ymAdd(curMonth, -1);
+    const a = (await Actions.getFinancialAnalysis.handler(ctx, { householdId, month: declaredMonth })) as unknown as IvaReminderAnalysis;
+    const collected = a.summary.taxCollected;
+    const creditable = a.invoices.creditableVat;
+    const payable = a.summary.taxPayable;
+    const reviewCount = a.deductibleReview?.reviewCount ?? 0;
+    const reviewAmount = a.deductibleReview?.reviewAmount ?? 0;
+    const pendientes = a.invoices.validation?.pendientes ?? 0;
+    const canceladas = a.invoices.validation?.canceladas ?? 0;
+    const unlinkedCount = a.invoices.unlinkedCount;
+    const unlinkedVat = a.invoices.unlinkedVat;
+    // Solo si hay algo que declarar: un mes vacío no tiene declaración
+    // que recordar.
+    if (!(collected > 0 || creditable > 0 || reviewCount > 0 || pendientes > 0 || canceladas > 0 || unlinkedCount > 0)) return { created: 0 };
+    const monthLabel = monthLabelEs(declaredMonth);
+    const monthName = monthNameEs(declaredMonth);
+    const dl = ivaDeadline(curMonth);
+    const deadlineShort = dayMonthEs(dl.y, dl.m, dl.d);
+    const deadlineLong = `${weekdayEs(dl.y, dl.m, dl.d)} ${deadlineShort}`;
+    const clave = `de ${monthLabel}`;
+    const firstLineLong = payable >= 0
+      ? `IVA a pagar de ${monthLabel}: ${money2s(payable)} (cobrado ${money2s(collected)} − acreditable ${money2s(creditable)}).`
+      : `Saldo a favor de ${monthLabel}: ${money2s(-payable)} (acreditable ${money2s(creditable)} − cobrado ${money2s(collected)}).`;
+    const firstLineShort = payable >= 0
+      ? `IVA a pagar de ${monthLabel}: ${money2s(payable)}.`
+      : `Saldo a favor de ${monthLabel}: ${money2s(-payable)}.`;
+    const facturaLines: string[] = [];
+    if (a.invoices.validation) {
+      if (pendientes > 0) facturaLines.push(pendientes === 1 ? "1 factura por validar" : `${pendientes} facturas por validar`);
+      if (canceladas > 0) facturaLines.push(canceladas === 1 ? "1 factura cancelada" : `${canceladas} facturas canceladas`);
+    } else if (unlinkedCount > 0) {
+      facturaLines.push(unlinkedCount === 1 ? `1 factura recibida sin ligar (${money2s(unlinkedVat)} de IVA sin ligar)` : `${unlinkedCount} facturas recibidas sin ligar (${money2s(unlinkedVat)} de IVA sin ligar)`);
+    }
+    const dedLine = reviewCount > 0
+      ? (reviewCount === 1 ? `1 gasto deducible por revisar (${money2s(reviewAmount)})` : `${reviewCount} gastos deducibles por revisar (${money2s(reviewAmount)})`)
+      : null;
+    const middle = [...facturaLines.map(l => `${l}.`), ...(dedLine ? [`${dedLine}.`] : [])];
+    let title: string;
+    let body: string;
+    if (day === 10) {
+      title = `Declaración de IVA de ${monthName}: vence el ${deadlineShort}`;
+      body = [firstLineLong, ...middle, `Revise las cifras antes del ${deadlineShort}.`].join(" ");
+    } else if (day === 16) {
+      title = `Recordatorio: la declaración de IVA de ${monthName} vence mañana`;
+      body = [firstLineShort, ...middle, `La declaración vence el ${deadlineLong}.`].join(" ");
+    } else {
+      title = `Hoy vence la declaración de IVA de ${monthName}`;
+      body = [firstLineShort, ...middle, `La declaración vence hoy, ${deadlineShort}.`].join(" ");
+    }
+    if (await ivaNotifCreatedToday(ctx, householdId, clave, todayUtc)) return { created: 0 };
+    if (day === 10) {
+      if (await unreadAlertExists(ctx, householdId, "recordatorio_iva", clave)) return { created: 0 };
+      await notifyHousehold(ctx, householdId, { type: "recordatorio_iva", title, body, amount: Math.abs(payable), target: "analisis" });
+      created++;
+    } else if (day === 16 || day === 17) {
+      await markIvaNotifsRead(ctx, householdId, clave);
+      await notifyHousehold(ctx, householdId, { type: "recordatorio_iva", title, body, amount: Math.abs(payable), target: "analisis" });
+      created++;
+    }
+    // Días 11–15: nada (solo se avisa el 10, el 16 y el 17).
   } catch { /* los avisos nunca bloquean la app */ }
   return { created };
 }
@@ -3604,11 +4145,71 @@ export const Actions = {
       householdName: z.string(),
       taxAvailable: z.boolean(),
       deductibleAvailable: z.boolean(),
+      // Estimación de ISR (pista ISR del paquete contable, 2026-12-06):
+      // régimen elegido una vez por hogar, candado premium en el
+      // servidor. `isr` es null cuando no se puede estimar y la vista
+      // dice el motivo exacto (isrUnavailableReason), nunca un número.
+      // Desviación documentada frente a la especificación §5.1: un
+      // null no puede llevar un campo, así que el motivo vive en
+      // `isrUnavailableReason` a nivel superior, no dentro de `isr`.
+      // `sin_columnas` es un motivo añadido: sin el SQL del §4 el
+      // servidor no puede saber si hay premium y la vista debe decir
+      // que falta la migración, no que falta el plan.
+      isAdmin: z.boolean(),
+      taxRegime: z.enum(["resico", "actividad_empresarial"]).nullable(),
+      taxRegimeSetAt: z.string().nullable(),
+      isrPremium: z.boolean(),
+      isrUnavailableReason: z.enum(["sin_premium", "sin_regimen", "moneda_no_mxn", "sin_iva", "sin_deducible", "sin_columnas"]).nullable(),
+      isr: z.object({
+        regime: z.enum(["resico", "actividad_empresarial"]),
+        incomeWithoutVat: z.number(),
+        taxCollected: z.number(),
+        collectedWithTaxCount: z.number(),
+        totalIncomeCount: z.number(),
+        deductibleOkAmount: z.number(),
+        deductibleOkCount: z.number(),
+        deductibleReviewAmount: z.number(),
+        deductibleReviewCount: z.number(),
+        baseMonth: z.number(),
+        rateApplied: z.object({ kind: z.enum(["resico", "tarifa"]), ratePct: z.number().nullable(), upTo: z.number().nullable(), fixed: z.number().nullable(), pct: z.number().nullable(), lower: z.number().nullable() }),
+        isrMonth: z.number(),
+        baseMonthAllDeductible: z.number().nullable(),
+        isrMonthAllDeductible: z.number().nullable(),
+        ytdIncomeWithoutVat: z.number(),
+        ytdDeductibleOk: z.number(),
+        ytdBase: z.number(),
+        isrAccumulated: z.number().nullable(),
+        accumulatedUnavailableReason: z.enum(["tarifas_art106_pendientes"]).nullable(),
+        monthsCounted: z.number(),
+        isrPayableMonth: z.null(),
+        payableNote: z.string().nullable(),
+      }).nullable(),
       deductibleReview: z.object({
         okAmount: z.number(), okCount: z.number(), reviewAmount: z.number(), reviewCount: z.number(),
         items: z.array(z.object({ movementId: z.number(), concept: z.string(), amount: z.number(), date: z.string(), hasInvoice: z.boolean(), isCash: z.boolean(), cashCheckSkipped: z.boolean(), reasons: z.array(z.enum(["sin_factura", "efectivo_mayor_2000"])) })),
       }).optional(),
       invoicesAvailable: z.boolean(),
+      satValidationAvailable: z.boolean(),
+      satValidationPremium: z.boolean(),
+      satValidation: satValidationSchema.nullable(),
+      // DIOT (pista #8): null sin la tabla invoices; con ella, el
+      // bloque con los renglones por proveedor, los totales del mes y
+      // las PPD pendientes. Los importes van al centavo (el redondeo a
+      // pesos enteros lo hace el cliente al armar el archivo).
+      diot: z.object({
+        providersAvailable: z.boolean(),
+        taxRateAvailable: z.boolean(),
+        rows: z.array(z.object({
+          issuerRfc: z.string(), issuerName: z.string(), operationType: z.string(), thirdPartyType: z.string(), borderRegion: z.string().nullable(),
+          invoiceCount: z.number(),
+          value16: z.number(), vat16: z.number(), valueBorderN: z.number(), vatBorderN: z.number(), valueBorderS: z.number(), vatBorderS: z.number(),
+          value0: z.number(), valueExempt: z.number(), withheld: z.number(), manifest: z.string(),
+          status: z.enum(["ok", "revisar"]), reasons: z.array(z.enum(["operacion_por_elegir", "region_por_elegir", "tasa_por_confirmar", "proveedor_extranjero", "iva_supera_tope"])),
+          unresolvedCount: z.number(), unresolvedBase: z.number(), unresolvedVat: z.number(), unplaced8Count: z.number(), unplaced8Base: z.number(), assumedPaidCount: z.number(),
+        })),
+        totals: z.object({ providers: z.number(), invoices: z.number(), transferred: z.number(), withheld: z.number(), creditable: z.number(), readyRows: z.number(), reviewRows: z.number(), pendingPpdCount: z.number(), pendingPpdAmount: z.number() }),
+        pendingPpd: z.array(z.object({ issuerName: z.string(), issuerRfc: z.string(), total: z.number(), issuedDate: z.string() })),
+      }).nullable(),
       balances: z.object({
         accounts: z.array(z.object({ name: z.string(), balance: z.number() })),
         funds: z.array(z.object({ name: z.string(), target: z.number().nullable(), saved: z.number(), monthIn: z.number(), monthOut: z.number() })),
@@ -3618,11 +4219,14 @@ export const Actions = {
         count: z.number(), creditableVat: z.number(), transferredVat: z.number(), withheldVat: z.number(), ieps: z.number(),
         linkedCount: z.number(), unlinkedCount: z.number(), unlinkedVat: z.number(),
         expensesWithoutInvoiceVat: z.number(), expensesWithoutInvoiceCount: z.number(),
+        cancelledExcludedVat: z.number(), cancelledExcludedCount: z.number(),
         list: z.array(z.object({
           id: z.number(), uuid: z.string(), issuerName: z.string(), issuerRfc: z.string(), receiverRfc: z.string(),
           issuedDate: z.string(), total: z.number(), vatAmount: z.number(), vatWithheld: z.number(), iepsAmount: z.number(),
           firstConcept: z.string().nullable(), movementId: z.number().nullable(),
           linkedConcept: z.string().nullable(), linkedPrivate: z.boolean(),
+          satStatus: z.enum(["vigente", "cancelada", "sin_metadata", "no_coincide", "cancelada_confirmada"]).nullable(),
+          satCancelledAt: z.string().nullable(), satTotal: z.number().nullable(),
         })),
       }),
       summary: z.object({ income: z.number(), expense: z.number(), net: z.number(), setAside: z.number(), remaining: z.number(), tax: z.number(), taxPctOfExpense: z.number(), withTaxCount: z.number(), withTaxAmount: z.number(), withoutTaxCount: z.number(), withoutTaxAmount: z.number(), totalExpenseCount: z.number(), prevMonthExpense: z.number(), prevMonthTax: z.number(), taxCollected: z.number(), collectedWithTaxCount: z.number(), collectedWithTaxAmount: z.number(), collectedWithoutTaxCount: z.number(), collectedWithoutTaxAmount: z.number(), totalIncomeCount: z.number(), taxPayable: z.number(), deductibleAmount: z.number(), deductibleCount: z.number(), nonDeductibleAmount: z.number(), nonDeductibleCount: z.number(), markedExpenseCount: z.number(), unmarkedExpenseAmount: z.number() }),
@@ -3759,6 +4363,16 @@ export const Actions = {
       const invoicesAvailable = await invoicesTableExists(db, hid);
       const allInvoices = invoicesAvailable ? await readInvoices(db, hid) : [];
       const monthInvoices = allInvoices.filter((inv) => inv.issuedDate.startsWith(args.month));
+      // Validación SAT (pista #5): la puerta es el SQL aplicado (las dos
+      // migraciones) y el premium (plan Familiar pagado). Sin el SQL, la
+      // validación no existe y el acreditable no cambia; sin premium, el
+      // análisis no trae la validación (satValidation: null). La exclusión
+      // confirmada, en cambio, es un hecho de la factura y se aplica
+      // aunque el premium haya vencido.
+      const satAvailable = invoicesAvailable && (await satColumnsExist(db, hid)) && (await satValidationsExist(db, hid));
+      const satPremium = await readHouseholdPremium(db, hid);
+      const satMarks = await readInvoiceSatMarks(db, hid);
+      const latestSatValidation = satAvailable && satPremium ? await readLatestSatValidation(db, hid, args.month) : null;
       const allLinkedMovementIds = new Set(allInvoices.filter((inv) => inv.movementId != null).map((inv) => inv.movementId as number));
       const monthLinkedIds = [...new Set(monthInvoices.filter((inv) => inv.movementId != null).map((inv) => inv.movementId as number))];
       const monthLinkedMovs = monthLinkedIds.length > 0
@@ -3769,12 +4383,23 @@ export const Actions = {
         isAdmin || m.visibility === "shared" || (m.profileId != null && myProfileIds.has(m.profileId));
       const invoiceTaxByCategory = new Map<number | null, number>();
       let invCreditable = 0, invTransferred = 0, invWithheld = 0, invIeps = 0, invLinked = 0, invUnlinkedVat = 0;
+      let invCancelledExcluded = 0, invCancelledCount = 0;
       for (const inv of monthInvoices) {
         const creditable = round2(inv.vatAmount - inv.vatWithheld);
         invTransferred = round2(invTransferred + inv.vatAmount);
         invWithheld = round2(invWithheld + inv.vatWithheld);
         invIeps = round2(invIeps + inv.iepsAmount);
-        invCreditable = round2(invCreditable + creditable);
+        // Validación SAT (pista #5): la cancelada confirmada sale del
+        // acreditable (solo ella: vigentes, sin verificar y no coincidentes
+        // siguen contando). Sin el SQL, ninguna está excluida y la fórmula
+        // es la de hoy. El gasto ligado conserva su IVA: la exclusión toca
+        // solo el acreditable, no movements.tax_amount.
+        if (satMarks.get(inv.id)?.status === "cancelada_confirmada") {
+          invCancelledExcluded = round2(invCancelledExcluded + creditable);
+          invCancelledCount++;
+        } else {
+          invCreditable = round2(invCreditable + creditable);
+        }
         if (inv.movementId != null) {
           invLinked++;
           const m = monthLinkedById.get(inv.movementId);
@@ -3805,14 +4430,117 @@ export const Actions = {
       const invoiceList = monthInvoices.map((inv) => {
         const m = inv.movementId != null ? monthLinkedById.get(inv.movementId) : undefined;
         const linkedPrivate = m != null && !canSeeLinked(m);
+        const mark = satMarks.get(inv.id);
         return {
           id: inv.id, uuid: inv.uuid, issuerName: inv.issuerName ?? "", issuerRfc: inv.issuerRfc, receiverRfc: inv.receiverRfc,
           issuedDate: inv.issuedDate, total: inv.total, vatAmount: inv.vatAmount, vatWithheld: inv.vatWithheld, iepsAmount: inv.iepsAmount,
           firstConcept: inv.firstConcept, movementId: inv.movementId,
           linkedConcept: m == null ? null : (linkedPrivate ? null : m.concept),
           linkedPrivate,
+          satStatus: mark?.status ?? null,
+          satCancelledAt: mark?.cancelledAt ?? null,
+          satTotal: mark?.total ?? null,
         };
       });
+      // DIOT (pista #8 del paquete contable): renglones por (RFC, tipo
+      // de operación) del mes, sobre lo pagado, no lo facturado: PUE
+      // entra en el mes de su issued_date (sin método de pago se toma
+      // como pagada y se avisa); PPD queda fuera y se lista como
+      // pendiente. Las facturas son documentos del hogar: entran todas
+      // las del mes, ligadas o no. Solo se descarga lo resuelto: un
+      // renglón con algo por revisar no entra en el archivo. Sin la
+      // tabla invoices, diot es null y la vista muestra el mensaje de
+      // migración; sin diot_providers, operación 85 por defecto; sin
+      // la columna tax_rate, las tasas se derivan (§4.4).
+      const taxRateAvailable = invoicesAvailable ? await invoicesTaxRateColumnExists(db, hid) : false;
+      const diotProvidersAvailable = invoicesAvailable ? await diotProvidersTableExists(db, hid) : false;
+      const diotSettings = invoicesAvailable ? await readDiotProviders(db, hid) : new Map<string, DiotProviderSetting>();
+      let diot: DiotBlock | null = null;
+      if (invoicesAvailable) {
+        const movementTaxMap = await readMovementTax(db, hid);
+        const pueInvoices = monthInvoices.filter((inv) => inv.paymentMethod == null || inv.paymentMethod === "PUE");
+        const ppdInvoices = monthInvoices.filter((inv) => inv.paymentMethod != null && inv.paymentMethod !== "PUE");
+        const byKey = new Map<string, DiotRow & { key: string }>();
+        let diotTransferred = 0, diotWithheld = 0;
+        for (const inv of pueInvoices) {
+          const creditable = round2(inv.vatAmount - inv.vatWithheld);
+          diotTransferred = round2(diotTransferred + inv.vatAmount);
+          diotWithheld = round2(diotWithheld + inv.vatWithheld);
+          const rfc = inv.issuerRfc.toUpperCase();
+          const setting = diotSettings.get(rfc);
+          const operationType = setting?.operationType ?? "85";
+          const thirdPartyType = setting?.thirdPartyType ?? "04";
+          const borderRegion = setting?.borderRegion ?? null;
+          const key = `${rfc}|${operationType}`;
+          let row = byKey.get(key);
+          if (!row) {
+            row = {
+              key, issuerRfc: rfc, issuerName: inv.issuerName ?? "", operationType, thirdPartyType, borderRegion,
+              invoiceCount: 0, value16: 0, vat16: 0, valueBorderN: 0, vatBorderN: 0, valueBorderS: 0, vatBorderS: 0,
+              value0: 0, valueExempt: 0, withheld: 0, manifest: "01", status: "ok", reasons: [],
+              unresolvedCount: 0, unresolvedBase: 0, unresolvedVat: 0, unplaced8Count: 0, unplaced8Base: 0, assumedPaidCount: 0,
+            };
+            byKey.set(key, row);
+          }
+          if (!row.issuerName && inv.issuerName) row.issuerName = inv.issuerName;
+          row.invoiceCount++;
+          row.withheld = round2(row.withheld + inv.vatWithheld);
+          if (inv.paymentMethod == null) row.assumedPaidCount++;
+          const base = round2(inv.subtotal - inv.discount);
+          const movementTaxRate = inv.movementId != null ? (movementTaxMap.get(inv.movementId)?.taxRate ?? null) : null;
+          const rate = resolveDiotRate(inv, movementTaxRate, taxRateAvailable);
+          if (rate === "16") { row.value16 = round2(row.value16 + base); row.vat16 = round2(row.vat16 + creditable); }
+          else if (rate === "8") {
+            if (borderRegion === "N") { row.valueBorderN = round2(row.valueBorderN + base); row.vatBorderN = round2(row.vatBorderN + creditable); }
+            else if (borderRegion === "S") { row.valueBorderS = round2(row.valueBorderS + base); row.vatBorderS = round2(row.vatBorderS + creditable); }
+            else { row.unplaced8Count++; row.unplaced8Base = round2(row.unplaced8Base + base); }
+          }
+          else if (rate === "0") {
+            row.value0 = round2(row.value0 + base);
+            if (round2(creditable) !== 0) row.reasons.push("tasa_por_confirmar");
+          }
+          else if (rate === "exento") {
+            row.valueExempt = round2(row.valueExempt + base);
+            if (round2(creditable) !== 0) row.reasons.push("tasa_por_confirmar");
+          }
+          else { row.unresolvedCount++; row.unresolvedBase = round2(row.unresolvedBase + base); row.unresolvedVat = round2(row.unresolvedVat + creditable); }
+        }
+        const rows: DiotRow[] = [...byKey.values()].map(({ key: _key, ...row }) => {
+          const reasons = [...new Set(row.reasons)] as DiotRowReason[];
+          if (row.issuerRfc === DIOT_FOREIGN_GENERIC_RFC) reasons.push("proveedor_extranjero");
+          const validOps = row.thirdPartyType === "15" ? DIOT_OPERATIONS_15 : DIOT_OPERATIONS_04;
+          if (!validOps.includes(row.operationType)) reasons.push("operacion_por_elegir");
+          if (row.unplaced8Count > 0) reasons.push("region_por_elegir");
+          if (row.unresolvedCount > 0) reasons.push("tasa_por_confirmar");
+          if (
+            !diotBlockCapOk(roundDiotPesos(row.value16), roundDiotPesos(row.vat16)) ||
+            !diotBlockCapOk(roundDiotPesos(row.valueBorderN), roundDiotPesos(row.vatBorderN)) ||
+            !diotBlockCapOk(roundDiotPesos(row.valueBorderS), roundDiotPesos(row.vatBorderS))
+          ) reasons.push("iva_supera_tope");
+          return { ...row, reasons, status: reasons.length === 0 ? ("ok" as const) : ("revisar" as const) };
+        });
+        rows.sort((a, b) => a.issuerRfc.localeCompare(b.issuerRfc) || a.operationType.localeCompare(b.operationType));
+        const readyRows = rows.filter((r) => r.status === "ok").length;
+        diot = {
+          providersAvailable: diotProvidersAvailable,
+          taxRateAvailable,
+          rows,
+          totals: {
+            providers: new Set(rows.map((r) => r.issuerRfc)).size,
+            invoices: pueInvoices.length,
+            transferred: diotTransferred,
+            withheld: diotWithheld,
+            creditable: round2(diotTransferred - diotWithheld),
+            readyRows,
+            reviewRows: rows.length - readyRows,
+            pendingPpdCount: ppdInvoices.length,
+            pendingPpdAmount: round2(ppdInvoices.reduce((s, inv) => s + inv.total, 0)),
+          },
+          pendingPpd: ppdInvoices
+            .map((inv) => ({ issuerName: inv.issuerName ?? "", issuerRfc: inv.issuerRfc.toUpperCase(), total: inv.total, issuedDate: inv.issuedDate }))
+            .sort((a, b) => a.issuedDate.localeCompare(b.issuedDate) || a.issuerRfc.localeCompare(b.issuerRfc)),
+        };
+      }
       const byCategory = catRows
         .map(r => ({ categoryId: r.category_id as number | null, name: r.category_id == null ? "Sin categoría" : (catName.get(r.category_id as number) ?? "Sin categoría"), expense: round2(r2n(r.expense)), tax: taxAvailable ? round2(r2n(r.tax)) : 0, invoiceTax: invoiceTaxByCategory.get(r.category_id as number | null) ?? 0 }))
         .filter(c => c.expense > 0);
@@ -3994,43 +4722,120 @@ export const Actions = {
           const monthIn = fundId == null || !visibleFundIds.has(fundId) ? 0 : round2(fundMovsR.filter((x) => x.fundId === fundId && x.date.startsWith(args.month) && x.type === "contribution" && x.note !== "Saldo inicial de la meta").reduce((s, x) => s + x.amount, 0));
           return { name: g.name, target: g.targetAmount, saved: round2(g.savedAmount), pct: g.targetAmount > 0 ? Math.round(g.savedAmount / g.targetAmount * 100) : 0, monthIn };
         });
-      // Revisión de deducibles según las reglas generales del SAT (mejora
-      // #6, art. 27, fr. III, LISR): lista de revisión, no veredicto.
-      // Solo los gastos marcados deducibles del mes, mismos filtros que
-      // el resumen. R1: ¿tiene su CFDI ligado? R2: ¿efectivo y monto
-      // mayor a $2,000.00? La R2 solo se evalúa en MXN (el tope de la
-      // ley es en pesos). Sin la columna, el bloque no viene.
-      type DeductibleReviewItem = { movementId: number; concept: string; amount: number; date: string; hasInvoice: boolean; isCash: boolean; cashCheckSkipped: boolean; reasons: ("sin_factura" | "efectivo_mayor_2000")[] };
-      let deductibleReview: { okAmount: number; okCount: number; reviewAmount: number; reviewCount: number; items: DeductibleReviewItem[] } | undefined;
+      // Revisión de deducibles según las reglas generales del SAT
+      // (mejora #6, art. 27, fr. III, LISR): lista de revisión, no
+      // veredicto. Sin la columna, el bloque no viene.
+      let deductibleReview: DeductibleReview | undefined;
       if (deductibleAvailable) {
-        const dedMap = await readMovementDeductible(db, hid);
-        const dedMonthMovsR = await db.select().from(schema.movements).where(and(eq(schema.movements.householdId, hid), gte(schema.movements.date, monthStart), lt(schema.movements.date, monthEnd)));
-        const dedReversedIds = new Set(dedMonthMovsR.filter((mm) => mm.reversalOfId != null).map((mm) => mm.reversalOfId as number));
-        const dedCanSee = (mm: { visibility: string; profileId: number | null }): boolean => isAdmin || mm.visibility === "shared" || (mm.profileId != null && myProfileIds.has(mm.profileId));
-        const accountById = new Map(accountsR.map((a) => [a.id, a]));
-        const dedIsCash = (accountId: number | null): boolean => {
-          if (accountId == null) return false;
-          const a = accountById.get(accountId);
-          return a != null && (a.type === "cash" || a.name.trim().toLowerCase() === "efectivo");
-        };
-        const cashCheckSkipped = currency !== "MXN";
-        const items: DeductibleReviewItem[] = [];
-        let okAmount = 0, okCount = 0, reviewAmount = 0, reviewCount = 0;
-        for (const mm of dedMonthMovsR) {
-          if (mm.type !== "expense" || mm.reversalOfId != null || dedReversedIds.has(mm.id)) continue;
-          if (!dedCanSee(mm)) continue;
-          if (dedMap.get(mm.id) !== true) continue;
-          const hasInvoice = allLinkedMovementIds.has(mm.id);
-          const isCash = dedIsCash(mm.accountId ?? null);
-          const reasons: ("sin_factura" | "efectivo_mayor_2000")[] = [];
-          if (!hasInvoice) reasons.push("sin_factura");
-          if (!cashCheckSkipped && isCash && mm.amount > 2000) reasons.push("efectivo_mayor_2000");
-          items.push({ movementId: mm.id, concept: mm.concept, amount: round2(mm.amount), date: mm.date, hasInvoice, isCash, cashCheckSkipped, reasons });
-          if (reasons.length === 0) { okAmount = round2(okAmount + mm.amount); okCount++; }
-          else { reviewAmount = round2(reviewAmount + mm.amount); reviewCount++; }
+        deductibleReview = await computeDeductibleReview(db, hid, monthStart, monthEnd, { isAdmin, myProfileIds, accounts: accountsR, allLinkedMovementIds, currency });
+      }
+      // Estimación de ISR (pista ISR del paquete contable, 2026-12-06):
+      // régimen elegido una vez por hogar (solo admin), candado premium
+      // en el servidor. Sin premium, sin régimen, en moneda distinta de
+      // MXN o sin IVA/deducibles, isr es null y la vista dice el motivo
+      // exacto. El ISR a pagar del mes NO se calcula en v1: la app no
+      // guarda los pagos provisionales anteriores ni las retenciones
+      // (isrPayableMonth siempre null, «sin dato», nunca un número sin
+      // esa resta). El acumulado de actividad empresarial solo se
+      // calcula en enero (N = 1, tarifa mensual) y en diciembre (N =
+      // 12, tarifa anual): las tarifas del art. 106 de febrero a
+      // noviembre no están verificadas renglón por renglón y no se
+      // inventan (isrAccumulated null con su motivo).
+      const taxSettings = await readHouseholdTaxSettings(db, hid);
+      const isrPremium = isPremiumHousehold(taxSettings);
+      const isrRegime = taxSettings.taxRegime;
+      let isrUnavailableReason: "sin_premium" | "sin_regimen" | "moneda_no_mxn" | "sin_iva" | "sin_deducible" | "sin_columnas" | null = null;
+      if (!taxSettings.columnsExist) isrUnavailableReason = "sin_columnas";
+      else if (!isrPremium) isrUnavailableReason = "sin_premium";
+      else if (currency !== "MXN") isrUnavailableReason = "moneda_no_mxn";
+      else if (!taxAvailable) isrUnavailableReason = "sin_iva";
+      else if (!deductibleAvailable) isrUnavailableReason = "sin_deducible";
+      else if (isrRegime == null) isrUnavailableReason = "sin_regimen";
+      let isr: {
+        regime: "resico" | "actividad_empresarial";
+        incomeWithoutVat: number; taxCollected: number; collectedWithTaxCount: number; totalIncomeCount: number;
+        deductibleOkAmount: number; deductibleOkCount: number; deductibleReviewAmount: number; deductibleReviewCount: number;
+        baseMonth: number;
+        rateApplied: { kind: "resico" | "tarifa"; ratePct: number | null; upTo: number | null; fixed: number | null; pct: number | null; lower: number | null };
+        isrMonth: number; baseMonthAllDeductible: number | null; isrMonthAllDeductible: number | null;
+        ytdIncomeWithoutVat: number; ytdDeductibleOk: number; ytdBase: number;
+        isrAccumulated: number | null; accumulatedUnavailableReason: "tarifas_art106_pendientes" | null;
+        monthsCounted: number; isrPayableMonth: null; payableNote: string | null;
+      } | null = null;
+      if (isrUnavailableReason == null && isrRegime != null) {
+        const incomeWithoutVat = round2(monthIncome - monthTaxCollected);
+        const okAmount = deductibleReview?.okAmount ?? 0;
+        const okCount = deductibleReview?.okCount ?? 0;
+        const reviewAmount = deductibleReview?.reviewAmount ?? 0;
+        const reviewCount = deductibleReview?.reviewCount ?? 0;
+        // Acumulado enero–mes: ingresos y IVA cobrado por mes (mismos
+        // filtros que el resumen) + revisión de deducibles del ejercicio.
+        // El saldo inicial cuenta como ingreso del mes en que se creó la
+        // cuenta (misma regla que summary.income), así que también suma
+        // aquí: la identidad incomeWithoutVat + taxCollected =
+        // summary.income se mantiene mes a mes.
+        const yearStart = `${y}-01-01`;
+        const collectedYtdSql = sql`COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NOT NULL THEN tax_amount ELSE 0 END), 0)`;
+        const ytdRows = rowsOfSql<{ month: string; income: number; collected: number }>(await db.execute(sql`SELECT substr(date, 1, 7) AS month, COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income, ${collectedYtdSql} AS collected FROM movements WHERE household_id = ${hid} AND date >= ${yearStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql} GROUP BY substr(date, 1, 7)`));
+        const ytdByMonth = new Map<string, { income: number; collected: number }>();
+        for (const r of ytdRows) ytdByMonth.set(String(r.month), { income: r2n(r.income), collected: r2n(r.collected) });
+        const ytdMonths: string[] = [];
+        for (let k = 0; k < mo!; k++) ytdMonths.push(`${y}-${String(k + 1).padStart(2, "0")}`);
+        let ytdIncomeWithoutVat = 0;
+        let ytdResicoAccumulated = 0;
+        for (const ym of ytdMonths) {
+          const m = ytdByMonth.get(ym) ?? { income: 0, collected: 0 };
+          const iw = round2((m.income + (initByMonth.get(ym) ?? 0)) - m.collected);
+          ytdIncomeWithoutVat = round2(ytdIncomeWithoutVat + iw);
+          ytdResicoAccumulated = round2(ytdResicoAccumulated + resicoMonthIsr(iw).isr);
         }
-        items.sort((a, b) => a.date.localeCompare(b.date) || a.movementId - b.movementId);
-        deductibleReview = { okAmount, okCount, reviewAmount, reviewCount, items };
+        const ytdReview = await computeDeductibleReview(db, hid, yearStart, monthEnd, { isAdmin, myProfileIds, accounts: accountsR, allLinkedMovementIds, currency });
+        const ytdDeductibleOk = ytdReview.okAmount;
+        const ytdBase = round2(ytdIncomeWithoutVat - ytdDeductibleOk);
+        const common = {
+          incomeWithoutVat, taxCollected: monthTaxCollected, collectedWithTaxCount, totalIncomeCount,
+          deductibleOkAmount: okAmount, deductibleOkCount: okCount,
+          deductibleReviewAmount: reviewAmount, deductibleReviewCount: reviewCount,
+          ytdIncomeWithoutVat, ytdDeductibleOk, ytdBase,
+          monthsCounted: mo!, isrPayableMonth: null as null,
+        };
+        if (isrRegime === "resico") {
+          const r = resicoMonthIsr(incomeWithoutVat);
+          isr = {
+            ...common,
+            regime: "resico" as const,
+            baseMonth: incomeWithoutVat,
+            rateApplied: { kind: "resico" as const, ratePct: round2(r.rate * 100), upTo: r.upTo, fixed: null, pct: null, lower: null },
+            isrMonth: r.isr,
+            baseMonthAllDeductible: null,
+            isrMonthAllDeductible: null,
+            isrAccumulated: ytdResicoAccumulated,
+            accumulatedUnavailableReason: null,
+            payableNote: null,
+          };
+        } else {
+          const baseMonth = round2(incomeWithoutVat - okAmount);
+          const applied = applyTariff(baseMonth, ART96_MONTHLY);
+          const baseMonthAllDeductible = round2(incomeWithoutVat - deductibleAmount);
+          const appliedAll = applyTariff(baseMonthAllDeductible, ART96_MONTHLY);
+          let isrAccumulated: number | null = null;
+          let accumulatedUnavailableReason: "tarifas_art106_pendientes" | null = null;
+          if (mo! === 12) isrAccumulated = applyTariff(ytdBase, ART152_ANNUAL).isr;
+          else if (mo! === 1) isrAccumulated = applyTariff(ytdBase, ART96_MONTHLY).isr;
+          else accumulatedUnavailableReason = "tarifas_art106_pendientes";
+          isr = {
+            ...common,
+            regime: "actividad_empresarial" as const,
+            baseMonth,
+            rateApplied: { kind: "tarifa" as const, ratePct: null, upTo: null, fixed: applied.row.fixed, pct: applied.row.pct, lower: applied.row.lower },
+            isrMonth: applied.isr,
+            baseMonthAllDeductible,
+            isrMonthAllDeductible: appliedAll.isr,
+            isrAccumulated,
+            accumulatedUnavailableReason,
+            payableNote: "La app no conoce sus pagos provisionales anteriores ni las retenciones que le hicieron: réstelos con su contador.",
+          };
+        }
       }
       return {
         ok: true as const,
@@ -4039,8 +4844,18 @@ export const Actions = {
         householdName,
         taxAvailable,
         deductibleAvailable,
+        isAdmin,
+        taxRegime: isrRegime,
+        taxRegimeSetAt: taxSettings.taxRegimeSetAt,
+        isrPremium,
+        isrUnavailableReason,
+        isr,
         deductibleReview,
         invoicesAvailable,
+        satValidationAvailable: satAvailable,
+        satValidationPremium: satPremium,
+        satValidation: latestSatValidation,
+        diot,
         balances: { accounts: accountsBal, funds: fundsBal, goals: goalsBal },
         invoices: {
           count: monthInvoices.length,
@@ -4053,6 +4868,8 @@ export const Actions = {
           unlinkedVat: invUnlinkedVat,
           expensesWithoutInvoiceVat,
           expensesWithoutInvoiceCount,
+          cancelledExcludedVat: invCancelledExcluded,
+          cancelledExcludedCount: invCancelledCount,
           list: invoiceList,
         },
         summary: {
@@ -4113,6 +4930,10 @@ export const Actions = {
       const db = ctx.db;
       const hid = ctx.householdId ?? args.householdId;
       if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      // La tasa del XML se guarda en invoices.tax_rate (pista #8); sin
+      // la columna, la subida sigue como antes (la tasa solo sobrevive
+      // en el gasto si se liga).
+      const taxRateColumn = await invoicesTaxRateColumnExists(db, hid);
       const existing = await readInvoices(db, hid);
       const existingUuids = new Map(existing.map((inv) => [inv.uuid.toLowerCase(), inv.id]));
       const profs = await db.select({ id: schema.profiles.id }).from(schema.profiles).where(and(eq(schema.profiles.householdId, hid), eq(schema.profiles.userId, ctx.user.id)));
@@ -4136,7 +4957,9 @@ export const Actions = {
             await requireMovementVisibleRow(ctx, db, movement, hid);
             checkInvoiceAmountMatch(movement, inv.total);
           }
-          const res = (await db.execute(sql`INSERT INTO invoices (household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id) VALUES (${hid}, ${inv.uuid}, ${inv.issuedDate}, ${inv.issuerRfc}, ${inv.issuerName}, ${inv.receiverRfc}, ${inv.receiverName}, ${inv.cfdiType}, ${inv.serie}, ${inv.folio}, ${inv.subtotal}, ${inv.discount}, ${inv.total}, ${inv.currency}, ${inv.vatAmount}, ${inv.vatWithheld}, ${inv.iepsAmount}, ${inv.cfdiUse}, ${inv.paymentForm}, ${inv.paymentMethod}, ${inv.conceptsCount}, ${inv.firstConcept}, ${movementId}, ${movementId != null ? new Date().toISOString() : null}, ${creatorId}) RETURNING id`)) as unknown as { rows?: { id: number }[] } | { id: number }[];
+          const res = taxRateColumn
+            ? (await db.execute(sql`INSERT INTO invoices (household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, tax_rate, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id) VALUES (${hid}, ${inv.uuid}, ${inv.issuedDate}, ${inv.issuerRfc}, ${inv.issuerName}, ${inv.receiverRfc}, ${inv.receiverName}, ${inv.cfdiType}, ${inv.serie}, ${inv.folio}, ${inv.subtotal}, ${inv.discount}, ${inv.total}, ${inv.currency}, ${inv.vatAmount}, ${inv.vatWithheld}, ${inv.iepsAmount}, ${inv.taxRate}, ${inv.cfdiUse}, ${inv.paymentForm}, ${inv.paymentMethod}, ${inv.conceptsCount}, ${inv.firstConcept}, ${movementId}, ${movementId != null ? new Date().toISOString() : null}, ${creatorId}) RETURNING id`)) as unknown as { rows?: { id: number }[] } | { id: number }[]
+            : (await db.execute(sql`INSERT INTO invoices (household_id, uuid, issued_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, cfdi_type, serie, folio, subtotal, discount, total, currency, vat_amount, vat_withheld, ieps_amount, cfdi_use, payment_form, payment_method, concepts_count, first_concept, movement_id, linked_at, created_by_profile_id) VALUES (${hid}, ${inv.uuid}, ${inv.issuedDate}, ${inv.issuerRfc}, ${inv.issuerName}, ${inv.receiverRfc}, ${inv.receiverName}, ${inv.cfdiType}, ${inv.serie}, ${inv.folio}, ${inv.subtotal}, ${inv.discount}, ${inv.total}, ${inv.currency}, ${inv.vatAmount}, ${inv.vatWithheld}, ${inv.iepsAmount}, ${inv.cfdiUse}, ${inv.paymentForm}, ${inv.paymentMethod}, ${inv.conceptsCount}, ${inv.firstConcept}, ${movementId}, ${movementId != null ? new Date().toISOString() : null}, ${creatorId}) RETURNING id`)) as unknown as { rows?: { id: number }[] } | { id: number }[];
           const rawNewId = rowsOfSql<{ id: number | string }>(res)[0]?.id ?? null;
           const newId = rawNewId == null ? null : Number(rawNewId);
           batchUuids.add(key);
@@ -4233,6 +5056,57 @@ export const Actions = {
     },
   }),
 
+  // Ajustes DIOT por proveedor (pista #8 del paquete contable): el tipo
+  // de operación, el tipo de tercero y la región fronteriza se eligen
+  // una vez por proveedor en la vista DIOT y se guardan para los meses
+  // siguientes. Sin la tabla diot_providers, la lectura devuelve vacío
+  // (operación 85 por defecto) y el guardado falla con mensaje formal.
+  // Validación (instructivo SAT §3.4): para tercero 04 valen 02, 03,
+  // 06, 08 y 85; para tercero 15 solo 87. El extranjero (05) queda
+  // fuera de v1. El manifiesto (campo 54) no se guarda: es 01 por
+  // defecto y su interruptor vive solo en la vista.
+  getDiotProviders: defineAction({
+    description: "Reads the household's DIOT provider settings (operation type, third-party type and border region per RFC). Returns an empty list when the diot_providers table is missing.",
+    request: z.object({ householdId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true), providers: z.array(z.object({ issuerRfc: z.string(), operationType: z.string(), thirdPartyType: z.string(), borderRegion: z.string().nullable() })) }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await diotProvidersTableExists(db, hid))) return { ok: true as const, providers: [] as { issuerRfc: string; operationType: string; thirdPartyType: string; borderRegion: string | null }[] };
+      const settings = await readDiotProviders(db, hid);
+      const providers = [...settings.entries()]
+        .map(([issuerRfc, s]) => ({ issuerRfc, operationType: s.operationType, thirdPartyType: s.thirdPartyType, borderRegion: s.borderRegion }))
+        .sort((a, b) => a.issuerRfc.localeCompare(b.issuerRfc));
+      return { ok: true as const, providers };
+    },
+  }),
+
+  saveDiotProvider: defineAction({
+    description: "Saves (upserts) one DIOT provider setting for the household: operation type, third-party type and border region for an RFC.",
+    request: z.object({
+      householdId: z.number().int().positive(),
+      issuerRfc: z.string().min(12).max(13),
+      operationType: z.string(),
+      thirdPartyType: z.string(),
+      borderRegion: z.string().nullable(),
+    }),
+    response: z.object({ ok: z.literal(true), provider: z.object({ issuerRfc: z.string(), operationType: z.string(), thirdPartyType: z.string(), borderRegion: z.string().nullable() }) }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (!(await diotProvidersTableExists(db, hid))) throw diotProvidersMissingError();
+      const issuerRfc = args.issuerRfc.trim().toUpperCase();
+      if (!/^[A-Z0-9]{12,13}$/.test(issuerRfc)) throw new Error("El RFC del proveedor no es válido.");
+      if (args.thirdPartyType !== "04" && args.thirdPartyType !== "15") throw new Error("El tipo de tercero no es válido.");
+      const validOps = args.thirdPartyType === "15" ? DIOT_OPERATIONS_15 : DIOT_OPERATIONS_04;
+      if (!validOps.includes(args.operationType)) throw new Error("El tipo de operación no corresponde al tipo de tercero.");
+      if (args.borderRegion !== null && args.borderRegion !== "N" && args.borderRegion !== "S") throw new Error("La región fronteriza no es válida.");
+      await db.execute(sql`INSERT INTO diot_providers (household_id, issuer_rfc, operation_type, third_party_type, border_region) VALUES (${hid}, ${issuerRfc}, ${args.operationType}, ${args.thirdPartyType}, ${args.borderRegion}) ON CONFLICT (household_id, issuer_rfc) DO UPDATE SET operation_type = EXCLUDED.operation_type, third_party_type = EXCLUDED.third_party_type, border_region = EXCLUDED.border_region, updated_at = now()`);
+      ctx.invalidateQueries();
+      return { ok: true as const, provider: { issuerRfc, operationType: args.operationType, thirdPartyType: args.thirdPartyType, borderRegion: args.borderRegion } };
+    },
+  }),
+
   // Borra el registro de la factura. La puede borrar el administrador del
   // hogar o quien la subió (misma regla que el borrado de patrimonio). El
   // gasto ligado conserva su IVA; la factura puede volver a subirse.
@@ -4255,6 +5129,260 @@ export const Actions = {
       await db.execute(sql`DELETE FROM invoices WHERE id = ${args.invoiceId}`);
       ctx.invalidateQueries();
       return { ok: true as const };
+    },
+  }),
+
+  // Validación SAT por metadata (pista #5 del paquete contable): recibe
+  // la metadata ya parseada en el teléfono, cruza por UUID + total en 5
+  // estados y guarda la corrida en `pendiente` SIN aplicar nada. Subir no
+  // cambia ninguna cifra: solo confirmSatValidation excluye las canceladas
+  // del acreditable. Solo el administrador, solo con premium (plan
+  // Familiar pagado); sin premium o sin el SQL, 400 con mensaje formal.
+  validateSatMetadata: defineAction({
+    description: "Crosses SAT metadata rows (already parsed on the phone) against the household invoices by UUID and total, and stores the run as pending. Uploading changes no figure; only confirmSatValidation excludes cancelled invoices from the creditable VAT. Admin only, premium only.",
+    request: z.object({ householdId: z.number().int().positive(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), fileName: z.string().min(1).max(200), rows: z.array(satMetadataRowSchema).min(1).max(2000) }),
+    response: z.object({ ok: z.literal(true), validation: satValidationSchema, rejected: z.array(z.object({ index: z.number(), reason: z.string() })) }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      requireSatAdmin(ctx);
+      // La disponibilidad de la función se comprueba antes que el
+      // candado premium: si falta el SQL, el mensaje de migración debe
+      // llegar aunque falten también las columnas del premium (DB2).
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      if (!(await satColumnsExist(db, hid)) || !(await satValidationsExist(db, hid))) throw satValidationsMissingError();
+      await requirePremiumHousehold(db, hid);
+      const [y, mo] = args.month.split("-").map(Number);
+      const monthStart = `${args.month}-01`;
+      const nextMonth = new Date(y!, mo!, 1);
+      const monthEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
+      // IVA cobrado del mes (misma fórmula y mismos filtros que
+      // getFinancialAnalysis): solo para el antes/después propuesto.
+      const profilesR = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, hid));
+      const myProfileIds = new Set(profilesR.filter((p) => p.userId === ctx.user.id).map((p) => p.id));
+      const isAdmin = ctx.userRole === "admin";
+      const visSql = isAdmin
+        ? sql`TRUE`
+        : myProfileIds.size > 0
+          ? sql`(visibility = 'shared' OR profile_id IN (${sql.join([...myProfileIds].map((id) => sql`${id}`), sql`, `)}))`
+          : sql`visibility = 'shared'`;
+      const activeSql = sql`reversal_of_id IS NULL AND id NOT IN (SELECT reversal_of_id FROM movements WHERE household_id = ${hid} AND reversal_of_id IS NOT NULL)`;
+      let taxCollected = 0;
+      if (await taxColumnsExist(db, hid)) {
+        const taxRows = rowsOfSql<{ c: number }>(await db.execute(sql`SELECT COALESCE(SUM(CASE WHEN type = 'income' AND tax_amount IS NOT NULL THEN tax_amount ELSE 0 END), 0) AS c FROM movements WHERE household_id = ${hid} AND date >= ${monthStart} AND date < ${monthEnd} AND ${activeSql} AND ${visSql}`));
+        taxCollected = round2(Number(taxRows[0]?.c ?? 0));
+      }
+      const allInvoices = await readInvoices(db, hid);
+      const monthInvoices = allInvoices.filter((inv) => inv.issuedDate.startsWith(args.month));
+      const marks = await readInvoiceSatMarks(db, hid);
+      const byUuid = new Map<string, InvoiceRow>();
+      for (const inv of allInvoices) byUuid.set(inv.uuid.toLowerCase(), inv);
+      // Validación por fila: UUID duplicado (se toma la primera aparición)
+      // y estado distinto de Vigente/Cancelado se rechazan con su motivo,
+      // sin abortar la corrida. Efecto distinto de `I` («otro efecto»: sin
+      // notas de crédito en v1) no entra en el cruce: se guarda y cuenta
+      // como solo en SAT, con su efecto a la vista.
+      const rejected: { index: number; reason: string }[] = [];
+      const seen = new Set<string>();
+      type AcceptedRow = SatMetadataRowInput & { pos: number; statusNorm: "Vigente" | "Cancelado"; otroEfecto: boolean };
+      const accepted: AcceptedRow[] = [];
+      for (let i = 0; i < args.rows.length; i++) {
+        const row = args.rows[i]!;
+        const key = row.uuid.toLowerCase();
+        if (seen.has(key)) { rejected.push({ index: i, reason: "UUID duplicado en el archivo" }); continue; }
+        const statusLower = row.status.trim().toLowerCase();
+        if (statusLower !== "vigente" && statusLower !== "cancelado") { rejected.push({ index: i, reason: "Estado no válido (debe ser Vigente o Cancelado)" }); continue; }
+        // Solo una fila aceptada reserva su UUID: una fila rechazada por
+        // estado no bloquea otra fila con el mismo UUID (D7/D8).
+        seen.add(key);
+        const efectoNorm = row.efecto == null ? null : row.efecto.trim().toUpperCase() || null;
+        accepted.push({ ...row, pos: accepted.length, statusNorm: statusLower === "vigente" ? "Vigente" : "Cancelado", otroEfecto: efectoNorm != null && efectoNorm !== "I" });
+      }
+      // Cruce por UUID (sin distinguir mayúsculas; manda el UUID, no la
+      // fecha: una factura de otro mes cruzada se marca en su mes).
+      const matchedByPos = new Map<number, InvoiceRow>();
+      for (const row of accepted) {
+        if (row.otroEfecto) continue;
+        const inv = byUuid.get(row.uuid.toLowerCase());
+        if (inv) matchedByPos.set(row.pos, inv);
+      }
+      const rowByInvoiceId = new Map<number, AcceptedRow>();
+      for (const row of accepted) {
+        const inv = matchedByPos.get(row.pos);
+        if (inv) rowByInvoiceId.set(inv.id, row);
+      }
+      // Clasificación de las facturas del mes, en orden de prioridad: sin
+      // metadata; cancelada (el estado manda aunque el total no coincida:
+      // la cancelación es del folio); vigente con total igual (±$0.01);
+      // vigente con total distinto. La exclusión ya confirmada no se toca:
+      // si la metadata nueva ya no trae ese UUID, la factura queda «sin
+      // metadata» pero su exclusión se mantiene (§10.6).
+      const vatOf = (inv: InvoiceRow): number => round2(inv.vatAmount - inv.vatWithheld);
+      const vigentes: SatValidationAnalysis["vigentes"] = [];
+      const canceladas: SatValidationAnalysis["canceladas"] = [];
+      const noCoinciden: SatValidationAnalysis["noCoinciden"] = [];
+      const sinMetadata: SatValidationAnalysis["sinMetadata"] = [];
+      let excludedVat = 0;
+      let keptExcludedVat = 0;
+      let keptExcludedCount = 0;
+      for (const inv of monthInvoices) {
+        const alreadyExcluded = marks.get(inv.id)?.status === "cancelada_confirmada";
+        const row = rowByInvoiceId.get(inv.id);
+        const vat = vatOf(inv);
+        const issuerName = inv.issuerName ?? inv.issuerRfc;
+        if (!row) {
+          sinMetadata.push({ invoiceId: inv.id, issuerName, total: inv.total, vat, previouslyExcluded: alreadyExcluded });
+          if (alreadyExcluded) { keptExcludedVat = round2(keptExcludedVat + vat); keptExcludedCount++; }
+          continue;
+        }
+        if (row.statusNorm === "Cancelado") {
+          canceladas.push({ invoiceId: inv.id, issuerName, total: inv.total, vat, cancelledAt: row.cancelledAt, alreadyExcluded });
+          if (alreadyExcluded) { keptExcludedVat = round2(keptExcludedVat + vat); keptExcludedCount++; }
+          else excludedVat = round2(excludedVat + vat);
+        } else if (Math.abs(inv.total - row.total) <= 0.01) {
+          vigentes.push({ invoiceId: inv.id, issuerName, total: inv.total, vat });
+        } else {
+          noCoinciden.push({ invoiceId: inv.id, issuerName, appTotal: inv.total, satTotal: row.total, vat });
+        }
+      }
+      const soloSat: SatValidationAnalysis["soloSat"] = accepted
+        .filter((r) => r.otroEfecto || !matchedByPos.has(r.pos))
+        .map((r) => ({ uuid: r.uuid, issuerName: r.issuerName ?? r.issuerRfc, issuerRfc: r.issuerRfc, total: r.total, issuedDate: r.issuedDate, status: r.statusNorm, efecto: r.efecto }));
+      const counts = {
+        rows: accepted.length,
+        matched: matchedByPos.size,
+        vigente: vigentes.length,
+        cancelada: canceladas.length,
+        noCoincide: noCoinciden.length,
+        sinMetadata: sinMetadata.length,
+        soloSat: soloSat.length,
+      };
+      // Antes/después PROPUESTO (no aplicado): el acreditable de hoy
+      // excluye solo lo ya confirmado; el excluido nuevo es solo lo que
+      // esta corrida cancelaría por primera vez.
+      let creditableBefore = 0;
+      for (const inv of monthInvoices) {
+        if (marks.get(inv.id)?.status === "cancelada_confirmada") continue;
+        creditableBefore = round2(creditableBefore + vatOf(inv));
+      }
+      const creditableAfter = round2(creditableBefore - excludedVat);
+      const taxPayableBefore = round2(taxCollected - creditableBefore);
+      const taxPayableAfter = round2(taxCollected - creditableAfter);
+      const delta = round2(taxPayableAfter - taxPayableBefore);
+      let summary = `Se cruzaron ${monthInvoices.length} facturas de ${monthLabelEs(args.month)} con ${counts.rows} filas de la metadata del SAT. Coinciden ${counts.vigente}. Cancelada ${counts.cancelada}. Sin metadata ${counts.sinMetadata}. No coincide ${counts.noCoincide}. Solo en el SAT ${counts.soloSat}.`;
+      if (keptExcludedCount > 0) {
+        summary += ` Exclusión confirmada antes: ${keptExcludedCount} ${keptExcludedCount === 1 ? "factura" : "facturas"} por ${fmtMoneySat(keptExcludedVat)} ${keptExcludedCount === 1 ? "sigue" : "siguen"} fuera del acreditable.`;
+      }
+      const analysis: SatValidationAnalysis = {
+        summary,
+        counts,
+        vigentes,
+        canceladas,
+        noCoinciden,
+        sinMetadata,
+        soloSat,
+        efecto: { creditableBefore, creditableAfter, taxPayableBefore, taxPayableAfter, delta },
+        checklist: [
+          "Pida al emisor de la factura cancelada el comprobante que la sustituye (motivo 01) y suba su XML.",
+          "Si la factura cancelada ya se declaró en un mes anterior, la corrección es con declaración complementaria: lo confirma su contador.",
+          "Revise la factura que no coincide en total: el UUID es el mismo, el total no. Puede ser un error del archivo o una factura distinta.",
+          "Revise si la factura solo en el SAT es suya: si lo es, suba su XML; si no, no haga nada.",
+        ],
+      };
+      const uploaderId = await myProfileIdOf(db, hid, ctx.user.id);
+      const nowIso = new Date().toISOString();
+      const ins = (await db.execute(sql`INSERT INTO sat_validations (household_id, month, file_name, uploaded_at, uploaded_by_profile_id, status, rows_count, matched_count, vigente_count, cancelada_count, no_coincide_count, sin_metadata_count, solo_sat_count, analysis_json) VALUES (${hid}, ${args.month}, ${args.fileName}, ${nowIso}, ${uploaderId}, 'pendiente', ${counts.rows}, ${counts.matched}, ${counts.vigente}, ${counts.cancelada}, ${counts.noCoincide}, ${counts.sinMetadata}, ${counts.soloSat}, ${JSON.stringify(analysis)}) RETURNING id`)) as unknown as { rows?: { id: number | string }[] } | { id: number | string }[];
+      // postgres.js devuelve el bigint (int8) como TEXTO (mismo defecto
+      // que revocar passkeys y ligar facturas): Number() antes de
+      // comparar o guardar, o la confirmación no encontraría la corrida.
+      const rawId = rowsOfSql<{ id: number | string }>(ins)[0]?.id ?? null;
+      const validationId = rawId == null ? null : Number(rawId);
+      if (validationId == null) throw new Error("No se pudo guardar la validación.");
+      for (const row of accepted) {
+        const matched = matchedByPos.get(row.pos);
+        await db.execute(sql`INSERT INTO sat_metadata_rows (validation_id, household_id, uuid, issuer_rfc, issuer_name, total, issued_date, status, cancelled_at, efecto, matched_invoice_id) VALUES (${validationId}, ${hid}, ${row.uuid}, ${row.issuerRfc}, ${row.issuerName}, ${row.total}, ${row.issuedDate}, ${row.statusNorm}, ${row.cancelledAt}, ${row.efecto}, ${matched ? matched.id : null})`);
+      }
+      // Marcas informativas en las facturas (no cambian el acreditable).
+      // La exclusión ya confirmada no se toca: se mantiene aunque la
+      // metadata nueva diga otra cosa (§10.6).
+      const verifiedAt = nowIso;
+      const markInvoice = async (inv: InvoiceRow, status: SatStatus, cancelledAt: string | null, satTotal: number | null): Promise<void> => {
+        await db.execute(sql`UPDATE invoices SET sat_status = ${status}, sat_verified_at = ${verifiedAt}, sat_cancelled_at = ${cancelledAt}, sat_total = ${satTotal} WHERE id = ${inv.id}`);
+      };
+      for (const inv of monthInvoices) {
+        if (marks.get(inv.id)?.status === "cancelada_confirmada") continue;
+        const row = rowByInvoiceId.get(inv.id);
+        if (!row) await markInvoice(inv, "sin_metadata", null, null);
+        else if (row.statusNorm === "Cancelado") await markInvoice(inv, "cancelada", row.cancelledAt, row.total);
+        else if (Math.abs(inv.total - row.total) <= 0.01) await markInvoice(inv, "vigente", null, row.total);
+        else await markInvoice(inv, "no_coincide", null, row.total);
+      }
+      // Facturas de otros meses cruzadas por UUID: marca informativa
+      // (vigente / cancelada / no coincide), nunca sin_metadata: el
+      // archivo es del mes que se está viendo.
+      for (const [pos, inv] of matchedByPos) {
+        if (inv.issuedDate.startsWith(args.month)) continue;
+        if (marks.get(inv.id)?.status === "cancelada_confirmada") continue;
+        const row = accepted[pos]!;
+        if (row.statusNorm === "Cancelado") await markInvoice(inv, "cancelada", row.cancelledAt, row.total);
+        else if (Math.abs(inv.total - row.total) <= 0.01) await markInvoice(inv, "vigente", null, row.total);
+        else await markInvoice(inv, "no_coincide", null, row.total);
+      }
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        validation: {
+          validationId, status: "pendiente" as const, fileName: args.fileName, uploadedAt: nowIso, confirmedAt: null,
+          counts, creditableBefore, creditableAfter, taxPayableBefore, taxPayableAfter, excludedVat, analysis,
+        },
+        rejected,
+      };
+    },
+  }),
+
+  // Confirma una corrida de validación: las canceladas de esa corrida
+  // pasan a `cancelada_confirmada` y salen del acreditable a partir de
+  // ahí. Confirmación de la corrida completa, tal como se muestra (las
+  // canceladas se excluyen, el resto se mantiene); si una cancelada no
+  // debe excluirse, no se confirma esa corrida. Idempotente: confirmar
+  // dos veces la misma corrida no duplica nada.
+  confirmSatValidation: defineAction({
+    description: "Confirms a SAT metadata validation run: the cancelled invoices of the run become excluded from the creditable VAT. Whole-run confirmation, as shown. Idempotent.",
+    request: z.object({ householdId: z.number().int().positive(), validationId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true), validation: satValidationSchema }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      requireSatAdmin(ctx);
+      // Mismo orden que en validateSatMetadata: la disponibilidad de la
+      // función antes que el candado premium (mensaje de migración).
+      if (!(await invoicesTableExists(db, hid))) throw invoicesMissingError();
+      if (!(await satColumnsExist(db, hid)) || !(await satValidationsExist(db, hid))) throw satValidationsMissingError();
+      await requirePremiumHousehold(db, hid);
+      const row = await readSatValidationById(db, hid, args.validationId);
+      if (!row) throw new Error("Validación no encontrada.");
+      if (row.status === "confirmado") {
+        const view = satValidationFromRow(row);
+        if (!view) throw new Error("Validación no encontrada.");
+        return { ok: true as const, validation: view };
+      }
+      const metaRows = await readSatMetadataRows(db, args.validationId);
+      const confirmerId = await myProfileIdOf(db, hid, ctx.user.id);
+      const nowIso = new Date().toISOString();
+      // La cancelación es un hecho de la factura, no del mes: se excluyen
+      // todas las canceladas cruzadas de la corrida, sean del mes o no.
+      for (const mr of metaRows) {
+        if (mr.status !== "Cancelado" || mr.matched_invoice_id == null) continue;
+        const invoiceId = Number(mr.matched_invoice_id);
+        const cancelledAt = mr.cancelled_at == null ? null : (mr.cancelled_at instanceof Date ? mr.cancelled_at.toISOString().slice(0, 10) : String(mr.cancelled_at).slice(0, 10));
+        await db.execute(sql`UPDATE invoices SET sat_status = 'cancelada_confirmada', sat_cancelled_at = ${cancelledAt} WHERE id = ${invoiceId}`);
+      }
+      await db.execute(sql`UPDATE sat_validations SET status = 'confirmado', confirmed_at = ${nowIso}, confirmed_by_profile_id = ${confirmerId} WHERE id = ${args.validationId}`);
+      const updated = await readSatValidationById(db, hid, args.validationId);
+      const view = updated ? satValidationFromRow(updated) : null;
+      if (!view) throw new Error("Validación no encontrada.");
+      ctx.invalidateQueries();
+      return { ok: true as const, validation: view };
     },
   }),
 
@@ -4391,6 +5519,42 @@ export const Actions = {
       const db = ctx.db;
       await db.update(schema.households).set({ name: args.name, currency: args.currency, cutoffDay: args.cutoffDay, contributionRule: args.contributionRule, approvalRule: args.approvalRule, approvalThreshold: args.approvalThreshold, mode: args.mode }).where(eq(schema.households.id, args.id));
       ctx.invalidateQueries(); return { ok: true, id: args.id };
+    },
+  }),
+
+  // Régimen fiscal del hogar (pista ISR del paquete contable,
+  // 2026-12-06): se elige una vez y se puede cambiar después, solo el
+  // administrador, con confirmación en el cliente. Las estimaciones son
+  // derivadas (nada se guarda por mes): cambiar el régimen recalcula
+  // todo y no se guarda historial en v1. El despachador ya verificó la
+  // membresía («No pertenece a este hogar.»); aquí, en este orden:
+  // (1) solo el administrador, (2) columnas de la migración (sin
+  // ellas no se puede saber si hay premium), (3) premium, (4) régimen
+  // permitido. El régimen llega como string a propósito: con un
+  // z.enum, «arrendamiento» fallaría en el zod del despachador con su
+  // mensaje genérico y la especificación pide el 400 exacto «Ese
+  // régimen no se estima en esta versión.». Sin analítica nueva: el
+  // cambio de régimen no es una acción de uso que se registre.
+  setTaxRegime: defineAction({
+    description: "Sets the household tax regime for the ISR estimate (RESICO or business activity). Admin only, premium only.",
+    request: z.object({ householdId: z.number().int().positive(), regime: z.string() }),
+    response: z.object({ ok: z.literal(true), taxRegime: z.enum(["resico", "actividad_empresarial"]), taxRegimeSetAt: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (ctx.userRole !== "admin") throw new Error("Solo el administrador del hogar puede elegir el régimen.");
+      const settings = await readHouseholdTaxSettings(db, hid);
+      if (!settings.columnsExist) throw new Error("ISR no disponible: falta aplicar la migración en la base de datos (add-households-tax-regime.sql).");
+      if (!isPremiumHousehold(settings)) throw new Error("La estimación de ISR es parte del plan Familiar.");
+      if (args.regime !== "resico" && args.regime !== "actividad_empresarial") throw new Error("Ese régimen no se estima en esta versión.");
+      const nowIso = new Date().toISOString();
+      try {
+        await db.execute(sql`UPDATE households SET tax_regime = ${args.regime}, tax_regime_set_at = ${nowIso} WHERE id = ${hid}`);
+      } catch {
+        throw new Error("ISR no disponible: falta aplicar la migración en la base de datos (add-households-tax-regime.sql).");
+      }
+      ctx.invalidateQueries();
+      return { ok: true as const, taxRegime: args.regime, taxRegimeSetAt: nowIso };
     },
   }),
 
@@ -8049,6 +9213,14 @@ export const Actions = {
     response: z.object({ created: z.number() }),
     async handler(ctx, args) {
       return checkPeriodicAlerts(ctx, args.householdId);
+    },
+  }),
+  checkIvaReminder: defineAction({
+    description: "Creates the monthly VAT return reminder when it applies (first notice on day 10, reminder on day 16, 'due today' on day 17; declared month is the previous one; only when there is something to declare). One notice per household member; the day 16/17 notice replaces the unread earlier one. Returns how many were created.",
+    request: z.object({ householdId: z.number() }),
+    response: z.object({ created: z.number() }),
+    async handler(ctx, args) {
+      return checkIvaReminderInternal(ctx, args.householdId);
     },
   }),
 } satisfies ActionsModule;

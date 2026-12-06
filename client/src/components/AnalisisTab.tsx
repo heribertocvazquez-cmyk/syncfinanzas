@@ -1,6 +1,7 @@
 // Pestaña «Análisis» (2026-12-05): análisis financiero con IVA del mes.
-// Cuatro vistas: Resumen del mes, IVA, Tendencias (12 meses) y
-// Presupuestos. Los importes vienen del servidor (getFinancialAnalysis)
+// Cinco vistas: Resumen del mes, IVA, Tendencias (12 meses),
+// Presupuestos y Biblioteca (pista #7: cálculos y bases legales, sin
+// servidor). Los importes vienen del servidor (getFinancialAnalysis)
 // en moneda del hogar; el IVA nunca entra en saldos, Disponible,
 // «Te queda del mes», presupuestos, tandas ni fondos: solo se muestra.
 // Datos viejos sin IVA: no se estima nada; se muestra la cobertura
@@ -9,6 +10,9 @@
 // «Sugerencias»: hasta 3 visibles + «Ver todas (N)», calculadas en el
 // cliente con computeSuggestions a partir de la misma respuesta.
 // Las sugerencias viven solo aquí: nada va a la campana.
+// La tarjeta «IVA a pagar» trae el botón «Fijar en Inicio» (pista #7)
+// solo cuando se ve el mes declarado y hoy es día 1–17 del mes de la
+// fecha límite: fija una tarjeta en Inicio que se quita sola el día 18.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
@@ -16,15 +20,22 @@ import { money2 } from "../lib/format";
 import { computeSuggestions, type AnalysisSuggestion } from "../lib/analysisSuggestions";
 import { buildMonthPdf, buildMonthXlsx, buildSummaryText, downloadBlobFile, monthPdfFilename, monthXlsxFilename } from "../lib/monthExport";
 import { logUsageEvent } from "../lib/usageLog";
+import { BIBLIOTECA_ENTRADAS_ORDENADAS } from "../lib/bibliotecaContable";
+import { clearIvaPin, readIvaPin, writeIvaPin } from "../lib/ivaPin";
+import { declaredMonthOf, isPinWindow, todayYm } from "../lib/ivaReminder";
 import { FacturasSection } from "./InvoiceSection";
+import { DiotSection } from "./DiotSection";
 
-export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos";
+export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos" | "isr" | "diot" | "biblioteca";
 
 const VIEWS: { id: AnalysisView; label: string }[] = [
   { id: "resumen", label: "Resumen del mes" },
   { id: "iva", label: "IVA" },
   { id: "tendencias", label: "Tendencias" },
   { id: "presupuestos", label: "Presupuestos" },
+  { id: "isr", label: "ISR" },
+  { id: "diot", label: "DIOT" },
+  { id: "biblioteca", label: "Biblioteca" },
 ];
 
 function todayMonth(): string {
@@ -87,16 +98,30 @@ function TaxByRateTable({ taxByRate, title }: { taxByRate: TaxByRateRow[]; title
 
 type AnalysisData = NonNullable<Awaited<ReturnType<typeof api.getFinancialAnalysis>>>;
 
-// Tarjeta «IVA a pagar» (2026-12-05, mejora #3 del pull de 1,000): el
-// IVA cobrado del mes menos el IVA acreditable de las facturas
-// recibidas (trasladado − retenido). El IVA de los gastos sin factura
-// NO se resta aquí: vive en la brecha (gastos sin factura) y solo el
-// IVA de facturas recibidas es acreditable. Negativo = saldo a favor,
-// que se muestra por su valor absoluto, nunca como un negativo sin
-// explicar. Segunda tarjeta de la vista IVA, después de «IVA por
-// tasa», en ambas ramas. Sin columnas de IVA, dice «IVA no disponible».
-function TaxPayableCard({ d }: { d: AnalysisData }) {
+// Tarjeta «IVA a pagar» (2026-12-05, mejora #3 del pull de 1,000;
+// desglose del retenido, 2026-12-06, mejora #10): el IVA cobrado del
+// mes menos el IVA acreditable de las facturas recibidas (trasladado −
+// retenido). El retenido tiene filas propias, siempre visibles,
+// incluso en $0.00; la nota del crédito diferido (art. 5, fr. IV,
+// LIVA) solo aparece cuando el retenido es mayor a $0.00. El IVA de
+// los gastos sin factura NO se resta aquí: vive en la brecha (gastos
+// sin factura) y solo el IVA de facturas recibidas es acreditable.
+// Negativo = saldo a favor, que se muestra por su valor absoluto,
+// nunca como un negativo sin explicar. Segunda tarjeta de la vista
+// IVA, después de «IVA por tasa», en ambas ramas. Sin columnas de
+// IVA, dice «IVA no disponible». Con facturas canceladas excluidas
+// tras confirmar la validación SAT (pista #5), la línea del efecto
+// muestra el monto excluido.
+// «Fijar en Inicio» (pista #7): solo cuando el mes en pantalla es el
+// mes declarado y hoy es día 1–17 del mes de la fecha límite; fija la
+// tarjeta en Inicio (preferencia del dispositivo, sin servidor).
+function TaxPayableCard({ d, householdId, month }: { d: AnalysisData; householdId: number; month: string }) {
   const s = d.summary;
+  // El pin se lee en cada render (antes de los retornos: las reglas de
+  // los hooks no admiten llamadas condicionales).
+  const [, setPinTick] = useState(0);
+  const pin = readIvaPin();
+  const pinned = pin != null && pin.householdId === householdId && pin.month === month;
   if (!d.taxAvailable) {
     return (
       <div className="rounded-xl border border-[var(--border)] p-3">
@@ -109,22 +134,39 @@ function TaxPayableCard({ d }: { d: AnalysisData }) {
   // #1 y #2), la tarjeta no se muestra: nunca un «$NaN».
   if (s.taxCollected == null || s.taxPayable == null) return null;
   const creditable = d.invoices.creditableVat;
+  const cancelledExcluded = d.invoices.cancelledExcludedVat ?? 0;
+  const showPin = month === declaredMonthOf(todayYm()) && isPinWindow(new Date().getDate());
+  const togglePin = () => {
+    if (pinned) clearIvaPin();
+    else writeIvaPin(householdId, month);
+    setPinTick((t) => t + 1);
+  };
   return (
     <div className="rounded-xl border-2 border-[var(--gold)] p-3">
       <p className="font-bold">IVA a pagar</p>
       <div className="mt-2 text-sm">
         <div className="flex justify-between"><span>IVA cobrado</span><span className="font-bold">{money2(s.taxCollected)}</span></div>
         <p className="text-xs text-[var(--dim)] mt-0.5">{s.collectedWithTaxCount === 0 ? "Sin ingresos con IVA registrado" : `${s.collectedWithTaxCount} de ${s.totalIncomeCount} ingresos con IVA registrado (${money2(s.collectedWithTaxAmount)}) · ${s.collectedWithoutTaxCount} sin IVA (${money2(s.collectedWithoutTaxAmount)})`}</p>
-        <div className="flex justify-between mt-2"><span>IVA acreditable</span><span className="font-bold">{money2(creditable)}</span></div>
-        <p className="text-xs text-[var(--dim)] mt-0.5">trasladado {money2(d.invoices.transferredVat)} − retenido {money2(d.invoices.withheldVat)}</p>
+        <div className="flex justify-between mt-2"><span>IVA trasladado (facturas)</span><span className="font-bold">{money2(d.invoices.transferredVat)}</span></div>
+        <div className="flex justify-between"><span>menos: IVA retenido</span><span className="font-bold">{money2(d.invoices.withheldVat)}</span></div>
+        <div className="flex justify-between"><span>IVA acreditable</span><span className="font-bold">{money2(creditable)}</span></div>
+        {cancelledExcluded > 0 && (
+          <p className="text-xs text-[var(--dim)] mt-0.5">Trasladado {money2(d.invoices.transferredVat)} · Canceladas −{money2(cancelledExcluded)} · Retenido {money2(d.invoices.withheldVat)} · Acreditable {money2(creditable)}</p>
+        )}
       </div>
       <p className="text-lg font-extrabold mt-3">{s.taxPayable >= 0 ? `IVA a pagar ${money2(s.taxPayable)}` : `Saldo a favor ${money2(-s.taxPayable)}`}</p>
+      {showPin && (
+        <button type="button" aria-pressed={pinned} onClick={togglePin} className="mt-3 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">
+          {pinned ? "Fijado en Inicio" : "Fijar en Inicio"}
+        </button>
+      )}
       {s.taxCollected > 0 && (
         <div className="mt-3">
           <TaxByRateTable taxByRate={d.taxCollectedByRate ?? []} title="IVA cobrado por tasa" />
         </div>
       )}
-      <p className="text-xs text-[var(--dim)] mt-3">Solo el IVA de las facturas recibidas es acreditable; el IVA de gastos sin factura no se resta aquí.</p>
+      <p className="text-xs text-[var(--dim)] mt-3">Solo el IVA de las facturas recibidas es acreditable; el IVA de gastos sin factura no se resta aquí.{d.invoices.withheldVat > 0 ? " El retenido ya está restado dentro del acreditable y no se resta dos veces. El IVA retenido se acredita en la declaración del mes siguiente al entero (art. 5, fr. IV, LIVA); la app no lo arrastra sola: anótelo para su contador." : ""}</p>
+      <p className="text-xs text-[var(--dim)] mt-2">La fecha límite es el día 17. Según el sexto dígito de su RFC puede tener días hábiles adicionales (Decreto del 26 de diciembre de 2013, art. 5.1): consúltelo con su contador.</p>
     </div>
   );
 }
@@ -194,14 +236,267 @@ function DeductibleCard({ d }: { d: AnalysisData }) {
   );
 }
 
-export function AnalisisTab({ householdId, onGoMovements }: { householdId: number; onGoMovements?: () => void }) {
-  const [month, setMonth] = useState(todayMonth);
-  const [view, setView] = useState<AnalysisView>("resumen");
+const REGIME_LABELS: Record<"resico" | "actividad_empresarial", string> = {
+  resico: "RESICO personas físicas",
+  actividad_empresarial: "Actividad empresarial y profesional",
+};
+
+function fmtLongDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" });
+}
+
+// Vista «ISR» (2026-12-06, pista ISR del paquete contable): estimación
+// del ISR del mes y del acumulado del ejercicio con el régimen elegido
+// una vez (solo el administrador). V1 estima solo RESICO y actividad
+// empresarial y profesional; arrendamiento y asalariado no se ofrecen.
+// Esto no es una declaración ni asesoría fiscal. El ISR a pagar del
+// mes NO se calcula en v1 (la app no guarda pagos provisionales
+// anteriores ni retenciones): se muestra «sin dato», nunca un número
+// sin esa resta. Sin premium, sin régimen, en moneda distinta de MXN
+// o sin IVA/deducibles, la vista dice el motivo exacto, nunca «$NaN».
+// Sin los campos (respuesta vieja), muestra «ISR no disponible».
+function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisData; householdId: number; onSaved: () => void; onShowDeductibles: () => void }) {
+  const [selected, setSelected] = useState<"resico" | "actividad_empresarial" | null>(null);
+  const [resicoConfirmed, setResicoConfirmed] = useState(false);
+  const [showSelector, setShowSelector] = useState(false);
+  const [confirmChange, setConfirmChange] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const s = d.summary;
+  const isAdmin = d.isAdmin ?? false;
+  const canSave = selected != null && (selected !== "resico" || resicoConfirmed) && !saving;
+  const saveRegime = async () => {
+    if (selected == null || !canSave) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.setTaxRegime({ householdId, regime: selected });
+      setShowSelector(false);
+      setConfirmChange(false);
+      setSelected(null);
+      setResicoConfirmed(false);
+      onSaved();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "No se pudo guardar el régimen.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const selector = (
+    <div className="space-y-3">
+      <p className="text-sm text-[var(--dim)]">Elija su régimen una vez: la app estima el ISR con los ingresos y los gastos marcados deducibles.</p>
+      <button
+        type="button"
+        onClick={() => setSelected("resico")}
+        aria-pressed={selected === "resico"}
+        className={`w-full text-left rounded-xl border p-3 ${selected === "resico" ? "border-2 border-[var(--accent)]" : "border-[var(--border)]"}`}
+      >
+        <p className="font-bold">RESICO personas físicas</p>
+        <p className="text-sm mt-1">Tasa baja sobre lo que usted cobró, sin restar gastos.</p>
+        <p className="text-sm text-[var(--dim)] mt-1">ISR = ingresos sin IVA × tasa (1% a 2.5%)</p>
+      </button>
+      <button
+        type="button"
+        onClick={() => setSelected("actividad_empresarial")}
+        aria-pressed={selected === "actividad_empresarial"}
+        className={`w-full text-left rounded-xl border p-3 ${selected === "actividad_empresarial" ? "border-2 border-[var(--accent)]" : "border-[var(--border)]"}`}
+      >
+        <p className="font-bold">Actividad empresarial y profesional</p>
+        <p className="text-sm mt-1">Tarifa progresiva sobre la utilidad: ingresos menos deducciones.</p>
+        <p className="text-sm text-[var(--dim)] mt-1">ISR = tarifa del art. 96 sobre (ingresos sin IVA − deducciones que cumplen)</p>
+      </button>
+      <p className="text-sm text-[var(--dim)]">Arrendamiento y asalariado no se estiman en esta versión: la app no tiene los datos que esos regímenes necesitan. El detalle está en la Biblioteca.</p>
+      {selected === "resico" && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={resicoConfirmed} onChange={(e) => setResicoConfirmed(e.target.checked)} className="mt-1" />
+          <span>Confirmo que mis ingresos del ejercicio anterior no pasaron de $3,500,000.00</span>
+        </label>
+      )}
+      {isAdmin ? (
+        <>
+          <button type="button" onClick={() => void saveRegime()} disabled={!canSave} className="px-3 py-1.5 rounded-full border border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)] text-sm font-bold disabled:opacity-50">
+            {saving ? "Guardando…" : "Guardar mi régimen"}
+          </button>
+          {saveError && <p className="text-sm text-[var(--red)]">{saveError}</p>}
+        </>
+      ) : (
+        <p className="text-sm text-[var(--dim)]">Solo el administrador del hogar puede elegir el régimen.</p>
+      )}
+    </div>
+  );
+  if (d.isrPremium == null || d.taxRegime === undefined) {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">ISR estimado</p>
+        <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible.</p>
+      </div>
+    );
+  }
+  if (!d.isrPremium) {
+    return (
+      <div className="rounded-xl border-2 border-[var(--gold)] p-3">
+        <p className="font-bold">Estimación de ISR — parte del plan Familiar ($56.84 al mes, con 30 días gratis).</p>
+        {d.isrUnavailableReason === "sin_columnas" && (
+          <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible: falta aplicar la migración en la base de datos (add-households-tax-regime.sql).</p>
+        )}
+      </div>
+    );
+  }
+  if (d.isrUnavailableReason === "moneda_no_mxn") {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">ISR estimado</p>
+        <p className="text-sm text-[var(--dim)] mt-1">La estimación de ISR solo está disponible para hogares en pesos (MXN): las tarifas son en pesos.</p>
+      </div>
+    );
+  }
+  if (d.isrUnavailableReason === "sin_iva") {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">ISR estimado</p>
+        <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible: sin IVA registrado no se conocen los ingresos sin IVA.</p>
+      </div>
+    );
+  }
+  if (d.isrUnavailableReason === "sin_deducible") {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">ISR estimado</p>
+        <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible: falta aplicar la migración en la base de datos (add-movements-deductible.sql).</p>
+      </div>
+    );
+  }
+  if (d.taxRegime == null || d.isr == null) {
+    return (
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="font-bold">ISR estimado</p>
+        <div className="mt-2">{selector}</div>
+      </div>
+    );
+  }
+  const isr = d.isr;
+  const regimeLabel = REGIME_LABELS[isr.regime];
+  const rateLine = isr.rateApplied.kind === "resico"
+    ? `${(isr.rateApplied.ratePct ?? 0).toFixed(2)}% — ingresos hasta ${money2(isr.rateApplied.upTo ?? 0)}`
+    : isr.baseMonth <= 0
+      ? null
+      : `Cuota fija ${money2(isr.rateApplied.fixed ?? 0)} + ${(isr.rateApplied.pct ?? 0).toFixed(2)}% sobre el excedente de ${money2(isr.rateApplied.lower ?? 0)}`;
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-[var(--border)] p-3">
+        <p className="text-sm"><span className="font-bold">Régimen: {regimeLabel}</span>{d.taxRegimeSetAt ? ` · elegido el ${fmtLongDate(d.taxRegimeSetAt)}` : ""}</p>
+        {isAdmin && !showSelector && !confirmChange && (
+          <button type="button" onClick={() => setConfirmChange(true)} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Cambiar</button>
+        )}
+        {confirmChange && (
+          <div className="mt-3 rounded-xl border border-[var(--border)] p-3">
+            <p className="text-sm">Al cambiar el régimen, la estimación se recalcula con las reglas del nuevo régimen. Sus movimientos y sus marcas no cambian.</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => { setConfirmChange(false); setShowSelector(true); }} className="px-3 py-1.5 rounded-full border border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)] text-sm font-bold">Cambiar régimen</button>
+              <button type="button" onClick={() => setConfirmChange(false)} className="px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Cancelar</button>
+            </div>
+          </div>
+        )}
+        {showSelector && <div className="mt-3">{selector}</div>}
+      </div>
+
+      {!showSelector && (
+        <>
+          <div className="rounded-xl border-2 border-[var(--accent)] p-3">
+            <p className="font-bold">ISR estimado del mes</p>
+            {isr.baseMonth <= 0 ? (
+              <p className="font-bold text-lg mt-2">Sin base gravable este mes</p>
+            ) : (
+              <p className="font-bold text-lg mt-2">ISR estimado: {money2(isr.isrMonth)}</p>
+            )}
+            <div className="mt-2 text-sm">
+              <div className="flex justify-between"><span>Ingresos del mes</span><span className="font-bold">{money2(s.income)}</span></div>
+              <div className="flex justify-between mt-1"><span>Menos: IVA cobrado</span><span className="font-bold">−{money2(isr.taxCollected)}</span></div>
+              <div className="flex justify-between mt-1"><span>Ingresos sin IVA</span><span className="font-bold">{money2(isr.incomeWithoutVat)}</span></div>
+              <p className="text-xs text-[var(--dim)] mt-0.5">{isr.collectedWithTaxCount} de {isr.totalIncomeCount} ingresos con IVA registrado</p>
+              {isr.regime === "actividad_empresarial" && (
+                <>
+                  <div className="flex justify-between mt-1"><span>Menos: deducciones que cumplen</span><span className="font-bold">−{money2(isr.deductibleOkAmount)}</span></div>
+                  <p className="text-xs text-[var(--dim)] mt-0.5">{isr.deductibleOkCount} {isr.deductibleOkCount === 1 ? "gasto" : "gastos"} · Por revisar: {money2(isr.deductibleReviewAmount)} ({isr.deductibleReviewCount} {isr.deductibleReviewCount === 1 ? "gasto" : "gastos"}) — no restan hasta que su contador los valide</p>
+                  {isr.deductibleReviewAmount > 0 && (
+                    <button type="button" onClick={onShowDeductibles} className="text-sm font-bold text-[var(--accent)] mt-1">Ver los deducibles por revisar</button>
+                  )}
+                  <div className="flex justify-between mt-1"><span>Base</span><span className="font-bold">{money2(isr.baseMonth)}</span></div>
+                </>
+              )}
+              {isr.regime === "resico" && (
+                <div className="flex justify-between mt-1"><span>Base</span><span className="font-bold">{money2(isr.baseMonth)}</span></div>
+              )}
+              {rateLine && (
+                <div className="flex justify-between mt-1"><span>Tasa / tarifa aplicada</span><span className="font-bold text-right">{rateLine}</span></div>
+              )}
+              <div className="flex justify-between mt-1"><span>ISR estimado del mes</span><span className="font-bold">{money2(isr.isrMonth)}</span></div>
+            </div>
+            {isr.regime === "resico" && (
+              <p className="text-sm text-[var(--dim)] mt-2">En RESICO no se restan gastos: sus {money2(s.deductibleAmount ?? 0)} deducibles no bajan este ISR.</p>
+            )}
+            {isr.regime === "actividad_empresarial" && (
+              <p className="text-xs text-[var(--dim)] mt-2">Referencia del mes. El pago provisional es acumulativo: este número no es lo que se paga.</p>
+            )}
+          </div>
+
+          {isr.regime === "actividad_empresarial" && isr.deductibleReviewAmount > 0 && isr.baseMonthAllDeductible != null && isr.isrMonthAllDeductible != null && (
+            <div className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">Si su contador valida los gastos por revisar</p>
+              <div className="mt-2 text-sm">
+                <div className="flex justify-between"><span>Base</span><span className="font-bold">{money2(isr.baseMonthAllDeductible)}</span></div>
+                <div className="flex justify-between mt-1"><span>ISR estimado del mes</span><span className="font-bold">{money2(isr.isrMonthAllDeductible)}</span></div>
+              </div>
+              <p className="text-sm text-[var(--dim)] mt-1">Validar los {money2(isr.deductibleReviewAmount)} por revisar bajaría el ISR estimado del mes en {money2(Math.max(0, Math.round((isr.isrMonth - isr.isrMonthAllDeductible) * 100) / 100))}.</p>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--border)] p-3">
+            <p className="font-bold">Acumulado del ejercicio</p>
+            {isr.regime === "resico" ? (
+              <>
+                <p className="text-sm text-[var(--dim)] mt-1">Pagos mensuales definitivos (art. 113-E): el acumulado es la suma de los pagos del año.</p>
+                <p className="text-sm mt-2">ISR acumulado de enero a {fmtMonth(d.month).toLowerCase()}: <span className="font-bold">{money2(isr.isrAccumulated ?? 0)}</span> ({isr.monthsCounted} {isr.monthsCounted === 1 ? "mes" : "meses"})</p>
+              </>
+            ) : (
+              <>
+                <div className="mt-2 text-sm">
+                  <div className="flex justify-between"><span>Ingresos sin IVA acumulados</span><span className="font-bold">{money2(isr.ytdIncomeWithoutVat)}</span></div>
+                  <div className="flex justify-between mt-1"><span>Deducciones que cumplen acumuladas</span><span className="font-bold">−{money2(isr.ytdDeductibleOk)}</span></div>
+                  <div className="flex justify-between mt-1"><span>Base acumulada</span><span className="font-bold">{money2(isr.ytdBase)}</span></div>
+                  {isr.isrAccumulated != null ? (
+                    <div className="flex justify-between mt-1"><span>ISR acumulado del ejercicio</span><span className="font-bold">{money2(isr.isrAccumulated)}</span></div>
+                  ) : (
+                    <p className="text-sm text-[var(--dim)] mt-1">El acumulado del ejercicio necesita las tarifas del art. 106 de febrero a noviembre, pendientes de verificación con el contador.</p>
+                  )}
+                </div>
+                <p className="text-sm mt-2">Menos: pagos provisionales anteriores y retenciones: sin dato — la app no los guarda. Réstelos con su contador.</p>
+                <p className="text-sm font-bold mt-1">ISR a pagar en el mes: no calculado</p>
+              </>
+            )}
+            <p className="text-xs text-[var(--dim)] mt-2">El acumulado necesita los meses de enero al mes actual: si un mes no tiene movimientos registrados, suma $0.00.</p>
+          </div>
+        </>
+      )}
+
+      <p className="text-xs text-[var(--dim)]">Estimación con los movimientos registrados en la app. No es asesoría fiscal y la decisión es suya o de su contador. Esto no es una declaración: la declaración se presenta en el portal del SAT a más tardar el día 17 del mes siguiente.</p>
+    </div>
+  );
+}
+
+export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, initialMonth, onViewChange }: { householdId: number; isAdmin: boolean; onGoMovements?: () => void; initialView?: AnalysisView; initialMonth?: string; onViewChange?: (view: AnalysisView) => void }) {
+  const [month, setMonth] = useState(initialMonth ?? todayMonth);
+  const [view, setView] = useState<AnalysisView>(initialView ?? "resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
   const [showAllSug, setShowAllSug] = useState(false);
   const [exporting, setExporting] = useState<"pdf" | "xlsx" | "copy" | null>(null);
   const [exportError, setExportError] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Cambiar de vista avisa al padre (App) para que el cajón marque la
+  // fila de Finanzas que toca (pista #7).
+  const changeView = (v: AnalysisView) => { setView(v); setDetailCat(null); onViewChange?.(v); };
   const q = useQuery({
     queryKey: ["analisis", householdId, month],
     queryFn: () => api.getFinancialAnalysis({ householdId, month }),
@@ -222,10 +517,10 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
   const handleSuggestion = (sg: AnalysisSuggestion) => {
     switch (sg.target.kind) {
       case "presupuestos":
-        setView("presupuestos");
+        changeView("presupuestos");
         break;
       case "iva-facturas":
-        setView("iva");
+        changeView("iva");
         window.setTimeout(() => { document.getElementById("facturas")?.scrollIntoView?.(); }, 60);
         break;
       case "categoria":
@@ -235,11 +530,14 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
         onGoMovements?.();
         break;
       case "deducibles":
-        setView("resumen");
+        changeView("resumen");
         window.setTimeout(() => { document.getElementById("deducibles")?.scrollIntoView?.(); }, 60);
         break;
+      case "isr":
+        setView("isr");
+        break;
       case "tendencias":
-        setView("tendencias");
+        changeView("tendencias");
         break;
     }
   };
@@ -309,7 +607,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
             type="button"
             role="tab"
             aria-selected={view === v.id}
-            onClick={() => { setView(v.id); setDetailCat(null); }}
+            onClick={() => { changeView(v.id); }}
             className={`px-3 py-1.5 rounded-full border text-sm ${view === v.id ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] font-bold" : "border-[var(--border)]"}`}
           >
             {v.label}
@@ -442,7 +740,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
           {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
             <>
               <TaxByRateTable taxByRate={d.taxByRate ?? []} />
-              <TaxPayableCard d={d} />
+              <TaxPayableCard d={d} householdId={householdId} month={month} />
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <p className="font-bold">Sin IVA registrado</p>
                 <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
@@ -452,7 +750,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
           ) : (
             <>
               {d.taxAvailable && <TaxByRateTable taxByRate={d.taxByRate ?? []} />}
-              <TaxPayableCard d={d} />
+              <TaxPayableCard d={d} householdId={householdId} month={month} />
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <p className="font-bold">IVA pagado · últimos 3 meses</p>
                 <div className="mt-3 flex items-end gap-3 h-28">
@@ -483,7 +781,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
               </div>
             </>
           )}
-          <FacturasSection householdId={householdId} data={d} onChanged={() => void q.refetch()} />
+          <FacturasSection householdId={householdId} data={d} isAdmin={isAdmin} onChanged={() => void q.refetch()} />
         </div>
       )}
 
@@ -497,7 +795,7 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
                   key={m.month}
                   type="button"
                   aria-label={`Ver ${fmtMonth(m.month)}`}
-                  onClick={() => { setMonth(m.month); setView("resumen"); }}
+                  onClick={() => { setMonth(m.month); changeView("resumen"); }}
                   className="flex-1 min-w-8 flex flex-col items-center gap-1"
                 >
                   <span className="text-[10px] font-bold">{m.month === month ? "●" : ""}</span>
@@ -525,6 +823,15 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
         </div>
       )}
 
+      {d && view === "isr" && (
+        <IsrView
+          d={d}
+          householdId={householdId}
+          onSaved={() => void q.refetch()}
+          onShowDeductibles={() => { setView("resumen"); window.setTimeout(() => { document.getElementById("deducibles")?.scrollIntoView?.(); }, 60); }}
+        />
+      )}
+
       {d && view === "presupuestos" && (
         <div className="space-y-3">
           {d.budgets.length === 0 && <p className="text-sm text-[var(--dim)]">Sin presupuestos en el mes.</p>}
@@ -537,6 +844,32 @@ export function AnalisisTab({ householdId, onGoMovements }: { householdId: numbe
             </div>
           ))}
         </div>
+      )}
+
+      {/* Biblioteca (pista #7): entradas de referencia (cálculos y bases
+          legales), contenido fijo sin servidor. Se muestra aunque el
+          análisis no haya cargado: no depende de los datos del mes.
+          Entradas en orden alfabético por tema. */}
+      {view === "biblioteca" && (
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--dim)]">Cálculos y bases legales de las funciones contables. Esto no es una declaración y no es asesoría fiscal: la declaración la hace usted o su contador.</p>
+          {BIBLIOTECA_ENTRADAS_ORDENADAS.map((e) => (
+            <div key={e.id} className="rounded-xl border border-[var(--border)] p-3">
+              <p className="font-bold">{e.tema}</p>
+              <p className="text-xs text-[var(--dim)] mt-1">Pendiente de revisión con el contador</p>
+              <p className="text-sm mt-2"><span className="font-semibold">Qué calcula: </span>{e.queCalcula}</p>
+              <p className="text-sm mt-1"><span className="font-semibold">Fórmula: </span>{e.formula}</p>
+              <p className="text-sm mt-1"><span className="font-semibold">Ejemplo: </span>{e.ejemplo}</p>
+              <p className="text-sm mt-1"><span className="font-semibold">Base legal: </span>{e.baseLegal}</p>
+              <p className="text-sm mt-1"><span className="font-semibold">Fuente oficial: </span>{e.fuenteOficial}</p>
+              <p className="text-sm mt-1"><span className="font-semibold">Versión de la norma: </span>{e.versionNorma}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {d && view === "diot" && (
+        <DiotSection householdId={householdId} data={d} onChanged={() => void q.refetch()} />
       )}
     </div>
   );

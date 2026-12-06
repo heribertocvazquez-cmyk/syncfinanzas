@@ -29,9 +29,11 @@ export const USAGE_ACTIONS = [
   "aportar_meta",
   "retirar_meta",
   "subir_facturas",
+  "validar_sat",
   "exportar_pdf",
   "exportar_excel",
   "copiar_resumen",
+  "exportar_diot",
 ] as const;
 export type UsageAction = (typeof USAGE_ACTIONS)[number];
 
@@ -68,9 +70,11 @@ export const USAGE_ACTION_LABEL: Record<UsageAction, string> = {
   aportar_meta: "Aportar a meta",
   retirar_meta: "Retirar de meta",
   subir_facturas: "Subir facturas",
+  validar_sat: "Validar SAT",
   exportar_pdf: "Exportar PDF",
   exportar_excel: "Exportar Excel",
   copiar_resumen: "Copiar resumen",
+  exportar_diot: "Exportar DIOT",
 };
 
 export function usageModuleLabel(module: string): string {

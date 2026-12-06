@@ -34,8 +34,9 @@ import { accountRateNotice, accountRateNoticePending, CURRENCIES, currencyName, 
 import { CurrencyPicker } from "./components/CurrencyPicker";
 import { Label, inputCls, btnPrimary, btnGold, btnGhost, btnDanger, Empty } from "./lib/uiShared";
 import { OcrDetail } from "./components/OcrDetail";
-import { AnalisisTab } from "./components/AnalisisTab";
+import { AnalisisTab, type AnalysisView } from "./components/AnalisisTab";
 import { AnalisisInicioButton } from "./components/AnalisisInicioButton";
+import { IvaPinnedCard } from "./components/IvaPinnedCard";
 import { MovementTaxSection, taxFromRate } from "./components/MovementTaxSection";
 import { LoadingSplash } from "./components/LoadingSplash";
 import { TandasModule } from "./components/TandasModule";
@@ -53,7 +54,8 @@ import type { TandaDetailDeps, TandaInviteSend as InviteSend, TandaProofReview }
 import { tandaProofReadAmounts } from "./components/TandaDetail";
 import { DrawerMenu, type DrawerMenuSection } from "./components/DrawerMenu";
 import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components/QuickBar";
-import { DRAWER_GROUPS, orderDrawerTabs } from "./lib/drawerOrder";
+import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, orderFinanzasRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
+import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from "./lib/ivaReminder";
 import { logUsageEvent, usageActionLabel, usageModuleLabel } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
 import { applicableBudget, HELP_FAQS, dynamicHelpFaqs, findHelpAnswer, frequentQuestions, loadHelpLearning, loadNudgeShown, markNudgeShown, matchSavingsWizard, pickHelpNudge, pickOpeningMessage, predictHelp, recordHelpLearning, recordHelpQuestion, reviewMovement, wizardMotive, wizardResultText, wizardStep, type HelpFaq, type HelpMsg, type HelpNudge, type OverviewData, type WizardState } from "./lib/helpDynamic";
@@ -79,7 +81,7 @@ export const TABS: {id:Tab;label:string}[] = [
 // Los módulos se agrupan por función: varios se desprenden de otros (Aportaciones se calcula
 // desde Movimientos; Fondos son apartados dentro de Cuentas; Presupuestos vigilan Categorías).
 const MODULE_GROUPS: {title:string; tabs:Tab[]}[] = [
-  {title:"Resumen y registro diario", tabs:["inicio","personal","movimientos","analisis","recurrentes","cuentas"]},
+  {title:"Resumen y registro diario", tabs:["inicio","personal","movimientos","recurrentes","cuentas"]},
   {title:"Planificación", tabs:["presupuestos","fondos","aportaciones","metas"]},
   {title:"Decisiones y patrimonio", tabs:["acuerdos","patrimonio"]},
   {title:"Tandas", tabs:["tandas"]},
@@ -468,6 +470,13 @@ export function App(){
   // vive en el dispositivo (localStorage «sf-menu-rapido»); sin nada
   // guardado trae Nuevo, Metas y Presupuestos.
   const [quickShortcuts,setQuickShortcuts]=useState<QuickShortcutId[]>(()=>readQuickShortcuts());
+  // Análisis en una vista concreta (pista #7): el aviso y las filas de
+  // Finanzas abren Análisis en la vista y el mes que tocan, sin crear
+  // módulos nuevos. analisisNav cambia la `key` de AnalisisTab (lo
+  // vuelve a montar en la vista pedida); analisisView sigue la vista
+  // actual para marcar la fila de Finanzas que toca.
+  const [analisisNav,setAnalisisNav]=useState<{view:AnalysisView;month:string}|null>(null);
+  const [analisisView,setAnalisisView]=useState<AnalysisView>("resumen");
   // Menú abierto: se bloquea el desplazamiento de la app de atrás; solo el menú se desplaza.
   useEffect(()=>{
     if(!menuOpen) return;
@@ -772,7 +781,7 @@ export function App(){
   const snoozeMut=useMutation({mutationFn:async(v:{categoryId:number;month:string;nextThreshold:number})=>await api.snoozeBudgetSuggestion({householdId:data!.household!.id,...v}),onSuccess:(r)=>{ if(!r.saved){ setSnoozePendingSql(true); return; } qc.invalidateQueries({queryKey:["notifications"]}); qc.invalidateQueries({queryKey:["budgetSnoozes"]}); setSnoozeNotifId(null); }});
   const snoozesQuery=useQuery({queryKey:["budgetSnoozes",data?.household?.id,monthNow()],queryFn:()=>api.listBudgetSnoozes({householdId:data!.household!.id,month:monthNow()}),enabled:!!data?.household});
   const snoozeMap=new Map((snoozesQuery.data?.snoozes ?? []).map((x)=>[x.categoryId,x.nextThreshold]));
-  const openNotif=(n:{id:number;target:string;type:string;body:string;amount?:number|null;createdAt:string})=>{ if(n.type!=="presupuesto_sugerido") void markNotifRead.mutateAsync(n.id).catch(()=>{}); setNotifOpen(false); if(n.type==="presupuesto_sugerido"){ const t=budgetSuggestionTarget(n); if(t?.cat){ openBudgetForm(t.cat.id,t.month,t.amount); } else { goTab("presupuestos"); } return; } if(n.type==="respuesta_opinion"){ setFeedbackShowMessages(true); setFeedbackOpen(true); return; } const tandaId=findTandaForNotification(n, allTandas); if(tandaId!=null){ openTandaDetail(tandaId); return; } goTab(n.target as Tab); };
+  const openNotif=(n:{id:number;target:string;type:string;body:string;amount?:number|null;createdAt:string})=>{ if(n.type!=="presupuesto_sugerido") void markNotifRead.mutateAsync(n.id).catch(()=>{}); setNotifOpen(false); if(n.type==="presupuesto_sugerido"){ const t=budgetSuggestionTarget(n); if(t?.cat){ openBudgetForm(t.cat.id,t.month,t.amount); } else { goTab("presupuestos"); } return; } if(n.type==="respuesta_opinion"){ setFeedbackShowMessages(true); setFeedbackOpen(true); return; } if(n.type==="recordatorio_iva"){ const declared=declaredMonthFromCreatedAt(n.createdAt) ?? monthNow(); setAnalisisNav({view:"iva",month:declared}); setAnalisisView("iva"); goTab("analisis"); return; } const tandaId=findTandaForNotification(n, allTandas); if(tandaId!=null){ openTandaDetail(tandaId); return; } goTab(n.target as Tab); };
   // Reglas de auto-categorización: si el concepto contiene la palabra, la
   // app pone sola esa categoría. Si la tabla aún no existe (falta correr
   // supabase/category-rules.sql), la lista sale vacía.
@@ -827,6 +836,16 @@ export function App(){
     let today="";
     try{ today=todayISO(); if(localStorage.getItem("sf-recurring-check-date")===today) return; }catch{ return; }
     void api.checkDueRecurring({householdId:data.household.id}).then((r)=>{ try{ localStorage.setItem("sf-recurring-check-date",today); }catch{} if(r.created>0){ qc.invalidateQueries({queryKey:["notifications"]}); qc.invalidateQueries({queryKey:["recurringRules"]}); } }).catch(()=>{});
+  },[data?.household]);
+  // Recordatorio de la declaración de IVA (pista #7): una revisión por
+  // día al abrir la app. Si toca avisar, se crea el aviso en la campana.
+  const ivaReminderCheckedRef=useRef(false);
+  useEffect(()=>{
+    if(!data?.household || ivaReminderCheckedRef.current) return;
+    ivaReminderCheckedRef.current=true;
+    let today="";
+    try{ today=todayISO(); if(localStorage.getItem("sf-iva-reminder-date")===today) return; }catch{ return; }
+    void api.checkIvaReminder({householdId:data.household.id}).then((r)=>{ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} if(r.created>0) qc.invalidateQueries({queryKey:["notifications"]}); }).catch(()=>{});
   },[data?.household]);
   // Sincroniza el formulario de «Hogar y ajustes» con el hogar activo:
   // los estados de edición nacen con valores fijos ("familiar", "1",
@@ -2477,6 +2496,20 @@ export function App(){
   // de iniciar sesión y al reabrirla, se ven saldo, gráficas, movimientos y las
   // tarjetas principales, sin abrir el menú ni ir a otra pestaña.
   const s=data.summary; const hh=data.household; setHouseholdCurrency(hh?.currency); const effTab:Tab = tab; const goTab=(x:Tab)=>{setTab(x); logUsageEvent(data?.household?.id, x, "ver_modulo"); if(x==="inicio"){ setChartsSeen(true); try{ localStorage.setItem("sf-guide-charts-seen","1"); }catch{} }};
+  // Filas de Finanzas (pista #7): navegan a Análisis con una vista y un
+  // mes dados, sin crear módulos nuevos (la analítica cuenta `analisis`).
+  // «Declaración de IVA» abre el mes declarado si hoy es día 1–17 del
+  // mes de la fecha límite; si no, el mes en curso.
+  const goFinanzas=(row:FinanzasRowId)=>{
+    const cur=monthNow();
+    if(row==="analisis-financiero"){ setAnalisisNav({view:"resumen",month:cur}); setAnalisisView("resumen"); }
+    else if(row==="declaracion-iva"){ const m=new Date().getDate()<=17 ? declaredMonthOf(cur) : cur; setAnalisisNav({view:"iva",month:m}); setAnalisisView("iva"); }
+    else if(row==="biblioteca"){ setAnalisisNav({view:"biblioteca",month:cur}); setAnalisisView("biblioteca"); }
+    else if(row==="isr"){ setAnalisisNav({view:"isr",month:cur}); setAnalisisView("isr"); }
+    else if(row==="diot"){ setAnalisisNav({view:"diot",month:cur}); setAnalisisView("diot"); }
+    else { setAnalisisNav({view:"resumen",month:cur}); setAnalisisView("resumen"); }
+    goTab("analisis");
+  };
   const scrollToLegalDoc = (docId: "privacy" | "terms" | "refunds") => {
     document.getElementById(`doc-${docId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -2485,15 +2518,22 @@ export function App(){
   const openTandaDetail=(id:number)=>{ setTandaDetailId(id); goTab("tandas"); };
   // Módulo Desarrollador: solo aparece en el menú para el dueño de la app.
   const drawerGroups: {title:string; tabs:Tab[]}[] = isAppOwner ? [...DRAWER_GROUPS, {title:"Desarrollador", tabs:["desarrollador"]}] : DRAWER_GROUPS;
-  // Orden del menú: los grupos van en orden fijo (Mi dinero, Planes y
-  // tandas, Ajustes, Desarrollador y Configuración al final); dentro de
-  // cada grupo los módulos van en orden alfabético (español, sin
-  // distinguir acentos), SALVO Mi dinero, que va por importancia
+  // Orden del menú: los grupos van en orden fijo (Mi dinero, Finanzas,
+  // Planes y tandas, Ajustes, Desarrollador y Configuración al final);
+  // dentro de cada grupo los módulos van en orden alfabético (español,
+  // sin distinguir acentos), SALVO Mi dinero, que va por importancia
   // (Inicio, Personal, Hogar, Cuentas, Movimientos; ver orderDrawerTabs
-  // en lib/drawerOrder). Configuración participa como un grupo más (Guía
-  // de uso y Vista); Mike no es un grupo y sigue al pie del cajón.
+  // en lib/drawerOrder). Finanzas lleva sus filas construidas en el
+  // orden fijo de FINANZAS_ORDER (pista #7); ISR y DIOT son posiciones
+  // reservadas que añaden sus pistas. Configuración participa como un
+  // grupo más (Guía de uso y Vista); Mike no es un grupo y sigue al pie
+  // del cajón.
   const drawerSections: DrawerMenuSection[] = [
     ...drawerGroups.map((g) => {
+      if (g.title === "Finanzas") {
+        const rows = orderFinanzasRows(FINANZAS_ROWS_BUILT).map((rid) => ({ finanzas: rid as FinanzasRowId, label: FINANZAS_ROW_LABELS[rid] }));
+        return { title: g.title, tabs: rows };
+      }
       const tabs = orderDrawerTabs(g.title, g.tabs, tabLabel).map((tid) => ({ id: tid, label: tabLabel(tid) }));
       // «Nuevo» abre el formulario desde el cajón y lleva su propia
       // estrella, para fijarlo o quitarlo como los demás atajos. Va AL
@@ -3056,6 +3096,8 @@ export function App(){
           sections={drawerSections}
           currentTab={effTab}
           onNavigate={(t)=>{goTab(t);setMenuOpen(false);}}
+          currentFinanzasRow={effTab === "analisis" ? finanzasRowForView(analisisView) : null}
+          onNavigateFinanzas={(row)=>{goFinanzas(row);setMenuOpen(false);}}
           pinned={quickShortcuts}
           onTogglePin={togglePin}
           onNewExpense={()=>{ setMenuOpen(false); openNewMovement("expense"); }}
@@ -3179,8 +3221,9 @@ export function App(){
                 tocarlo se abre el pop-up con el detalle. La tarjeta
                 grande que vivía después del héroe deja de existir. */}
             <div className="mb-4 md:mb-6">
-              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goTab("analisis")} />
+              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
             </div>
+            <IvaPinnedCard householdId={data.household.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
             {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
                 tarjeta persistente, sin botón de cierre, hasta crear la
                 primera cuenta. */}
@@ -3853,7 +3896,7 @@ export function App(){
 
         {effTab==="analisis" && data?.household && (
           <section>
-            <AnalisisTab householdId={data.household.id} onGoMovements={() => goTab("movimientos")} />
+            <AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} />
           </section>
         )}
 
@@ -4254,6 +4297,23 @@ export function App(){
                     </div>
                   </div>
                 ))}
+                {/* Finanzas (pista #7): las filas del grupo, con su
+                    descripción; no es un módulo de MODULE_GROUPS (no
+                    toca la guía en PDF ni los segmentos). */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">FINANZAS</p>
+                  </div>
+                  <div className="divide-y divide-[var(--border)]">
+                    {([
+                      ["Análisis financiero", "Análisis financiero con IVA por mes y categoría.", "analisis-financiero"],
+                      ["Declaración de IVA", "IVA a pagar del mes, facturas y fecha límite de la declaración.", "declaracion-iva"],
+                      ["Biblioteca", "Cálculos y bases legales de las funciones contables.", "biblioteca"],
+                    ] as [string, string, FinanzasRowId][]).map(([label, desc, row]) => (
+                      <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </CollapsibleCard>
           </section>

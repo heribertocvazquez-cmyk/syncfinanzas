@@ -20,7 +20,8 @@ export type SuggestionTarget =
   | { kind: "categoria"; categoryId: number | null }
   | { kind: "movimientos" }
   | { kind: "tendencias" }
-  | { kind: "deducibles" };
+  | { kind: "deducibles" }
+  | { kind: "isr" };
 
 export interface AnalysisSuggestion {
   id: string;
@@ -38,6 +39,10 @@ export interface AnalysisForSuggestions {
   month: string;
   taxAvailable: boolean;
   deductibleAvailable: boolean;
+  // Pista ISR: opcionales para que los fixtures viejos sin estos
+  // campos sigan tipando (la regla 11 no dispara sin ellos).
+  taxRegime?: "resico" | "actividad_empresarial" | null;
+  isrPremium?: boolean;
   deductibleReview?: { okAmount: number; okCount: number; reviewAmount: number; reviewCount: number; items: { movementId: number; concept: string; amount: number; date: string; hasInvoice: boolean; isCash: boolean; cashCheckSkipped: boolean; reasons: ("sin_factura" | "efectivo_mayor_2000")[] }[] };
   invoicesAvailable: boolean;
   summary: {
@@ -270,6 +275,22 @@ export function computeSuggestions(d: AnalysisForSuggestions): AnalysisSuggestio
         : `${n} gastos deducibles por ${money2(d.deductibleReview.reviewAmount)} tienen su CFDI o su pago por revisar.`,
       actionLabel: "Ver la revisión",
       target: { kind: "deducibles" },
+    });
+  }
+
+  // Regla 11 (pista ISR): con premium y sin régimen elegido, falta
+  // elegir el régimen para estimar el ISR. Última prioridad, después
+  // de la regla 10. Sin premium no dispara (el candado ya explica la
+  // situación).
+  if (d.isrPremium && d.taxRegime == null) {
+    out.push({
+      id: "elegir-regimen-isr",
+      rule: 11,
+      title: "Elija su régimen para estimar el ISR",
+      detail: "Con su régimen, la app estima el ISR del mes.",
+      line: "Elija su régimen para estimar el ISR del mes.",
+      actionLabel: "Elegir régimen",
+      target: { kind: "isr" },
     });
   }
 
