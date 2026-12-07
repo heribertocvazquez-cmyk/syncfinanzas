@@ -513,6 +513,9 @@ export function App(){
   // Formulario de creación de metas plegado (etapa 9 — Metas, 2026-12-07
   // 12:20): nace cerrado; se abre al tocar «+ Nueva meta».
   const [goalCreateOpen, setGoalCreateOpen] = useState(false);
+  // Formulario de creación de perfiles plegado (etapa 10 — Perfiles, 2026-12-07
+  // 14:05): nace cerrado; se abre al tocar «+ Nueva persona».
+  const [profCreateOpen, setProfCreateOpen] = useState(false);
   const [openAgs, setOpenAgs] = useState<Record<number, boolean>>({});
   // Menú abierto: se bloquea el desplazamiento de la app de atrás; solo el menú se desplaza.
   useEffect(()=>{
@@ -1598,7 +1601,7 @@ export function App(){
 
   // profile
   const [profName,setProfName]=useState(""); const [profKind,setProfKind]=useState<"adult"|"dependent">("adult"); const [profType,setProfType]=useState("Hijo/a"); const [profIncome,setProfIncome]=useState("0"); const [profFixed,setProfFixed]=useState("0"); const [profEmail,setProfEmail]=useState("");
-  const saveProf=useMutation({mutationFn:async()=>await api.saveProfile({householdId:data!.household!.id,name:profName,lastName:profLast,kind:profKind,dependentType:profKind==="dependent"?profType:undefined,monthlyIncome:Number(profIncome)||0,fixedCommitments:Number(profFixed)||0,email:profEmail||undefined}),onSuccess:()=>{inv();setProfName("");}});
+  const saveProf=useMutation({mutationFn:async()=>await api.saveProfile({householdId:data!.household!.id,name:profName,lastName:profLast,kind:profKind,dependentType:profKind==="dependent"?profType:undefined,monthlyIncome:Number(profIncome)||0,fixedCommitments:Number(profFixed)||0,email:profEmail||undefined}),onSuccess:()=>{inv();setProfName("");setProfCreateOpen(false);}});
   const delProf=useMutation({mutationFn:async(id:number)=>await api.deleteProfile({id}),onSuccess:()=>{inv();setConfirmDeleteProfId(null);}});
 
   // household edit
@@ -4155,7 +4158,12 @@ export function App(){
         )}
 
         {effTab==="perfiles" && (
-          <section className="grid md:grid-cols-[320px_1fr] gap-4 md:gap-6 items-start">
+          <section className="space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Perfiles</h2>
+              <p className="text-[13px] text-[var(--dim)]">Personas del hogar.</p>
+            </div>
+            <div className="grid md:grid-cols-[320px_1fr] gap-4 md:gap-6 items-start">
             <div style={{gridColumn:"1 / -1"}} className="bg-[var(--accent)] text-[var(--accent-text)] rounded-2xl p-4 sm:p-5 flex flex-wrap items-center gap-2">
               <div className="flex-1 min-w-[200px]"><p className="font-display font-bold text-lg">Perfil en uso</p><p className="text-xs opacity-80">Lo que ve en este dispositivo.</p></div>
               <select aria-label="Perfil actual en este dispositivo" className="rounded-xl bg-[var(--surface)] text-[var(--text)] px-3 py-2.5 font-semibold" value={me?me.id:""} onChange={e=>pickProfile(Number(e.target.value))}>
@@ -4163,8 +4171,18 @@ export function App(){
               </select>
               <span className="text-sm font-bold">{isAdmin?"Ve todo lo compartido.":"Ve lo compartido y sus privados."}</span>
             </div>
-            <form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveProf.mutate();}}>
-              <h2 className="font-display font-bold text-lg">Agregar persona</h2>
+            {!profCreateOpen ? (
+            <button type="button" aria-expanded={profCreateOpen} aria-label="Agregar una persona nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setProfCreateOpen(true)}>
+              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
+              <span className="font-semibold text-sm">Nueva persona</span>
+            </button>
+            ) : (
+            <>
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display font-bold text-lg">Agregar persona</h3>
+              <button type="button" aria-label="Cerrar el formulario de nueva persona" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setProfCreateOpen(false)}>−</button>
+            </div>
+            <form className="space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveProf.mutate();}}>
               <div className="grid grid-cols-2 gap-2"><div><Label htmlFor="prof-name">Nombre</Label><input id="prof-name" aria-label="Nombre de la persona" required className={inputCls} value={profName} onChange={e=>setProfName(e.target.value)} /></div><div><Label htmlFor="prof-last">Apellido</Label><input id="prof-last" aria-label="Apellido de la persona" className={inputCls} value={profLast} onChange={e=>setProfLast(e.target.value)} /></div></div>
               <p className="text-xs text-[var(--dim)]">El nombre no se toma del correo.</p>
               <div><Label htmlFor="prof-kind">Tipo de perfil</Label><select id="prof-kind" aria-label="Tipo de perfil" className={inputCls} value={profKind} onChange={e=>setProfKind(e.target.value as "adult"|"dependent")}><option value="adult">Adulto</option><option value="dependent">Dependiente</option></select></div>
@@ -4179,24 +4197,26 @@ export function App(){
               </>}
               <button className={btnPrimary+" w-full"}>Agregar persona</button>
             </form>
-            <div className="space-y-2">
+            </>
+            )}
+            <div className="space-y-6">
+              <div className="divide-y divide-[var(--border)]">
               {data.profiles.map(p=>(
-                <div key={p.id} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
-                  <div className="flex justify-between gap-2">
-                  <div className="flex-1"><p className="font-display font-bold text-lg">{fullName(p)} <span className="text-xs font-normal bg-[var(--surface2)] rounded-full px-2 py-0.5">{p.kind==="adult"?"Adulto":`Dependiente · ${p.dependentType||""}`}</span> <span className={`text-xs font-bold rounded-full px-2 py-0.5 ${p.role==="admin"?"bg-[var(--gold)] text-[#13262E]":"bg-[var(--surface2)]"}`}>{p.role==="admin"?"Administrador del hogar":"Integrante"}</span></p>
-                  {p.kind==="adult" ? <p className="text-sm text-[var(--dim)]">Ingreso {money(p.monthlyIncome)} · Compromisos {money(p.fixedCommitments)} · <b className="text-[var(--text)] whitespace-nowrap">Capacidad {money(p.capacity)}</b>{p.email?` · ${p.email}`:""}</p> : <p className="text-sm text-[var(--dim)]">No aporta ni vota.</p>}</div>
-                  <div className="shrink-0 text-right space-y-1">
-                    <button aria-label={`Editar nombre de ${fullName(p)}`} className="text-xs underline block" onClick={()=>{setEditProfId(p.id);setEditProfName(p.name);setEditProfLast(p.lastName||"");}}>Editar nombre</button>
-                    {isAdmin && <button aria-label={`Eliminar perfil de ${fullName(p)}`} className="text-xs underline text-[var(--red)] block" onClick={()=>setConfirmDeleteProfId(confirmDeleteProfId===p.id?null:p.id)}>Eliminar</button>}
-                    {editProfId===p.id && <span className="flex gap-1 mt-1"><input aria-label="Editar nombre" className={inputCls+" w-28"} value={editProfName} onChange={e=>setEditProfName(e.target.value)} /><input aria-label="Editar apellido" className={inputCls+" w-28"} value={editProfLast} onChange={e=>setEditProfLast(e.target.value)} /><button aria-label="Guardar nombre editado" className={btnPrimary} onClick={()=>saveProfEdit.mutate()}>Guardar</button></span>}
+                <div key={p.id} className="py-3">
+                  <p className="font-display font-bold text-lg">{fullName(p)} <span className="text-xs font-normal bg-[var(--surface2)] rounded-full px-2 py-0.5">{p.kind==="adult"?"Adulto":`Dependiente · ${p.dependentType||""}`}</span> <span className={`text-xs font-bold rounded-full px-2 py-0.5 ${p.role==="admin"?"bg-[var(--gold)] text-[#13262E]":"bg-[var(--surface2)]"}`}>{p.role==="admin"?"Administrador del hogar":"Integrante"}</span></p>
+                  {p.kind==="adult" ? <p className="text-sm text-[var(--dim)]">Ingreso {money(p.monthlyIncome)} · Compromisos {money(p.fixedCommitments)} · <b className="text-[var(--text)] whitespace-nowrap">Capacidad {money(p.capacity)}</b>{p.email?` · ${p.email}`:""}</p> : <p className="text-sm text-[var(--dim)]">No aporta ni vota.</p>}
+                  <div className="flex gap-3 mt-1">
+                    <button aria-label={`Editar nombre de ${fullName(p)}`} className="text-xs underline" onClick={()=>{setEditProfId(p.id);setEditProfName(p.name);setEditProfLast(p.lastName||"");}}>Editar nombre</button>
+                    {isAdmin && <button aria-label={`Eliminar perfil de ${fullName(p)}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteProfId(confirmDeleteProfId===p.id?null:p.id)}>Eliminar</button>}
                   </div>
-                  </div>
+                  {editProfId===p.id && <span className="flex gap-1 mt-2"><input aria-label="Editar nombre" className={inputCls+" w-28"} value={editProfName} onChange={e=>setEditProfName(e.target.value)} /><input aria-label="Editar apellido" className={inputCls+" w-28"} value={editProfLast} onChange={e=>setEditProfLast(e.target.value)} /><button aria-label="Guardar nombre editado" className={btnPrimary} onClick={()=>saveProfEdit.mutate()}>Guardar</button></span>}
                   {isAdmin && confirmDeleteProfId===p.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este perfil?</p><p className="text-xs text-[var(--dim)] mt-1">«{fullName(p)}». Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la eliminación del perfil ${fullName(p)}`} className={btnPrimary} disabled={delProf.isPending} onClick={()=>delProf.mutate(p.id)}>{delProf.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label="Cancelar la eliminación del perfil" className={btnGhost} onClick={()=>setConfirmDeleteProfId(null)}>Cancelar</button></div></div>}
                 </div>
               ))}
-              {data.profiles.length===0 && <Empty title="Sin perfiles" body="Agregue a los adultos del hogar." />}
+              </div>
+              {data.profiles.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin perfiles</p><p className="text-sm text-[var(--dim)] mt-1">Agregue a los adultos del hogar.</p></div>}
               {data.invitations.length===0 ? (
-              <div className="bg-[var(--surface)] border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5">
+              <div>
                 <h3 className="font-display font-bold text-lg">Invitaciones al hogar</h3>
                 <p className="text-sm text-[var(--dim)] mt-1">Enlace directo, un solo uso, 7 días.</p>
                 {isAdmin ? <div className="flex flex-wrap gap-2 mt-3"><input aria-label="Correo del invitado" type="email" placeholder="correo@ejemplo.com" className={inputCls+" flex-1 min-w-[180px]"} value={invEmail2} onChange={e=>setInvEmail2(e.target.value)} /><input aria-label="Nombre del invitado opcional" placeholder="Nombre (opcional, lo confirma él/ella)" className={inputCls+" flex-1 min-w-[160px]"} value={invName2} onChange={e=>setInvName2(e.target.value)} /><button aria-label="Enviar invitación al hogar" className={btnPrimary} onClick={()=>createInv.mutate()} disabled={!invEmail2 || createInv.isPending}>Invitar</button></div> : <p className="text-sm mt-2">Solo el administrador envía invitaciones.</p>}
@@ -4221,7 +4241,7 @@ export function App(){
               </div>
               ) : (
               <CollapsibleCard
-                tone="gold"
+                flat
                 title={<h3 className="font-display font-bold text-lg">Invitaciones al hogar</h3>}
                 above={<>
                 <p className="text-sm text-[var(--dim)] mt-1">Enlace directo, un solo uso, 7 días.</p>
@@ -4259,7 +4279,8 @@ export function App(){
               </CollapsibleCard>
               )}
               <JoinHouseholdByCode api={api} defaultFirstName={meEarly?.name ?? ""} defaultLastName={meEarly?.lastName ?? ""} />
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"><h3 className="font-display font-bold text-lg">Fecha de corte del hogar: día {hh.cutoffDay}</h3><p className="text-sm text-[var(--dim)] mt-1">El mes se consulta por calendario; la fecha de corte está en Hogar.</p></div>
+              <div><h3 className="font-display font-bold text-lg">Fecha de corte del hogar: día {hh.cutoffDay}</h3><p className="text-sm text-[var(--dim)] mt-1">El mes se consulta por calendario; la fecha de corte está en Hogar.</p></div>
+            </div>
             </div>
           </section>
         )}
