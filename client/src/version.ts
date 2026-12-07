@@ -8,4 +8,4 @@
 // commit que solo actualiza esta línea no cambia el número.
 // Redespliegue 2026-11-24: Vercel no tomó el commit de versión bedcf0f;
 // este cambio mínimo fuerza un despliegue nuevo.
-export const APP_VERSION = "d473f05";
+export const APP_VERSION = "cfc41b4";
