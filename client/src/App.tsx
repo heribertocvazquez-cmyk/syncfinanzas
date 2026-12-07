@@ -3685,21 +3685,26 @@ export function App(){
         )}
 
         {effTab==="aportaciones" && (
-          <section className="max-w-2xl">
+          <section className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Aportaciones</h2>
+              <p className="text-[13px] text-[var(--dim)]">Reparto del gasto compartido.</p>
+            </div>
             {s.contributions.length===0 ? (
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+            <div>
               <h2 className="font-display font-bold text-lg">Reparto del gasto — {s.currentMonth}</h2>
               <p className="text-sm text-[var(--dim)] mt-1">Base del reparto: <b className="whitespace-nowrap text-[var(--text)]">{money2(s.sharedExpenseMonth)}</b> · Regla: {hh.contributionRule==="equal"?"Partes iguales":"Proporcional al ingreso"}</p>
-              <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5 mt-3 text-sm">{s.contributionsNote}</div>
+              <p className="text-sm text-[var(--dim)] mt-3">{s.contributionsNote}</p>
               <Empty title="Sin adultos para repartir" body="Agregue adultos en Perfiles." />
               <Help><b>Capacidad</b> = ingreso − compromisos.</Help>
             </div>
             ) : (
             <CollapsibleCard
+              flat
               title={<h2 className="font-display font-bold text-lg">Reparto del gasto — {s.currentMonth}</h2>}
               above={<>
               <p className="text-sm text-[var(--dim)] mt-1">Base del reparto: <b className="whitespace-nowrap text-[var(--text)]">{money2(s.sharedExpenseMonth)}</b> · Regla: {hh.contributionRule==="equal"?"Partes iguales":"Proporcional al ingreso"}</p>
-              <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5 mt-3 text-sm">{s.contributionsNote}</div>
+              <p className="text-sm text-[var(--dim)] mt-3">{s.contributionsNote}</p>
               <p className="text-sm mt-1">Total a repartir: <b className="whitespace-nowrap">{money2(sumContributions(s.contributions).total)}</b> · {s.contributions.length} {s.contributions.length===1?"persona":"personas"}</p>
               </>}
               below={<Help><b>Capacidad</b> = ingreso − compromisos.</Help>}
