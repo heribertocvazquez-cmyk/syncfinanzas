@@ -4546,12 +4546,13 @@ export function App(){
           </section>
         )}
         {effTab==="seguridad" && (
-          <section className="max-w-2xl space-y-4 md:space-y-6">
+          <section className="max-w-2xl space-y-6">
             <div>
-              <h2 className="font-display font-bold text-lg">Seguridad</h2>
-              <p className="text-sm text-[var(--dim)]">Su información y el bloqueo con PIN en este dispositivo.</p>
+              <h2 className="font-display font-bold text-[21px]">Seguridad</h2>
+              <p className="text-[13px] text-[var(--dim)]">Su información y el bloqueo con PIN en este dispositivo.</p>
             </div>
-            <CollapsibleCard
+            <div className="divide-y divide-[var(--border)]">
+            <CollapsibleCard flat
               toggleLabel="la seguridad de su información"
               title={<h3 className="font-display font-bold text-lg">Seguridad de su información</h3>}
               above={<p className="text-sm text-[var(--dim)] mt-1">8 puntos</p>}
@@ -4568,7 +4569,7 @@ export function App(){
                 <li>Cierre de sesión en este dispositivo.</li>
               </ul>
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               toggleLabel="el bloqueo con PIN"
               title={<h3 className="font-display font-bold text-lg">Bloqueo con PIN en este dispositivo</h3>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{pinSetState ? "PIN activo" : "Sin PIN"}</p>}
@@ -4599,7 +4600,7 @@ export function App(){
               )}
               {pinMsg && <p className="text-sm text-[var(--green)] mt-2">{pinMsg}</p>}
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               toggleLabel="el acceso con Face ID / huella"
               title={<h3 className="font-display font-bold text-lg">Acceso con Face ID / huella</h3>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{passkeysQuery.data ? `${passkeysQuery.data.passkeys.length} ${passkeysQuery.data.passkeys.length===1?"llave":"llaves"}` : "Sin llaves"}</p>}
@@ -4614,7 +4615,7 @@ export function App(){
                 onAdded={()=>qc.invalidateQueries({queryKey:["passkeys"]})}
               />
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               toggleLabel="el borrado de su cuenta"
               title={<h3 className="font-display font-bold text-lg text-[var(--red)]">Eliminar mi cuenta</h3>}
               above={<p className="text-sm text-[var(--dim)] mt-1">Borra su cuenta y sus datos de forma permanente</p>}
@@ -4638,6 +4639,7 @@ export function App(){
                 </div>
               )}
             </CollapsibleCard>
+            </div>
           </section>
         )}
         {effTab==="desarrollador" && isAppOwner && (
