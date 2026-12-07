@@ -4230,30 +4230,32 @@ export function App(){
 
         
         {effTab==="personal" && (
-          <section className="space-y-4 md:space-y-6">
-            {/* Tarjeta principal como la de Inicio: superficie con acento
-                dorado fino, cifra grande y quieta; sin bloque sólido. */}
-            <div className="relative overflow-hidden bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
-              <span aria-hidden="true" className="absolute left-0 right-0 top-0 h-[3px] bg-[var(--gold)]" />
+          <section className="space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Personal</h2>
+              <p className="text-[13px] text-[var(--dim)]">Su sueldo y sus gastos del día.</p>
+            </div>
+            {/* Héroe plano: cifra grande sin cáscara ni franja de acento. */}
+            <div>
               <p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Restante de su sueldo · {fmtMonth(s.currentMonth).toUpperCase()}</p>
               <p className="font-display text-4xl font-extrabold leading-tight mt-1 whitespace-nowrap">{money2(data.personal.remaining)}</p>
               <p className="text-sm text-[var(--dim)] mt-1">Sueldo {money2(data.personal.salary)} − gastado {money2(data.personal.monthSpent)}.</p>
               {activeGoalPlans.length>0 && <p className="text-sm mt-2">Te queda del mes: <b className="whitespace-nowrap">{money(Math.round((data.personal.remaining - monthSetAside)*100)/100)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</p>}
-              <div className="grid grid-cols-3 gap-2 mt-3 text-center">
-                <div className="bg-[var(--surface2)] rounded-2xl py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Sueldo mensual</p><p className="font-display font-bold whitespace-nowrap text-[var(--green)]">{money(data.personal.salary)}</p></div>
-                <div className="bg-[var(--surface2)] rounded-2xl py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Total gastado</p><p className="font-display font-bold whitespace-nowrap text-[var(--red)]">{money(data.personal.monthSpent)}</p></div>
-                <div className="bg-[var(--surface2)] rounded-2xl py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Gastos de hoy</p><p className="font-display font-bold whitespace-nowrap">{money(data.personal.todaySpent)}</p></div>
+              <div className="grid grid-cols-3 mt-3 text-center divide-x divide-[var(--border)]">
+                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Sueldo mensual</p><p className="font-display font-bold whitespace-nowrap text-[var(--green)]">{money(data.personal.salary)}</p></div>
+                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Total gastado</p><p className="font-display font-bold whitespace-nowrap text-[var(--red)]">{money(data.personal.monthSpent)}</p></div>
+                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Gastos de hoy</p><p className="font-display font-bold whitespace-nowrap">{money(data.personal.todaySpent)}</p></div>
               </div>
             </div>
             <div className="grid md:grid-cols-2 gap-4 md:gap-6 items-start">
               <div className="space-y-3">
-                <form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveSalary.mutate();}}>
+                <form className="space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveSalary.mutate();}}>
                   <h2 className="font-display font-bold text-lg">Su sueldo mensual</h2>
                   <div><Label htmlFor="salary">Sueldo mensual ($)</Label><input id="salary" aria-label="Sueldo mensual personal" type="number" min="0" className={inputCls} placeholder={String(data.personal.salary||"")} value={salaryInput} onChange={e=>setSalaryInput(e.target.value)} /></div>
                   <button className={btnPrimary+" w-full"} disabled={saveSalary.isPending || !salaryInput}>Guardar sueldo</button>
                   {data.personal.salary===0 && <Help>Registre su sueldo para ver su saldo restante.</Help>}
                 </form>
-                <form id="pers-exp-form" className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(persStep<3){ if(persStep===1 && !persAmt) return; setPersStep(persStep+1); scrollFormTop("pers-exp-form"); } else { const notice=requiredAccountNotice("expense",persAccount); if(notice){ setPersAccountError(notice); return; } savePersExp.mutate(); }}}>
+                <form id="pers-exp-form" className="space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(persStep<3){ if(persStep===1 && !persAmt) return; setPersStep(persStep+1); scrollFormTop("pers-exp-form"); } else { const notice=requiredAccountNotice("expense",persAccount); if(notice){ setPersAccountError(notice); return; } savePersExp.mutate(); }}}>
                   <h2 className="font-display font-bold text-lg">Gasto del día</h2>
                   <p className="text-xs text-[var(--dim)]">Paso {persStep} de 3</p>
                   <div className="h-1.5 bg-[var(--surface2)] rounded-full overflow-hidden" aria-hidden="true"><div className="h-full bg-[var(--gold)] rounded-full" style={{width:`${persStep*33.33}%`}} /></div>
@@ -4325,24 +4327,25 @@ export function App(){
                 </form>
               </div>
               <div className="space-y-3">
-                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+                <div>
                   <h2 className="font-display font-bold text-lg">Gasto por categoría · <span className="whitespace-nowrap"><svg className="inline-block align-[-2px] text-[var(--dim)]" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> {fmtMonthShort(s.currentMonth)}</span></h2>
                                     <Suspense fallback={DonutFallback}><CategoryChart data={data.personal.byCategory} detailOpen={catDetail!==null} palette={DONUT_PALETTE_INICIO} large reserveLine minIconPct={5} onSelect={(d)=>setCatDetail({categoryId:d.categoryId,name:d.name,total:d.total,month:s.currentMonth,pct:d.pct})} /></Suspense>
                   <p className="text-sm mt-3 border-t border-[var(--border)] pt-2">Gastado en el mes: <b className="whitespace-nowrap">{money2(data.personal.monthSpent)}</b> · Restante: <b className="whitespace-nowrap">{money2(data.personal.remaining)}</b></p>
                 </div>
-                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+                <div>
                   <h2 className="font-display font-bold text-lg">Ingresos vs gastos · 3 meses atrás</h2>
                   <Suspense fallback={BarsFallback}><MonthlyChart series={s.monthlySeries} currentMonth={s.currentMonth} todayMonth={todayISO().slice(0,7)} inicio onSelect={(kind,month,label)=>setIncExpDetail({kind,month,label})} /></Suspense>
                 </div>
                 <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
                 {data.personal.todayMovements.length===0 ? (
-                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+                <div>
                   <h2 className="font-display font-bold text-lg">Gastos del día ({data.personal.todayCount})</h2>
                   <p className="text-sm text-[var(--dim)] mt-2">Hoy no se han registrado gastos.</p>
                   <p className="text-sm mt-2">Total de hoy: <b className="whitespace-nowrap">{money2(data.personal.todaySpent)}</b></p>
                 </div>
                 ) : (
                 <CollapsibleCard
+                  flat
                   title={<h2 className="font-display font-bold text-lg">Gastos del día ({data.personal.todayCount})</h2>}
                   below={<>                  <p className="text-sm mt-2">Total de hoy: <b className="whitespace-nowrap">{money2(data.personal.todaySpent)}</b></p></>}
                 >
