@@ -27,6 +27,10 @@ import { useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "re
 // - `asSection`: sub-sección dentro de una tarjeta mayor (p. ej. las
 //   secciones de una tanda): sin marco de tarjeta, solo título y control; el
 //   fondo fijo es el de su contenedor (`surface2`).
+// - `flat`: variante plana (rediseño minimalista, etapa 2 — Categorías):
+//   sin cáscara de tarjeta, solo título y control; el fondo fijo del
+//   encabezado es el de la página (`--bg`). El control `+` / `−` y su
+//   comportamiento NO se tocan.
 // - `tone="gold"`: marco dorado (p. ej. Invitaciones al hogar).
 // - `toggleLabel`: sustantivo para el aria-label («Ver movimientos»).
 export function collapsibleToggleLabel(open: boolean): "Ver" | "Ver menos" {
@@ -49,6 +53,7 @@ export function CollapsibleCard(p: {
   open?: boolean;
   onToggle?: () => void;
   asSection?: boolean;
+  flat?: boolean;
   tone?: "default" | "gold";
   toggleLabel?: string;
   className?: string;
@@ -119,6 +124,15 @@ export function CollapsibleCard(p: {
     return (
       <div className={p.className}>
         {headerEl("bg-[var(--surface2)]")}
+        {open && <div>{p.children}</div>}
+        {p.below}
+      </div>
+    );
+  }
+  if (p.flat) {
+    return (
+      <div className={p.className ?? ""}>
+        {headerEl("bg-[var(--bg)]")}
         {open && <div>{p.children}</div>}
         {p.below}
       </div>
