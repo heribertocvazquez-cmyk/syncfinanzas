@@ -494,6 +494,12 @@ export function App(){
   // retornos tempranos de carga/error están más abajo y un hook después
   // de ellos rompe el orden de los hooks.
   const [openLegalDoc, setOpenLegalDoc] = useState<"privacy" | "terms" | "refunds" | "notice" | null>(null);
+  // Segmentos colapsables de la guía (rediseño minimalista, etapa 3):
+  // cada segmento se abre por su cuenta (decisión de Heriberto
+  // 2026-12-06 23:07, como las categorías de la etapa 2). Va aquí, con
+  // el resto del estado: los retornos tempranos de carga/error están más
+  // abajo y un hook después de ellos rompe el orden de los hooks.
+  const [openGuideSegments, setOpenGuideSegments] = useState<Record<string, boolean>>({});
   // Menú abierto: se bloquea el desplazamiento de la app de atrás; solo el menú se desplaza.
   useEffect(()=>{
     if(!menuOpen) return;
@@ -4318,26 +4324,32 @@ export function App(){
         )}
 
         {effTab==="guia" && (
-          <section className="space-y-4 md:space-y-6">
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 flex items-center gap-2">
-              <h2 className="font-display font-bold text-lg flex-1 min-w-0">Instalación en el celular</h2>
-              <button type="button" className={btnPrimary+" shrink-0"} onClick={handleInstallClick}>Cómo instalar</button>
+          <section className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Guía de uso</h2>
+              <p className="text-[13px] text-[var(--dim)]">Instalación y guías.</p>
             </div>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 flex items-center gap-2">
-              <div className="flex-1 min-w-0">
-                <h2 className="font-display font-bold text-lg">Enviar comentarios</h2>
-                <p className="text-sm text-[var(--dim)] mt-0.5">Dudas, errores o mejoras. El dueño de la app los revisa antes de hacer cambios.</p>
+            <div className="divide-y divide-[var(--border)]">
+              <div className="py-2.5 flex items-center gap-2">
+                <h2 className="font-display font-bold text-lg flex-1 min-w-0">Instalación en el celular</h2>
+                <button type="button" className={btnPrimary+" shrink-0"} onClick={handleInstallClick}>Cómo instalar</button>
               </div>
-              <button type="button" className={btnPrimary+" shrink-0"} aria-label="Enviar comentarios sobre la app" onClick={()=>setFeedbackOpen(true)}>Enviar comentarios</button>
-            </div>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 flex items-center gap-2">
-              <div className="flex-1 min-w-0">
-                <h2 className="font-display font-bold text-lg">Datos de demostración</h2>
-                <p className="text-sm text-[var(--dim)] mt-0.5">Cargue datos de ejemplo para probar la app. Solo funciona sin movimientos.</p>
-                {demo.error && <p className="text-xs text-[var(--red)] mt-1">{String(demo.error)}</p>}
-                {demo.isSuccess && <p className="text-xs text-[var(--green)] mt-1">Demo cargada: datos con “(demo)”.</p>}
+              <div className="py-2.5 flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <h2 className="font-display font-bold text-lg">Enviar comentarios</h2>
+                  <p className="text-sm text-[var(--dim)] mt-0.5">Dudas, errores o mejoras. El dueño de la app los revisa antes de hacer cambios.</p>
+                </div>
+                <button type="button" className={btnPrimary+" shrink-0"} aria-label="Enviar comentarios sobre la app" onClick={()=>setFeedbackOpen(true)}>Enviar comentarios</button>
               </div>
-              <button type="button" className={btnPrimary+" shrink-0"} aria-label="Cargar datos de demostración" onClick={()=>setShowDemoPreview(true)} disabled={demo.isPending || data.totalMovements>0} title={data.totalMovements>0?"La demo solo se carga sin movimientos":"Carga datos de ejemplo"}>{demo.isPending?"Cargando…":"Cargar demo"}</button>
+              <div className="py-2.5 flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <h2 className="font-display font-bold text-lg">Datos de demostración</h2>
+                  <p className="text-sm text-[var(--dim)] mt-0.5">Cargue datos de ejemplo para probar la app. Solo funciona sin movimientos.</p>
+                  {demo.error && <p className="text-xs text-[var(--red)] mt-1">{String(demo.error)}</p>}
+                  {demo.isSuccess && <p className="text-xs text-[var(--green)] mt-1">Demo cargada: datos con “(demo)”.</p>}
+                </div>
+                <button type="button" className={btnPrimary+" shrink-0"} aria-label="Cargar datos de demostración" onClick={()=>setShowDemoPreview(true)} disabled={demo.isPending || data.totalMovements>0} title={data.totalMovements>0?"La demo solo se carga sin movimientos":"Carga datos de ejemplo"}>{demo.isPending?"Cargando…":"Cargar demo"}</button>
+              </div>
             </div>
             {showDemoPreview && <div aria-label="Revise antes de cargar la demo" className="bg-[var(--surface)] border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5">
               <p className="font-bold text-sm">Revise antes de cargar</p>
@@ -4355,29 +4367,38 @@ export function App(){
               {(()=>{ const adults=data.profiles.filter(p=>p.kind==="adult"); const p0=data.profiles[0]; if(adults.length<2 && p0) return <><p className="font-bold text-sm mt-3">Se va a sobrescribir:</p><p className="text-sm mt-1">El perfil {fullName(p0)} pasará de ingreso {money2(p0.monthlyIncome)} a {money2(35000)} y de compromisos fijos {money2(p0.fixedCommitments)} a {money2(8000)}. Además se creará el perfil “Pareja (demo)” con ingreso {money2(28000)} y compromisos {money2(6000)}.</p></>; return <p className="text-sm mt-3">No se sobrescribe ningún perfil: su hogar ya tiene 2 adultos, así que no se crea “Pareja (demo)” ni se cambia ningún ingreso.</p>; })()}
               <div className="flex gap-2 mt-3"><button type="button" aria-label="Confirmar la carga de la demo" className={btnPrimary} disabled={demo.isPending} onClick={()=>demo.mutate(undefined,{onSuccess:()=>{inv();setShowDemoPreview(false);}})}>{demo.isPending?"Cargando…":"Cargar demo"}</button><button type="button" aria-label="Cancelar la carga de la demo" className={btnGhost} onClick={()=>setShowDemoPreview(false)}>Cancelar</button></div>
             </div>}
-            <div className="grid sm:grid-cols-3 gap-2">
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"><p className="font-display font-bold text-lg">Gastos del día con comprobante</p><p className="text-sm text-[var(--dim)] mt-1">Suba la foto al empezar el gasto: la app lee el total en su dispositivo y llena el gasto.</p><button type="button" aria-label="Ir a Personal para probar la lectura del comprobante" className={btnGhost+" mt-2"} onClick={()=>{setPersStep(1); goTab("personal");}}>Probar en Personal</button></div>
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"><p className="font-display font-bold text-lg">Gráficas ingresos vs gastos</p><p className="text-sm text-[var(--dim)] mt-1">Por mes y por categoría.</p><button type="button" aria-label="Ir a Inicio para ver las gráficas" className={btnGhost+" mt-2"} onClick={()=>goTab("inicio")}>Ver gráficas</button></div>
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"><p className="font-display font-bold text-lg">Tandas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su tanda e invite por correo.</p><button type="button" aria-label="Ir a Tandas desde la guía" className={btnGhost+" mt-2"} onClick={()=>goTab("tandas")}>Ir a Tandas</button></div>
+            <div className="divide-y divide-[var(--border)]">
+              <div className="py-2.5"><p className="font-display font-bold text-lg">Gastos del día con comprobante</p><p className="text-sm text-[var(--dim)] mt-1">Suba la foto al empezar el gasto: la app lee el total en su dispositivo y llena el gasto.</p><button type="button" aria-label="Ir a Personal para probar la lectura del comprobante" className={btnGhost+" mt-2"} onClick={()=>{setPersStep(1); goTab("personal");}}>Probar en Personal</button></div>
+              <div className="py-2.5"><p className="font-display font-bold text-lg">Gráficas ingresos vs gastos</p><p className="text-sm text-[var(--dim)] mt-1">Por mes y por categoría.</p><button type="button" aria-label="Ir a Inicio para ver las gráficas" className={btnGhost+" mt-2"} onClick={()=>goTab("inicio")}>Ver gráficas</button></div>
+              <div className="py-2.5"><p className="font-display font-bold text-lg">Tandas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su tanda e invite por correo.</p><button type="button" aria-label="Ir a Tandas desde la guía" className={btnGhost+" mt-2"} onClick={()=>goTab("tandas")}>Ir a Tandas</button></div>
             </div>
             <CollapsibleCard
+              flat
               title={<h2 className="font-display font-bold text-lg">Guías por segmento</h2>}
               above={<>
               <p className="text-sm text-[var(--dim)] mt-1">Una guía por segmento · {guideCounts(MODULE_GROUPS, GUIDE_PDF_BY_GROUP).guides} guías en {guideCounts(MODULE_GROUPS, GUIDE_PDF_BY_GROUP).segments} segmentos</p>
               </>}
             >
-              <div className="space-y-3 mt-3">
-                {MODULE_GROUPS.map(g=>(
-                  <div key={g.title}>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">{g.title.toUpperCase()}</p>
-                      <button type="button" aria-label={`Leer la guía en PDF del segmento ${g.title}`} className={btnGhost+" shrink-0"} onClick={()=>setGuidePdf({title:g.title,src:GUIDE_PDF_BY_GROUP[g.title]||""})}>Guía en PDF</button>
+              <div className="divide-y divide-[var(--border)] mt-3">
+                {MODULE_GROUPS.map(g=>{ const segOpen=openGuideSegments[g.title] ?? false; return (
+                  <div key={g.title} className="py-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <button type="button" aria-expanded={segOpen} aria-label={`Ver los módulos del segmento ${g.title}`} className="min-w-0 flex-1 text-left [touch-action:manipulation]" onClick={()=>setOpenGuideSegments(o=>({...o,[g.title]:!segOpen}))}>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold tracking-wide text-[var(--dim)]">{g.title.toUpperCase()}</span>
+                          <span aria-hidden="true" className={`text-lg leading-none transition-transform shrink-0 ${segOpen ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}>›</span>
+                        </span>
+                        <span className="block text-[13px] text-[var(--dim)] mt-0.5">{g.tabs.length} {g.tabs.length===1?"módulo":"módulos"}</span>
+                      </button>
+                      <button type="button" aria-label={`Leer la guía en PDF del segmento ${g.title}`} className={btnGhost+" shrink-0 self-end"} onClick={()=>setGuidePdf({title:g.title,src:GUIDE_PDF_BY_GROUP[g.title]||""})}>Guía en PDF</button>
                     </div>
+                    {segOpen && (
                     <div className="divide-y divide-[var(--border)]">
                       {g.tabs.map(tid=>{ const t=TABS.find(x=>x.id===tid)!; const desc: Partial<Record<Tab,string>> = { inicio:"Disponible, gráficas y movimientos.", personal:"Su sueldo y sus gastos del día.", movimientos:"Registro con filtros y comprobantes.", analisis:"Análisis financiero con IVA por mes y categoría.", cuentas:"Cuentas con saldo automático y arqueo de cuentas.", presupuestos:"Límites mensuales por categoría.", fondos:"Apartados en sus cuentas.", aportaciones:"Reparto del gasto compartido.", metas:"Ahorro con fecha.", acuerdos:"Votos de gastos mayores.", patrimonio:"Activos, pasivos y neto.", tandas:"Reunión, pase de lista y saldos.", categorias:"Categorías y subcategorías.", recurrentes:"Gastos que se repiten cada semana, quincena o mes.", perfiles:"Personas del hogar.", hogar:"Nombre, modo y reglas.", seguridad:"Seguridad de su información y bloqueo con PIN.", guia:"Instalación y guías.", legales:"Aviso de privacidad, términos, reembolsos y versión de prueba." }; return <div key={tid} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{t.label}</p><p className="text-[13px] text-[var(--dim)]">{desc[tid]||""}</p></div><button type="button" aria-label={`Abrir el módulo ${t.label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goTab(tid)}>Abrir</button></div>; })}
                     </div>
+                    )}
                   </div>
-                ))}
+                );})}
                 {/* Finanzas (pista #7): las filas del grupo, con su
                     descripción; no es un módulo de MODULE_GROUPS (no
                     toca la guía en PDF ni los segmentos). Recorte del
