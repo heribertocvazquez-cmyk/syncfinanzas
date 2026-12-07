@@ -2,7 +2,6 @@ import { CollapsibleCard } from "./CollapsibleCard";
 import { TandaForm, type TandaAdultProfile, type TandaFormValues } from "./TandaForm";
 import { TandaCard, type Tanda } from "./TandaCard";
 import { TandaDetail, type TandaDetailDeps, type TandaPerms } from "./TandaDetail";
-import { Empty } from "../lib/uiShared";
 
 // Módulo Tandas (decisión de Heriberto 2026-11-18): primero la lista de
 // tandas creadas como tarjetas compactas; el formulario de creación vive
@@ -30,6 +29,10 @@ export function TandasModule(p: {
   const detailTd = p.detailId == null ? null : p.tandas.find((td) => td.id === p.detailId) ?? null;
   return (
     <section className="space-y-4 md:space-y-6">
+      <div>
+        <h2 className="font-display font-bold text-[21px]">Tandas</h2>
+        <p className="text-[13px] text-[var(--dim)]">Reunión, pase de lista y saldos.</p>
+      </div>
       <div className="bg-amber-50 border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5 text-amber-900">
         <p className="font-display font-bold text-lg">Tandas con pagos verificados</p>
         <p className="text-sm mt-1">Cada participante sube su comprobante; el organizador lo verifica.</p>
@@ -51,7 +54,7 @@ export function TandasModule(p: {
       ) : (
         <>
           {p.tandas.length > 0 && (
-            <div className="space-y-3">
+            <div className="divide-y divide-[var(--border)]">
               {p.tandas.map((td) => (
                 <TandaCard key={td.id} td={td} onOpen={() => p.onDetailChange(td.id)} />
               ))}
@@ -80,7 +83,12 @@ export function TandasModule(p: {
             </div>
           </CollapsibleCard>
           )}
-          {p.tandas.length === 0 && <Empty title="Sin tandas" body={p.hideForm ? "Aún no tiene tandas." : "Cree la primera."} />}
+          {p.tandas.length === 0 && (
+            <div>
+              <p className="font-display font-bold text-lg">Sin tandas</p>
+              <p className="text-sm text-[var(--dim)] mt-1">{p.hideForm ? "Aún no tiene tandas." : "Cree la primera."}</p>
+            </div>
+          )}
         </>
       )}
     </section>

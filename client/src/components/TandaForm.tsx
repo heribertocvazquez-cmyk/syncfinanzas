@@ -107,7 +107,7 @@ export function TandaForm(p: {
     });
   };
   return (
-    <form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 grid md:grid-cols-3 gap-2 items-end" onSubmit={onSubmit}>
+    <form className="grid md:grid-cols-3 gap-2 items-end" onSubmit={onSubmit}>
       <div><Label htmlFor="tanda-name">Nombre de la tanda</Label><input id="tanda-name" name="name" aria-label="Nombre de la tanda" required className={inputCls} value={v.name} onChange={e => set({ name: e.target.value })} placeholder="Ej. Tanda de la oficina" /></div>
       <div><Label htmlFor="tanda-count">Participantes</Label><input id="tanda-count" name="count" aria-label="Número de participantes de la tanda" type="number" min="2" max="30" required className={inputCls} value={v.count} onChange={e => set({ count: e.target.value })} /></div>
       <div><Label htmlFor="tanda-amount">Monto por periodo ($)</Label><input id="tanda-amount" name="amount" aria-label="Monto por periodo de la tanda" type="number" min="1" required className={inputCls} value={v.amount} onChange={e => set({ amount: e.target.value })} /></div>

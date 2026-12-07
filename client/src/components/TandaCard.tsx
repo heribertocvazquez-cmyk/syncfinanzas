@@ -22,7 +22,7 @@ export function TandaCard({ td, onOpen }: { td: Tanda; onOpen: () => void }) {
       type="button"
       aria-label={`Ver el detalle de la tanda ${td.name}`}
       onClick={onOpen}
-      className="w-full text-left bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"
+      className="w-full text-left py-3"
     >
       <span className="flex items-start justify-between gap-2">
         <span className="min-w-0">

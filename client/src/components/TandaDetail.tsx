@@ -235,7 +235,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
           <button type="button" aria-label="Volver al mes actual" className={btnGhost} onClick={()=>setManualView({y:now.getFullYear(), m:now.getMonth()})}>Hoy</button>
         </div>
       </div>
-      <div className="bg-[var(--surface2)] border border-[var(--accent)] rounded-2xl p-4 sm:p-5 space-y-1 mt-2">
+      <div className="space-y-1 mt-2">
         <p className="text-sm font-bold text-[var(--gold-text)]">{payLine}</p>
         <p className="text-sm font-bold text-[var(--blue-ink)]">{recLine}</p>
         {(()=>{ const myId=p.myParticipantId; if(myId==null||!nextPay) return null; const myPay=td.payments.find(x=>x.participantId===myId&&x.quincenaIndex===nextPay.index); if(myPay?.status==="paid") return null; const me=td.participants.find(x=>x.id===myId); return (
@@ -266,7 +266,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
       </div>
       <p className="text-xs text-[var(--dim)] mt-2"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-[var(--accent)] border border-[var(--accent)] align-middle mr-1" />Día de pago · <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[var(--blue)] border border-[var(--blue)] align-middle mr-1" />Día de entrega.</p>
       {sel && (
-        <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5 mt-2">
+        <div className="mt-2">
           <div className="flex justify-between gap-2 items-start">
             <div>
               <p className="font-display font-bold text-sm">Periodo {sel.index+1} · {fmtDate(sel.date)}</p>
@@ -433,7 +433,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
   const shortfall = Math.max(0, td.potPerQuincena - recaudado);
   return (
     <CollapsibleCard
-      asSection
+      flat
       title={<h4 className="font-display font-bold text-sm">Mi turno</h4>}
       above={<p className="text-xs text-[var(--dim)] mt-0.5">{brief}</p>}
       toggleLabel="Mi turno"
@@ -537,9 +537,9 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
   const nextPayCal = td.calendar.find((c) => c.date >= todayISO());
   const reviewPeriodDate = tandaProofReview ? td.calendar.find((c) => c.index === tandaProofReview.quincenaIndex)?.date ?? null : null;
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-3">
+    <div className="space-y-6">
       <CollapsibleCard
-        asSection
+        flat
         title={<div className="flex justify-between flex-wrap gap-2">
           <h3 className="font-display font-bold text-lg">{td.name}</h3>
           <div className="flex gap-2 items-start">
@@ -557,13 +557,13 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         <p className="text-xs text-[var(--dim)] mt-1">Si alguien no paga: <b>{td.coverageRule==="fondo"?"Fondo solidario":td.coverageRule==="prorroga"?"Prórroga":"Reparto entre los demás"}</b>{td.fineAmount>0?<> · Multa {money(td.fineAmount)} por retardo o falta</>:" · Sin multa"}{td.meetingDay?<> · Reunión los <b>{td.meetingDay}</b></>:""}{td.kind==="compartamos"?<> · <b>Tanda Compartamos</b> (con multas)</>:" · Tanda ordinaria (sin multas)"}{td.turnsLocked===1?<> · <b>Turnos fijados</b></>:""}</p>
       </CollapsibleCard>
       {p.myParticipantId != null && (
-        <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5">
+        <div>
           <MiTurnoSection td={td} p={p} pickTandaProof={pickTandaProof} confirmDelivery={confirmDelivery} />
         </div>
       )}
-      <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5">
+      <div>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Sorteo</h4>}
           above={<p className="text-xs text-[var(--dim)] mt-0.5">{td.drawMode==="weighted"?"Por cumplimiento":"Al azar"} · {td.participants.length} de {td.participantCount} participantes{td.turnsLocked===1?" · Turnos fijados":""}</p>}
         >
@@ -587,22 +587,22 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           {drawTanda.error && <p className="text-sm text-[var(--red)] mt-1">{String(drawTanda.error)}</p>}
         </CollapsibleCard>
       </div>
-      <div className="bg-[var(--surface2)] rounded-2xl p-4 sm:p-5 space-y-3">
+      <div className="space-y-6">
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Reunión del grupo · Ronda {td.attendance.index+1} de {td.participantCount}</h4>}
           above={<>
           <p className="text-xs text-[var(--dim)] mt-0.5">Ficha: <b>TANDA-{td.id}-R{td.attendance.index+1}</b> · Monto {money(td.amountPerQuincena)} por persona · Fecha límite {fmtDate(td.attendance.date)} · Se entrega {money(td.attendance.amount)}{td.attendance.receiverName?` a ${td.attendance.receiverName}`:""}</p>
           {(()=>{ const ms = tandaMeetingSummary(td.attendance.items, td.participants); return <p className="text-xs text-[var(--dim)] mt-0.5">{ms.paid} pagaron · {ms.late} atrasados · {ms.pending} pendientes</p>; })()}
           </>}
         >
-          <div className="space-y-1.5 mt-2">
+          <div className="divide-y divide-[var(--border)] mt-2">
             {meetingItems.length===0 && <p className="text-sm text-[var(--dim)]">Aún no hay participantes en esta ronda.</p>}
             {meetingItems.map(it=>{
               const itUrls = proofUrlsOf(it);
               const itSum = tandaProofSumOf(proofAmountsOf(it));
               return (
-              <div key={it.participantId} className="flex flex-wrap items-center gap-2 bg-[var(--surface)] border border-[var(--border)] rounded-2xl px-3 py-2">
+              <div key={it.participantId} className="flex flex-wrap items-center gap-2 py-2">
                 <span className="text-sm flex-1 min-w-[120px]"><b>{it.name}</b> <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${it.status==="paid"?(it.verified===1?"bg-green-100 text-green-900":"bg-amber-100 text-amber-900"):it.status==="late"?"bg-red-100 text-red-900":"bg-amber-100 text-amber-900"}`}>{it.status==="paid"?(it.verified===1?"Pagado":"En revisión"):it.status==="late"?"Atrasado":"Pendiente"}</span>{it.paidDate && <span className="text-xs text-[var(--dim)]"> · pagó el {fmtDate(it.paidDate)}</span>}{it.verified===1 && <button type="button" aria-label={`Ver comprobante verificado de ${it.name} en la ronda ${td.attendance.index+1}`} className="text-xs text-[var(--green)] underline font-bold" onClick={()=>openVerifiedCard(it.participantId, it.name, td.attendance.index)}> · Verificado</button>}{it.fineAmount>0 && <span className="text-xs text-[var(--red)]"> · Multa {money(it.fineAmount)}</span>}{it.status==="paid" && itSum!=null && <span className="text-xs text-[var(--dim)]"> · Comprobante {money2(itSum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(itSum-td.amountPerQuincena)>0.51?" · No coincide":""}{itUrls.length>1?` · ${itUrls.length} fotos`:""}</span>}</span>
                 <span className="flex flex-wrap gap-1">
                   {it.status==="pending" && p.canTreasury && <button aria-label={`Marcar atrasado a ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setPay.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,status:"late"})}>Marcar atrasado</button>}
@@ -617,14 +617,14 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           {(setPay.error || addFine.error) && <p className="text-sm text-[var(--red)] mt-1">{String(setPay.error || addFine.error)}</p>}
         </CollapsibleCard>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Saldos separados</h4>}
           above={<p className="text-xs text-[var(--dim)] mt-0.5">Aportación {money(td.balances.aportacion)} · Fondo solidario {money(td.balances.fondo)} · Multas pendientes {money(td.balances.multasPendientes)}</p>}
         >
           <div className="grid grid-cols-3 gap-2 mt-2 text-center">
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-2"><p className="text-xs text-[var(--dim)]">Aportación</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.aportacion)}</p></div>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-2"><p className="text-xs text-[var(--dim)]">Fondo solidario</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.fondo)}</p></div>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-2"><p className="text-xs text-[var(--dim)]">Multas pendientes</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.multasPendientes)}</p>{td.balances.multasCobradas>0 && <p className="text-xs text-[var(--dim)]">Cobradas {money(td.balances.multasCobradas)}</p>}</div>
+            <div><p className="text-xs text-[var(--dim)]">Aportación</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.aportacion)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Fondo solidario</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.fondo)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Multas pendientes</p><p className="font-display font-bold text-sm whitespace-nowrap">{money(td.balances.multasPendientes)}</p>{td.balances.multasCobradas>0 && <p className="text-xs text-[var(--dim)]">Cobradas {money(td.balances.multasCobradas)}</p>}</div>
           </div>
           {p.canTreasury && <div className="flex flex-wrap gap-2 mt-2 items-end">
             <div><Label htmlFor={`fund-amount-${td.id}`}>Monto ($)</Label><input id={`fund-amount-${td.id}`} aria-label={`Monto del movimiento de fondos de ${td.name}`} type="number" min="1" className={inputCls+" w-32"} value={fundAmount[td.id]||""} onChange={e=>setFundAmount({...fundAmount,[td.id]:e.target.value})} /></div>
@@ -635,11 +635,11 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         </CollapsibleCard>
         {td.fines.length>0 && (
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Multas</h4>}
           above={(()=>{ const fs = tandaFinesSummary(td.fines); return <p className="text-xs text-[var(--dim)] mt-0.5">{td.fines.length} {td.fines.length===1?"multa":"multas"} · Pendientes {money(fs.pendingAmount)} · Pagadas {money(fs.paidAmount)}</p>; })()}
         >
-          <div className="space-y-1.5 mt-2">
+          <div className="divide-y divide-[var(--border)] mt-2">
             {td.fines.map(f=>{ const pn = td.participants.find(p=>p.id===f.participantId)?.name || "Participante";
               // Estados del candado de multas (2026-11-26): Pendiente (sin
               // comprobante) · En revisión (pagada con comprobante, sin
@@ -650,7 +650,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
               const inReview = f.status==="pagada" && f.verified!==1 && !!f.proofUrl;
               const chip = isVerified ? "Pagada · Verificada" : inReview ? "En revisión" : f.status==="pagada" ? "Pagada" : "Pendiente";
               return (
-              <div key={f.id} className="flex flex-wrap items-center gap-2 bg-[var(--surface)] border border-[var(--border)] rounded-2xl px-3 py-2">
+              <div key={f.id} className="flex flex-wrap items-center gap-2 py-2">
                 <span className="text-sm flex-1 min-w-[120px]"><b>{pn}</b> · {money(f.amount)} · {f.reason==="falta"?"Falta":"Retardo"} · periodo {f.quincenaIndex+1} · <b>{chip}</b></span>
                 {f.proofUrl && <button aria-label={`Ver comprobante de la multa de ${pn}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setReceiptView(f.proofUrl)}>Ver comprobante</button>}
                 {f.status==="pendiente" && (p.canTreasury || p.isOwn(f.participantId)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de la multa de ${pn}`}>Subir comprobante<input type="file" accept="image/*" className="hidden" aria-label={`Archivo del comprobante de la multa de ${pn}`} onChange={e=>{ const file=e.target.files?.[0]; if(file) payFine.mutate({tandaId:td.id,fineId:f.id,file}); e.target.value=""; }} /></label>}
@@ -665,11 +665,11 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       </div>
       <div>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Participantes ({td.participants.length}/{td.participantCount})</h4>}
         >
           {td.participants.length===0 && <p className="text-sm text-[var(--dim)] mt-2">Aún no hay participantes. Agréguelos con el formulario de abajo.</p>}
-          <div className="flex flex-wrap gap-2 mt-2">
+          <div className="divide-y divide-[var(--border)] mt-2">
           {[...td.participants].sort((a,b)=>(a.drawOrder??999)-(b.drawOrder??999)).map(pt=>{
             // Destino del turno de un excluido (D1, 2026-11-26): quién lo
             // cubre — un reemplazo (replacesParticipantId) o un participante
@@ -681,7 +681,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
             const againstVotes = td.votes.filter(v=>v.targetParticipantId===pt.id && v.vote==="no").length;
             const fullNum = cardFull[pt.id]||"";
             return (
-            <span key={pt.id} className="bg-[var(--surface2)] rounded-2xl px-3 py-2 text-sm">
+            <span key={pt.id} className="block py-3 text-sm">
               <b>{pt.drawOrder?`#${pt.drawOrder} · `:""}{pt.name}</b>{pt.fixedDrawOrder!=null && !pt.drawOrder && <span className="text-xs"> · n.º {pt.fixedDrawOrder} fijo</span>}
               <span className="block text-xs">{pt.cardLast4?`•••• ${pt.cardLast4} registrada`:"Sin tarjeta registrada"}</span>
               {pt.cardLast4 && (p.isOwn(pt.id) || p.canManage) && <span className="block mt-0.5">{confirmRemoveCardId===pt.id ? <span className="flex gap-1 items-center"><span className="text-xs">¿Quitar la tarjeta simulada?</span><button aria-label={`Confirmar quitar la tarjeta simulada de ${pt.name}`} className="text-xs underline font-bold" onClick={()=>{ setCard.mutate({id:pt.id,cardLast4:null}); setConfirmRemoveCardId(null); }}>Sí, quitar</button><button aria-label="Cancelar quitar la tarjeta simulada" className="text-xs underline" onClick={()=>setConfirmRemoveCardId(null)}>Cancelar</button></span> : <button aria-label={`Quitar tarjeta simulada de ${pt.name}`} className="text-xs underline font-bold" onClick={()=>setConfirmRemoveCardId(pt.id)}>Quitar tarjeta</button>}</span>}
@@ -760,7 +760,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
             // sesión todavía, no se muestra la acción a nadie.
             const isInvitee = myEmail.trim().toLowerCase() !== "" && iv.email.trim().toLowerCase() === myEmail.trim().toLowerCase();
             return (
-            <div key={iv.id} className="border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-2 space-y-2 bg-[var(--surface)]">
+            <div key={iv.id} className="mt-2 space-y-2 py-3 border-b border-[var(--border)]">
               {isInvitee ? (<>
               <p className="text-sm"><b>Invitación pendiente</b> para {iv.email}{iv.invitedName?` (${iv.invitedName})`:""}.</p>
               <input aria-label={`Nombre con el que acepta la invitación de ${iv.email}`} placeholder="Nombre con el que participará" className={inputCls} value={tJoinName[iv.id]||iv.invitedName||""} onChange={e=>setTJoinName({...tJoinName,[iv.id]:e.target.value})} />
@@ -787,7 +787,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       </div>
       <div>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Calendario del mes</h4>}
           above={<p className="text-xs text-[var(--dim)] mt-0.5">{td.calendar.length} periodos · {nextPayCal ? `próximo pago ${fmtDate(nextPayCal.date)}` : "sin pagos próximos"}</p>}
         >
@@ -796,7 +796,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       </div>
       {tandaProofReview && tandaProofReview.tandaId===td.id && (
         <CollapsibleCard
-          asSection
+          flat
           defaultOpen
           title={<h4 className="font-display font-bold text-sm">Revisar comprobante · {tandaProofReview.participantName} · Periodo {tandaProofReview.quincenaIndex+1}{reviewPeriodDate?` · ${fmtDate(reviewPeriodDate)}`:""}</h4>}
         >
@@ -805,16 +805,16 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       )}
       <div>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Calendario de entregas</h4>}
           above={(()=>{ const cs = tandaCalendarSummary(td.calendar, td.deliveries); return <p className="text-xs text-[var(--dim)] mt-0.5">{cs.periods} periodos · {cs.assigned} con receptor · {cs.confirmed} entregas confirmadas</p>; })()}
         >
           {td.calendar.length===0 && <p className="text-sm text-[var(--dim)] mt-2">Aún no hay periodos.</p>}
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 mt-4">
+          <div className="divide-y divide-[var(--border)] mt-2">
           {td.calendar.map(c=>(
-            <div key={c.index} className={`rounded-2xl border p-3 ${c.receiverName?"border-[var(--gold)] bg-[var(--surface2)]":"border-dashed border-[var(--border)]"}`}>
+            <div key={c.index} className="py-3">
               <p className="text-xs text-[var(--dim)]">Periodo {c.index+1} · {fmtDate(c.date)}</p>
-              <p className="font-display font-bold text-lg">{c.receiverName?`Recibe ${c.receiverName}`:c.turnNote==="por_asignar"?"Turno por asignar":"Pendiente de sorteo"}</p>
+              <p className={c.receiverName ? "font-display font-bold text-lg" : "font-display text-lg text-[var(--dim)]"}>{c.receiverName?`Recibe ${c.receiverName}`:c.turnNote==="por_asignar"?"Turno por asignar":"Pendiente de sorteo"}</p>
               {c.turnNote==="reasignado" && <p className="text-xs text-[var(--dim)]">Turno reasignado.</p>}
               <p className="text-sm whitespace-nowrap">{money(c.amount)}</p>
               {c.receiverName && (()=>{ const dv = td.deliveries.find(x=>x.quincenaIndex===c.index); return (
@@ -834,21 +834,21 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
       </div>
       <div>
         <CollapsibleCard
-          asSection
+          flat
           title={<h4 className="font-display font-bold text-sm">Pagos por participante</h4>}
           above={<>
         <p className="text-xs text-[var(--dim)]">Comprobante verificado por el organizador o el tesorero.</p>
         {(()=>{ const ps = tandaPaymentsSummary(td.calendar, td.participants, td.payments); return <p className="text-xs text-[var(--dim)]">{ps.verified} pagos verificados · {ps.unverified} por verificar · {ps.pending} pendientes</p>; })()}
           </>}
         >
-          <div className="space-y-2 mt-2">
+          <div className="divide-y divide-[var(--border)] mt-2">
           {td.calendar.map(c=>{
             const pendCount = td.participants.filter(pt=> (td.payments.find(pay=>pay.participantId===pt.id&&pay.quincenaIndex===c.index)?.status||"pending")!=="paid").length;
             const unverified = td.participants.filter(pt=>{ const pay=td.payments.find(pay=>pay.participantId===pt.id&&pay.quincenaIndex===c.index); return pay?.status==="paid" && pay.verified!==1; }).length;
             return (
-            <div key={c.index} className="border border-[var(--border)] rounded-2xl p-4 sm:p-5">
+            <div key={c.index} className="py-3">
               <p className="text-sm font-bold">Periodo {c.index+1} · {fmtDate(c.date)} {c.receiverName?`· recibe ${c.receiverName}`:""} · {pendCount===0 && td.participants.length>0 ? (unverified>0 ? `Todos con comprobante · ${unverified} por verificar` : "Todos los pagos están verificados") : `${pendCount} pago(s) pendiente(s)`}</p>
-              <div className="flex flex-wrap gap-1.5 mt-2">
+              <div className="mt-2 space-y-1">
                 {td.participants.map(pt=>{
                   const pay = td.payments.find(x=>x.participantId===pt.id&&x.quincenaIndex===c.index);
                   const paid = pay?.status==="paid";
@@ -856,7 +856,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                   const payUrls = proofUrlsOf(pay);
                   const paySum = tandaProofSumOf(proofAmountsOf(pay));
                   return (
-                    <span key={pt.id} className={`rounded-2xl px-3 py-2 text-xs font-semibold ${verified?"bg-green-100 text-green-900":paid?"bg-amber-100 text-amber-900":"bg-[var(--surface2)]"}`}>
+                    <span key={pt.id} className={`block py-2 px-3 text-xs font-semibold ${verified?"bg-green-100 text-green-900":paid?"bg-amber-100 text-amber-900":"bg-[var(--surface2)]"}`}>
                       {verified ? <button type="button" aria-label={`Ver comprobante verificado de ${pt.name} periodo ${c.index+1}`} className="block text-left underline font-bold" onClick={()=>openVerifiedCard(pt.id, pt.name, c.index)}>{pt.name}: Pago verificado{pay?.paidDate?` · pagó el ${fmtDate(pay.paidDate)}`:""}</button> : <span className="block">{pt.name}: {paid?`En revisión${pay?.proofUrl?" (con comprobante)":" (sin comprobante)"}${pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}`:"Pendiente"}</span>}
                       {paid && payUrls.length > 0 && paySum != null && <span className="block">Comprobante {money2(paySum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(paySum-td.amountPerQuincena)>0.51?" · No coincide con el monto":" · Coincide con el monto"}{payUrls.length>1?` · ${payUrls.length} fotos`:""}</span>}
                       <span className="flex flex-wrap gap-1 mt-1.5">
@@ -890,7 +890,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         if (noRead.length === 0) return null;
         return (
           <CollapsibleCard
-            asSection
+            flat
             title={<h4 className="font-display font-bold text-sm">Pagos verificados sin lectura del comprobante</h4>}
             above={<p className="text-xs text-[var(--dim)] mt-0.5">{noRead.length} {noRead.length === 1 ? "pago verificado" : "pagos verificados"} sin lectura del importe · quedan como registro</p>}
             toggleLabel="Pagos verificados sin lectura del comprobante"
@@ -907,7 +907,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         );
       })()}
       <CollapsibleCard
-        asSection
+        flat
         title={<h4 className="font-display font-bold text-sm">Calificación del organizador</h4>}
         above={<p className="text-xs text-[var(--dim)] mt-0.5">{td.organizerRating.count>0 ? `${td.organizerRating.avg} de 5 · ${td.organizerRating.count} calificación(es)` : "Aún sin calificaciones."}</p>}
       >
