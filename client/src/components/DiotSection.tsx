@@ -76,8 +76,8 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
   // el candado manda sobre la migración de la tabla invoices.
   if (data.diotPremium == null) {
     return (
-      <div className="space-y-4">
-        <div className="rounded-xl border border-[var(--border)] p-3">
+      <div className="space-y-6">
+        <div>
           <p className="font-bold">DIOT — {fmtMonthLong(data.month)}</p>
           <p className="text-sm text-[var(--dim)] mt-1">DIOT no disponible.</p>
         </div>
@@ -86,7 +86,7 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
   }
   if (!data.diotPremium) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="rounded-xl border-2 border-[var(--gold)] p-3">
           <p className="font-bold">Archivo DIOT — parte del plan Familiar ($56.84 al mes, con 30 días gratis).</p>
           {data.diotUnavailableReason === "sin_columnas" && (
@@ -99,8 +99,8 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
 
   if (!data.invoicesAvailable || d == null) {
     return (
-      <div className="space-y-4">
-        <div className="rounded-xl border border-[var(--border)] p-3">
+      <div className="space-y-6">
+        <div>
           <p className="font-bold">DIOT — {fmtMonthLong(data.month)}</p>
           {!data.invoicesAvailable ? (
             <p className="text-sm text-[var(--dim)] mt-1">Facturas no disponibles: falta aplicar la migración en la base de datos (add-invoices.sql).</p>
@@ -153,8 +153,8 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
   }
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-[var(--border)] p-3">
+    <div className="space-y-6">
+      <div>
         <p className="font-bold">DIOT — {fmtMonthLong(data.month)}</p>
         <p className="text-sm mt-1">Proveedores {t.providers} · Facturas {t.invoices}</p>
         <p className="text-sm">IVA trasladado {money2(t.transferred)} · IVA retenido {money2(t.withheld)}</p>
@@ -164,7 +164,7 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
         {!d.providersAvailable && <p className="text-sm text-[var(--dim)] mt-2">Falta aplicar add-diot-providers.sql: la operación es 85 por defecto y los ajustes no se guardan.</p>}
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Por proveedor</p>
         {effective.length === 0 ? (
           <p className="text-sm text-[var(--dim)] mt-1">Sin facturas en el mes.</p>
@@ -237,14 +237,14 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
         )}
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Por revisar</p>
         {review.length === 0 ? (
           <p className="text-sm text-[var(--dim)] mt-1">Sin renglones por revisar.</p>
         ) : (
-          <ul className="mt-2 space-y-2">
+          <ul className="mt-2 divide-y divide-[var(--border)]">
             {review.map((r) => (
-              <li key={r.key} className="text-sm">
+              <li key={r.key} className="text-sm py-2">
                 <span className="flex justify-between gap-2"><span className="font-semibold">{r.issuerName || r.issuerRfc}</span><span>{r.issuerRfc}</span></span>
                 <span className="text-xs text-[var(--dim)]">{r.effectiveReasons.map((x) => REASON_LABEL[x]).join(" · ")}</span>
                 {r.unplaced8Count > 0 && <span className="text-xs block">Región por elegir: {money2(r.unplaced8Base)} en {r.unplaced8Count} {r.unplaced8Count === 1 ? "factura" : "facturas"} al 8%.</span>}
@@ -255,15 +255,15 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
         )}
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Pendientes de pago (PPD)</p>
         {d.pendingPpd.length === 0 ? (
           <p className="text-sm text-[var(--dim)] mt-1">Sin facturas pendientes de pago.</p>
         ) : (
           <>
-            <ul className="mt-2 space-y-2">
+            <ul className="mt-2 divide-y divide-[var(--border)]">
               {d.pendingPpd.map((p, i) => (
-                <li key={`${p.issuerRfc}-${p.issuedDate}-${i}`} className="text-sm">
+                <li key={`${p.issuerRfc}-${p.issuedDate}-${i}`} className="text-sm py-2">
                   <span className="flex justify-between gap-2"><span className="font-semibold">{p.issuerName || p.issuerRfc}</span><span>{money2(p.total)}</span></span>
                   <span className="text-xs text-[var(--dim)]">{p.issuerRfc} · {fmtShortDate(p.issuedDate)}</span>
                 </li>
@@ -274,7 +274,7 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
         )}
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <button
           type="button"
           onClick={handleDownload}
@@ -294,7 +294,7 @@ export function DiotSection({ householdId, data, onChanged }: { householdId: num
         <p className="text-xs text-[var(--dim)] mt-2">El IEPS no entra en la DIOT: no es IVA y el archivo no tiene campo para él.</p>
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">¿Está obligado a presentar la DIOT?</p>
         <p className="text-sm text-[var(--dim)] mt-1">Quedan relevados de presentar la DIOT las personas físicas y morales en RESICO, y las personas físicas con actividades empresariales, profesionales o arrendamiento cuyos ingresos totales del ejercicio inmediato anterior no excedieron de $4,000,000.00 (o que inician actividades y estiman no excederlos). La app no verifica si usted está obligado o relevado: no guarda su régimen ni sus ingresos del ejercicio anterior. Si está relevado, no necesita el archivo.</p>
         <p className="text-sm text-[var(--dim)] mt-2">Si parte de su IVA no es acreditable, ajústelo con su contador antes de subir el archivo: en esta versión todo el IVA va como acreditable.</p>

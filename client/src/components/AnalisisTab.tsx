@@ -82,7 +82,7 @@ function TaxByRateTable({ taxByRate, title }: { taxByRate: TaxByRateRow[]; title
   const total = shown.reduce((s, r) => ({ base: Math.round((s.base + r.base) * 100) / 100, tax: Math.round((s.tax + r.tax) * 100) / 100, count: s.count + r.count }), { base: 0, tax: 0, count: 0 });
   const label = (r: TaxByRateRow) => (r.rate == null ? "Sin tasa" : r.rate === 0 ? "0% (exento)" : `${r.rate}%`);
   return (
-    <div className="rounded-xl border border-[var(--border)] p-3">
+    <div>
       <p className="font-bold">{title ?? "IVA por tasa"}</p>
       <table className="w-full mt-2 text-sm">
         <thead><tr className="text-left text-[var(--dim)]"><th className="font-semibold py-1">Tasa</th><th className="font-semibold py-1 text-right">Base</th><th className="font-semibold py-1 text-right">IVA</th><th className="font-semibold py-1 text-right">Movimientos</th></tr></thead>
@@ -219,7 +219,7 @@ function DeductibleCard({ d }: { d: AnalysisData }) {
   if (d.deductibleAvailable == null) return null;
   if (!d.deductibleAvailable) {
     return (
-      <div id="deducibles" className="rounded-xl border border-[var(--border)] p-3">
+      <div id="deducibles">
         <p className="font-bold">Gastos deducibles</p>
         <p className="text-sm text-[var(--dim)] mt-1">Deducibles no disponibles: falta aplicar la migración en la base de datos (add-movements-deductible.sql).</p>
       </div>
@@ -231,7 +231,7 @@ function DeductibleCard({ d }: { d: AnalysisData }) {
   const okItems = review ? review.items.filter((it) => it.reasons.length === 0) : [];
   const reasonLabel = (r: string) => (r === "sin_factura" ? "Sin factura" : "Efectivo mayor a $2,000");
   return (
-    <div id="deducibles" className="rounded-xl border border-[var(--border)] p-3">
+    <div id="deducibles">
       <p className="font-bold">Gastos deducibles</p>
       <p className="text-xs text-[var(--dim)] mt-1">La marca es para ISR, no es IVA acreditable: no cambia el IVA a pagar, el IVA acreditable, los saldos ni los presupuestos.</p>
       <p className="font-bold text-lg mt-2">Deducibles {money2(s.deductibleAmount)} <span className="text-sm font-normal text-[var(--dim)]">({s.deductibleCount} {s.deductibleCount === 1 ? "gasto" : "gastos"})</span></p>
@@ -361,7 +361,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   );
   if (d.isrPremium == null || d.taxRegime === undefined) {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">ISR estimado</p>
         <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible.</p>
       </div>
@@ -379,7 +379,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   }
   if (d.isrUnavailableReason === "moneda_no_mxn") {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">ISR estimado</p>
         <p className="text-sm text-[var(--dim)] mt-1">La estimación de ISR solo está disponible para hogares en pesos (MXN): las tarifas son en pesos.</p>
       </div>
@@ -387,7 +387,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   }
   if (d.isrUnavailableReason === "sin_iva") {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">ISR estimado</p>
         <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible: sin IVA registrado no se conocen los ingresos sin IVA.</p>
       </div>
@@ -395,7 +395,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   }
   if (d.isrUnavailableReason === "sin_deducible") {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">ISR estimado</p>
         <p className="text-sm text-[var(--dim)] mt-1">ISR no disponible: falta aplicar la migración en la base de datos (add-movements-deductible.sql).</p>
       </div>
@@ -403,7 +403,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   }
   if (d.taxRegime == null || d.isr == null) {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">ISR estimado</p>
         <div className="mt-2">{selector}</div>
       </div>
@@ -417,8 +417,8 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
       ? null
       : `Cuota fija ${money2(isr.rateApplied.fixed ?? 0)} + ${(isr.rateApplied.pct ?? 0).toFixed(2)}% sobre el excedente de ${money2(isr.rateApplied.lower ?? 0)}`;
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-[var(--border)] p-3">
+    <div className="space-y-6">
+      <div>
         <p className="text-sm"><span className="font-bold">Régimen: {regimeLabel}</span>{d.taxRegimeSetAt ? ` · elegido el ${fmtLongDate(d.taxRegimeSetAt)}` : ""}</p>
         {isAdmin && !showSelector && !confirmChange && (
           <button type="button" onClick={() => setConfirmChange(true)} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Cambiar</button>
@@ -476,7 +476,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
           </div>
 
           {isr.regime === "actividad_empresarial" && isr.deductibleReviewAmount > 0 && isr.baseMonthAllDeductible != null && isr.isrMonthAllDeductible != null && (
-            <div className="rounded-xl border border-[var(--border)] p-3">
+            <div>
               <p className="font-bold">Si su contador valida los gastos por revisar</p>
               <div className="mt-2 text-sm">
                 <div className="flex justify-between"><span>Base</span><span className="font-bold">{money2(isr.baseMonthAllDeductible)}</span></div>
@@ -486,7 +486,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
             </div>
           )}
 
-          <div className="rounded-xl border border-[var(--border)] p-3">
+          <div>
             <p className="font-bold">Acumulado del ejercicio</p>
             {isr.regime === "resico" ? (
               <>
@@ -645,14 +645,15 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-bold">Análisis</h2>
-        <div className="flex items-center gap-1">
+    <div className="space-y-6">
+      <div>
+        <h2 className="font-display font-bold text-[21px]">Análisis</h2>
+        <p className="text-[13px] text-[var(--dim)]">Análisis financiero con IVA por mes y categoría.</p>
+      </div>
+      <div className="flex items-center gap-1">
           <button type="button" aria-label="Mes anterior" onClick={() => setMonth((m) => shiftMonth(m, -1))} className="w-9 h-9 rounded-full border border-[var(--border)] font-bold text-lg leading-none">‹</button>
           <span className="min-w-28 text-center font-bold">{d ? fmtMonth(d.month) : fmtMonth(month)}</span>
           <button type="button" aria-label="Mes siguiente" onClick={() => setMonth((m) => shiftMonth(m, 1))} className="w-9 h-9 rounded-full border border-[var(--border)] font-bold text-lg leading-none">›</button>
-        </div>
       </div>
 
       <div className="relative" data-popover-open={viewMenuOpen ? "" : undefined}>
@@ -688,7 +689,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
             <div
               role="dialog"
               aria-label="Elegir vista del análisis"
-              className="absolute left-0 top-full mt-2 z-50 w-[min(288px,100%)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl"
+              className="absolute left-0 top-full mt-2 z-50 w-[min(288px,100%)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2"
             >
               {visibleViews.map((v) => {
                 const active = view === v.id;
@@ -726,8 +727,8 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
       )}
 
       {d && s && view === "resumen" && (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-[var(--border)] p-3">
+        <div className="space-y-6">
+          <div>
             <p className="font-bold">Exportar mes</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={() => void handleExportPdf()} disabled={exportBusy} className={`px-3 py-1.5 rounded-full border text-sm font-bold ${exporting === "pdf" ? "bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)]" : "border-[var(--border)]"}`}>
@@ -744,10 +745,10 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Ingresos</p><p className="font-bold">{money2(s.income)}</p></div>
-            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Gastos</p><p className="font-bold">{money2(s.expense)}</p></div>
-            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Neto</p><p className="font-bold">{money2(s.net)}</p></div>
-            <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-xs text-[var(--dim)]">Te queda del mes</p><p className="font-bold">{money2(s.remaining)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Ingresos</p><p className="font-bold">{money2(s.income)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Gastos</p><p className="font-bold">{money2(s.expense)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Neto</p><p className="font-bold">{money2(s.net)}</p></div>
+            <div><p className="text-xs text-[var(--dim)]">Te queda del mes</p><p className="font-bold">{money2(s.remaining)}</p></div>
           </div>
 
           {d.taxAvailable && (
@@ -763,12 +764,12 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
 
           <DeductibleCard d={d} />
 
-          <div className="rounded-xl border border-[var(--border)] p-3">
+          <div>
             <p className="font-bold">Por categoría</p>
             {top3.length === 0 && <p className="text-sm text-[var(--dim)] mt-1">Sin gastos en el mes.</p>}
-            <ul className="mt-2 space-y-2">
+            <ul className="mt-2 divide-y divide-[var(--border)]">
               {top3.map((c) => (
-                <li key={c.categoryId ?? 0}>
+                <li key={c.categoryId ?? 0} className="py-2">
                   <button type="button" aria-expanded={detailCat === c.categoryId} onClick={() => setDetailCat((cur) => (cur === c.categoryId ? null : c.categoryId))} className="w-full text-left">
                     <span className="flex justify-between gap-2 text-sm"><span className="font-semibold">{c.name}</span><span>{money2(c.expense)}</span></span>
                     <span className="flex justify-between gap-2 text-xs text-[var(--dim)]"><span>IVA</span><span>{money2(c.tax)}</span></span>
@@ -785,11 +786,11 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
           </div>
 
           {d.budgets.length > 0 && (
-            <div className="rounded-xl border border-[var(--border)] p-3">
+            <div>
               <p className="font-bold">Presupuestos</p>
-              <ul className="mt-2 space-y-2">
+              <ul className="mt-2 divide-y divide-[var(--border)]">
                 {d.budgets.map((b) => (
-                  <li key={b.id} className="text-sm">
+                  <li key={b.id} className="text-sm py-2">
                     <span className="flex justify-between gap-2"><span className="font-semibold">{b.name}</span><span>{money2(b.spent)} de {money2(b.amount)}</span></span>
                     <span className="mt-1 block h-2 rounded-full bg-[var(--surface2)] overflow-hidden"><span className="block h-full bg-[var(--accent)]" style={{ width: `${Math.min(100, b.pct)}%` }} /></span>
                     {d.taxAvailable && b.tax > 0 && <span className="text-xs text-[var(--dim)]">de lo gastado, {money2(b.tax)} fue IVA</span>}
@@ -799,21 +800,21 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
             </div>
           )}
 
-          <div className="rounded-xl border border-[var(--border)] p-3">
+          <div>
             <p className="font-bold">Variación vs el mes anterior</p>
             <p className="text-sm mt-1">Gastos: {money2(s.expense)} frente a {money2(s.prevMonthExpense)}{pctDelta(s.expense, s.prevMonthExpense) ? ` (${pctDelta(s.expense, s.prevMonthExpense)})` : ""}</p>
             {d.taxAvailable && <p className="text-sm">IVA: {money2(s.tax)} frente a {money2(s.prevMonthTax)}{pctDelta(s.tax, s.prevMonthTax) ? ` (${pctDelta(s.tax, s.prevMonthTax)})` : ""}</p>}
           </div>
 
-          <div className="rounded-xl border border-[var(--border)] p-3">
+          <div>
             <p className="font-bold">Sugerencias</p>
             {suggestions.length === 0 ? (
               <p className="text-sm text-[var(--dim)] mt-1">Este mes no hay sugerencias nuevas.</p>
             ) : (
               <>
-                <ul className="mt-2 space-y-3">
+                <ul className="mt-2 divide-y divide-[var(--border)]">
                   {visibleSuggestions.map((sg) => (
-                    <li key={sg.id} className="text-sm">
+                    <li key={sg.id} className="text-sm py-2">
                       <p className="font-semibold">{sg.title}</p>
                       <p className="text-[var(--dim)]">{sg.detail}</p>
                       <button type="button" onClick={() => handleSuggestion(sg)} className="font-bold text-[var(--accent)]">{sg.actionLabel}</button>
@@ -832,12 +833,12 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
       )}
 
       {d && s && view === "iva" && (
-        <div className="space-y-4">
+        <div className="space-y-6">
           {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
             <>
               <TaxByRateTable taxByRate={d.taxByRate ?? []} />
               <TaxPayableCard d={d} householdId={householdId} month={month} />
-              <div className="rounded-xl border border-[var(--border)] p-3">
+              <div>
                 <p className="font-bold">Sin IVA registrado</p>
                 <p className="text-sm text-[var(--dim)] mt-1">No se estima IVA de estos gastos: solo se suma el IVA registrado.</p>
                 <p className="text-sm text-[var(--dim)] mt-1">Todavía no hay IVA registrado. Agregue la tasa al registrar un gasto o un ingreso, o lea el comprobante.</p>
@@ -847,7 +848,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
             <>
               {d.taxAvailable && <TaxByRateTable taxByRate={d.taxByRate ?? []} />}
               <TaxPayableCard d={d} householdId={householdId} month={month} />
-              <div className="rounded-xl border border-[var(--border)] p-3">
+              <div>
                 <p className="font-bold">IVA pagado · últimos 3 meses</p>
                 <div className="mt-3 flex items-end gap-3 h-28">
                   {last3.map((m) => (
@@ -859,7 +860,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
                   ))}
                 </div>
               </div>
-              <div className="rounded-xl border border-[var(--border)] p-3">
+              <div>
                 <p className="font-bold">IVA por categoría</p>
                 <table className="w-full mt-2 text-sm">
                   <thead><tr className="text-left text-[var(--dim)]"><th className="font-semibold py-1">Categoría</th><th className="font-semibold py-1 text-right">Gasto</th><th className="font-semibold py-1 text-right">IVA</th>{d.invoicesAvailable && <th className="font-semibold py-1 text-right">IVA en facturas</th>}</tr></thead>
@@ -882,8 +883,8 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
       )}
 
       {d && view === "tendencias" && (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-[var(--border)] p-3">
+        <div className="space-y-6">
+          <div>
             <p className="font-bold">Ingresos, gastos y neto · 12 meses</p>
             <div className="mt-3 flex items-end gap-1.5 h-36 overflow-x-auto">
               {d.series.map((m) => (
@@ -905,7 +906,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
             </div>
             <p className="text-xs text-[var(--dim)] mt-2"><span className="text-[var(--accent)]">■</span> Ingresos · <span className="text-[var(--red)]">■</span> Gastos · toque un mes para ver su detalle.</p>
           </div>
-          <div className="rounded-xl border border-[var(--border)] p-3">
+          <div>
             <p className="font-bold">IVA · 12 meses</p>
             <div className="mt-3 flex items-end gap-1.5 h-28 overflow-x-auto">
               {d.series.map((m) => (
@@ -929,10 +930,10 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
       )}
 
       {d && view === "presupuestos" && (
-        <div className="space-y-3">
+        <div className="divide-y divide-[var(--border)]">
           {d.budgets.length === 0 && <p className="text-sm text-[var(--dim)]">Sin presupuestos en el mes.</p>}
           {d.budgets.map((b) => (
-            <div key={b.id} className="rounded-xl border border-[var(--border)] p-3">
+            <div key={b.id} className="py-3">
               <p className="font-bold">{b.name}</p>
               <p className="text-sm mt-1">{money2(b.spent)} de {money2(b.amount)} · {b.pct}%</p>
               <span className="mt-1 block h-2 rounded-full bg-[var(--surface2)] overflow-hidden"><span className="block h-full bg-[var(--accent)]" style={{ width: `${Math.min(100, b.pct)}%` }} /></span>
@@ -950,21 +951,22 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
           muestra solo el candado dorado; con respuesta vieja (sin
           `isrPremium`), «Biblioteca no disponible.». */}
       {view === "biblioteca" && (
-        <div className="space-y-3">
+        <div className="space-y-6">
           {d != null && d.isrPremium === false ? (
             <div className="rounded-xl border-2 border-[var(--gold)] p-3">
               <p className="font-bold">Biblioteca contable — parte del plan Familiar ($56.84 al mes, con 30 días gratis).</p>
             </div>
           ) : d != null && d.isrPremium == null ? (
-            <div className="rounded-xl border border-[var(--border)] p-3">
+            <div>
               <p className="font-bold">Biblioteca</p>
               <p className="text-sm text-[var(--dim)] mt-1">Biblioteca no disponible.</p>
             </div>
           ) : (
             <>
           <p className="text-sm text-[var(--dim)]">Cálculos y bases legales de las funciones contables. Esto no es una declaración y no es asesoría fiscal: la declaración la hace usted o su contador.</p>
+          <div className="divide-y divide-[var(--border)]">
           {BIBLIOTECA_ENTRADAS_ORDENADAS.map((e) => (
-            <div key={e.id} className="rounded-xl border border-[var(--border)] p-3">
+            <div key={e.id} className="py-3">
               <p className="font-bold">{e.tema}</p>
               <p className="text-xs text-[var(--dim)] mt-1">Pendiente de revisión con el contador</p>
               <p className="text-sm mt-2"><span className="font-semibold">Qué calcula: </span>{e.queCalcula}</p>
@@ -975,6 +977,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
               <p className="text-sm mt-1"><span className="font-semibold">Versión de la norma: </span>{e.versionNorma}</p>
             </div>
           ))}
+          </div>
             </>
           )}
         </div>

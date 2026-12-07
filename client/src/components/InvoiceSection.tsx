@@ -176,7 +176,7 @@ export function SatValidationSection({ householdId, data, isAdmin, onChanged }: 
 
   if (!data.satValidationAvailable) {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Validación SAT</p>
         <p className="text-sm text-[var(--dim)] mt-1">Validación no disponible: falta aplicar la migración en la base de datos (add-invoices-sat-status.sql y add-sat-validations.sql).</p>
       </div>
@@ -185,7 +185,7 @@ export function SatValidationSection({ householdId, data, isAdmin, onChanged }: 
 
   if (!data.satValidationPremium) {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Validación SAT — Plan Familiar</p>
         <p className="text-sm text-[var(--dim)] mt-1">La validación SAT es parte del plan Familiar ($56.84 al mes, con 30 días gratis). El cobro aún no está disponible en la app.</p>
       </div>
@@ -253,7 +253,7 @@ export function SatValidationSection({ householdId, data, isAdmin, onChanged }: 
     : "";
 
   return (
-    <div className="rounded-xl border border-[var(--border)] p-3 space-y-3">
+    <div className="space-y-3">
       <p className="font-bold">Validación SAT</p>
       {notice && <p className="text-sm" role="status">{notice}</p>}
 
@@ -319,11 +319,11 @@ export function SatValidationSection({ householdId, data, isAdmin, onChanged }: 
           ) : (
             <>
               <div className="grid grid-cols-5 gap-2 text-center">
-                <div className="rounded-lg border border-[var(--border)] p-2"><p className="font-bold text-lg text-[var(--accent)]">{counts?.vigente ?? 0}</p><p className="text-xs text-[var(--dim)]">Coinciden</p></div>
-                <div className="rounded-lg border border-[var(--border)] p-2"><p className="font-bold text-lg text-[var(--red)]">{counts?.cancelada ?? 0}</p><p className="text-xs text-[var(--dim)]">Cancelada</p></div>
-                <div className="rounded-lg border border-[var(--border)] p-2"><p className="font-bold text-lg">{counts?.sinMetadata ?? 0}</p><p className="text-xs text-[var(--dim)]">Sin metadata</p></div>
-                <div className="rounded-lg border border-[var(--border)] p-2"><p className="font-bold text-lg text-[var(--gold)]">{counts?.noCoincide ?? 0}</p><p className="text-xs text-[var(--dim)]">No coincide</p></div>
-                <div className="rounded-lg border border-[var(--border)] p-2"><p className="font-bold text-lg text-[var(--gold)]">{counts?.soloSat ?? 0}</p><p className="text-xs text-[var(--dim)]">Solo en SAT</p></div>
+                <div className="p-2"><p className="font-bold text-lg text-[var(--accent)]">{counts?.vigente ?? 0}</p><p className="text-xs text-[var(--dim)]">Coinciden</p></div>
+                <div className="p-2"><p className="font-bold text-lg text-[var(--red)]">{counts?.cancelada ?? 0}</p><p className="text-xs text-[var(--dim)]">Cancelada</p></div>
+                <div className="p-2"><p className="font-bold text-lg">{counts?.sinMetadata ?? 0}</p><p className="text-xs text-[var(--dim)]">Sin metadata</p></div>
+                <div className="p-2"><p className="font-bold text-lg text-[var(--gold)]">{counts?.noCoincide ?? 0}</p><p className="text-xs text-[var(--dim)]">No coincide</p></div>
+                <div className="p-2"><p className="font-bold text-lg text-[var(--gold)]">{counts?.soloSat ?? 0}</p><p className="text-xs text-[var(--dim)]">Solo en SAT</p></div>
               </div>
               {analysis && (
                 <>
@@ -418,7 +418,7 @@ export function FacturasSection({ householdId, data, isAdmin, onChanged }: {
 
   if (!data.invoicesAvailable) {
     return (
-      <div className="rounded-xl border border-[var(--border)] p-3">
+      <div>
         <p className="font-bold">Facturas</p>
         <p className="text-sm text-[var(--dim)] mt-1">Facturas no disponibles: falta aplicar la migración en la base de datos (add-invoices.sql).</p>
       </div>
@@ -525,7 +525,7 @@ export function FacturasSection({ householdId, data, isAdmin, onChanged }: {
   const coveragePct = inv.count > 0 ? Math.round((inv.linkedCount / inv.count) * 100) : 0;
 
   return (
-    <div id="facturas" className="rounded-xl border border-[var(--border)] p-3 space-y-3">
+    <div id="facturas" className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <p className="font-bold">Facturas</p>
         {showList && <button type="button" onClick={() => setShowList(false)} className="px-3 py-1.5 rounded-full border border-[var(--border)] text-sm">Volver al resumen</button>}
@@ -583,10 +583,10 @@ export function FacturasSection({ householdId, data, isAdmin, onChanged }: {
       )}
 
       {review == null && showList && (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-[var(--border)]">
           {inv.list.map((item) => (
             <li key={item.id}>
-              <button type="button" onClick={() => { setDetail(item); setConfirmDelete(false); }} className="w-full text-left rounded-lg border border-[var(--border)] px-3 py-2 text-sm">
+              <button type="button" onClick={() => { setDetail(item); setConfirmDelete(false); }} className="w-full text-left py-2 text-sm">
                 <span className="flex justify-between gap-2"><span className="font-semibold">{item.issuerName || item.issuerRfc}</span><span>{money2(item.total)}</span></span>
                 <span className="flex justify-between gap-2 text-xs text-[var(--dim)]"><span>{fmtDate(item.issuedDate)}{item.firstConcept ? ` · ${item.firstConcept}` : ""}</span><span>IVA {money2(item.vatAmount)}{item.vatWithheld > 0 ? ` · retenido ${money2(item.vatWithheld)}` : ""}</span></span>
                 <span className="text-xs text-[var(--dim)]">{item.movementId == null ? "Sin ligar" : item.linkedPrivate ? "Gasto ligado (privado)" : `Ligada a “${item.linkedConcept ?? "gasto"}”`}</span>
