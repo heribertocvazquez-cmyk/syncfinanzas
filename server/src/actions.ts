@@ -3974,16 +3974,17 @@ export const Actions = {
         const saved = goal?.savedAmount ?? fundBalance;
         const onTrack = saved >= expectedByNow;
         const remaining = Math.max(0, (goal?.targetAmount ?? 0) - saved);
-        const monthsSinceStart = Math.max(1, monthsElapsed + 1);
-        const pace = saved / monthsSinceStart;
-        const monthsLeft = remaining <= 0 ? 0 : pace > 0 ? Math.ceil(remaining / pace) : plan.months;
-        const projectedDate = remaining <= 0 ? curYm : ymAdd(curYm, monthsLeft);
-        const atRisk = !!goal?.targetDate && remaining > 0 && pace > 0 && projectedDate > goal.targetDate.slice(0, 7);
         // Plazo con el aporte mensual del plan (no con el ritmo real):
         // ceil(restante / aporte mensual). Desde cero es el plazo total
-        // con ese mismo aporte.
+        // con ese mismo aporte. La fecha proyectada usa este mismo plazo:
+        // antes usaba el ritmo real promedio (ahorrado / meses desde el
+        // inicio), que en el primer mes disparaba la fecha (p. ej. $500
+        // ahorrados → 99 meses → marzo de 2035 contra «Llegas en 33»).
         const monthsByPlan = remaining <= 0 ? 0 : plan.monthlyAmount > 0 ? Math.ceil(remaining / plan.monthlyAmount) : 0;
         const monthsFromZero = plan.monthlyAmount > 0 ? Math.ceil((goal?.targetAmount ?? 0) / plan.monthlyAmount) : 0;
+        const monthsLeft = remaining <= 0 ? 0 : plan.monthlyAmount > 0 ? monthsByPlan : plan.months;
+        const projectedDate = remaining <= 0 ? curYm : ymAdd(curYm, monthsLeft);
+        const atRisk = !!goal?.targetDate && remaining > 0 && projectedDate > goal.targetDate.slice(0, 7);
         return { goalId: plan.goalId, monthlyAmount: plan.monthlyAmount, months: plan.months, startMonth: plan.startMonth, dueDay: plan.dueDay, fundId: plan.fundId ?? null, status: plan.status, fundBalance, contributedThisMonth, expectedByNow, onTrack, monthsLeft, projectedDate, atRisk, monthsByPlan, monthsFromZero };
       });
 
