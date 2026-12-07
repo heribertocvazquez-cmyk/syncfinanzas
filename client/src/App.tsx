@@ -4550,8 +4550,13 @@ export function App(){
         )}
 
 {effTab==="hogar" && (
-          <section className="max-w-2xl space-y-4 md:space-y-6">
-            <form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-3" onSubmit={(e:FormEvent)=>{e.preventDefault();saveHh.mutate();}}>
+          <section className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Hogar</h2>
+              <p className="text-[13px] text-[var(--dim)]">Nombre, modo y reglas.</p>
+            </div>
+            <div className="divide-y divide-[var(--border)]">
+            <form className="space-y-3" onSubmit={(e:FormEvent)=>{e.preventDefault();saveHh.mutate();}}>
               <h2 className="font-display font-bold text-lg">Hogar y ajustes</h2>
               <p className="text-sm text-[var(--dim)]">Cambie las reglas cuando quiera.</p>
               <div><Label htmlFor="edit-name">Nombre del hogar</Label><input id="edit-name" aria-label="Nombre del hogar editable" className={inputCls} defaultValue={hh.name} value={editName||undefined} placeholder={hh.name} onChange={e=>setEditName(e.target.value)} /></div>
@@ -4569,7 +4574,7 @@ export function App(){
               <button className={btnPrimary} disabled={saveHh.isPending || !isAdmin} onClick={()=>{ if(!editName) setEditName(hh.name); }}>{saveHh.isPending?"Guardando…":"Guardar reglas"}</button>
               {saveHh.isSuccess && <p className="text-sm text-[var(--green)]">Reglas guardadas.</p>}
             </form>
-            <CollapsibleCard
+            <CollapsibleCard flat
               toggleLabel="los miembros del hogar"
               title={<h3 className="font-display font-bold text-lg">Miembros del hogar ({data.profiles.length})</h3>}
             >
@@ -4577,7 +4582,7 @@ export function App(){
               <p className="text-xs text-[var(--dim)] mt-2">Invite en Perfiles → Invitaciones.</p>
             </CollapsibleCard>
 
-            <CollapsibleCard
+            <CollapsibleCard flat
               open={activityOpen}
               onToggle={()=>setActivityOpen(v=>!v)}
               toggleLabel="el registro de actividad reciente"
@@ -4587,7 +4592,7 @@ export function App(){
                 {data.activity.map(a=><div key={a.id} className="py-2 text-sm"><p><b>{a.action}</b>{a.detail?` — ${a.detail}`:""}</p><p className="text-xs text-[var(--dim)]">{new Date(a.createdAt).toLocaleString("es-MX",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})}</p></div>)}
               </div>}
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               open={quickGuideOpen}
               onToggle={()=>setQuickGuideOpen(v=>!v)}
               toggleLabel="la guía rápida"
@@ -4602,7 +4607,7 @@ export function App(){
                 <li>Aparte en <b>Fondos</b>, defina una <b>Meta</b> y registre su <b>Patrimonio</b>.</li>
               </ol>
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               open={updatesOpen}
               onToggle={()=>setUpdatesOpen(v=>!v)}
               toggleLabel="las actualizaciones de la aplicación"
@@ -4651,6 +4656,7 @@ export function App(){
                   )}
                 </div>
               )}
+            </div>
             </div>
           </section>
         )}
