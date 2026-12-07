@@ -488,6 +488,12 @@ export function App(){
   // actual para marcar la fila de Finanzas que toca.
   const [analisisNav,setAnalisisNav]=useState<{view:AnalysisView;month:string}|null>(null);
   const [analisisView,setAnalisisView]=useState<AnalysisView>("resumen");
+  // Acordeón de Documentos legales (rediseño minimalista, etapa 1): el
+  // documento abierto lo guarda App para que «Volver a leer» lo abra
+  // antes de desplazar hasta él. Va aquí, con el resto del estado: los
+  // retornos tempranos de carga/error están más abajo y un hook después
+  // de ellos rompe el orden de los hooks.
+  const [openLegalDoc, setOpenLegalDoc] = useState<"privacy" | "terms" | "refunds" | "notice" | null>(null);
   // Menú abierto: se bloquea el desplazamiento de la app de atrás; solo el menú se desplaza.
   useEffect(()=>{
     if(!menuOpen) return;
@@ -2534,7 +2540,10 @@ export function App(){
     goTab("analisis");
   };
   const scrollToLegalDoc = (docId: "privacy" | "terms" | "refunds") => {
-    document.getElementById(`doc-${docId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setOpenLegalDoc(docId);
+    window.setTimeout(() => {
+      document.getElementById(`doc-${docId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
   };
   // Primera vista de la sesión: la analítica también cuenta el módulo en
   // el que se abre la app (goTab solo registra los cambios de módulo).
@@ -4664,12 +4673,12 @@ export function App(){
           </section>
         )}
         {effTab==="legales" && (
-          <section className="max-w-2xl space-y-4 md:space-y-6">
+          <section className="max-w-2xl space-y-6">
             <div>
-              <h2 className="font-display font-bold text-lg">Documentos legales</h2>
-              <p className="text-sm text-[var(--dim)]">Aviso de privacidad, términos y condiciones, política de reembolsos y versión de prueba. Son borradores pendientes de revisión de un abogado.</p>
+              <h2 className="font-display font-bold text-[21px]">Documentos legales</h2>
+              <p className="text-[13px] text-[var(--dim)]">Aviso de privacidad, términos y condiciones, política de reembolsos y versión de prueba. Son borradores pendientes de revisión de un abogado.</p>
             </div>
-            <LegalDocumentsView acceptedAt={legalQuery.data?.acceptedAt ?? null} versions={legalQuery.data?.versions ?? null} />
+            <LegalDocumentsView acceptedAt={legalQuery.data?.acceptedAt ?? null} versions={legalQuery.data?.versions ?? null} openId={openLegalDoc} onOpenChange={setOpenLegalDoc} />
             <AboutSection onReadDoc={scrollToLegalDoc} />
           </section>
         )}

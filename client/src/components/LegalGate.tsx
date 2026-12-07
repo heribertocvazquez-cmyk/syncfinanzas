@@ -158,14 +158,25 @@ export function LegalGate({ children }: { children: ReactNode }) {
                 onClick={() => setOpenDoc(openDoc === b.id ? null : b.id)}
                 className="w-full rounded-full bg-[var(--surface2)] text-[var(--text)] px-5 py-3 text-sm font-bold"
               >
-                {b.label} <span aria-hidden="true">›</span>
+                {b.label}{" "}
+                <span
+                  aria-hidden="true"
+                  className={`inline-block transition-transform ${openDoc === b.id ? "rotate-90 text-[var(--accent)]" : ""}`}
+                >
+                  ›
+                </span>
               </button>
               {openDoc === b.id && openDocData && (
                 <div className="mt-3 bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4">
-                  <h3 className="font-display font-bold text-lg">{openDocData.title}</h3>
-                  <p className="text-xs font-semibold text-[var(--dim)] mt-1">{openDocData.badge}</p>
-                  <div className="mt-3 max-h-72 overflow-y-auto pr-1">
-                    <LegalMarkdown text={openDocData.body} />
+                  <p className="text-xs font-semibold text-[var(--dim)]">{openDocData.badge}</p>
+                  <div className="relative">
+                    <div className="mt-3 max-h-72 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                      <LegalMarkdown text={openDocData.body} />
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[var(--surface)] to-transparent"
+                    />
                   </div>
                 </div>
               )}

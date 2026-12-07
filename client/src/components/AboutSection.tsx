@@ -21,7 +21,7 @@ export function AboutSection({ onReadDoc }: { onReadDoc?: (docId: LegalDocId) =>
     document.getElementById(`doc-${docId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4">
+    <div>
       <h3 className="font-display font-bold text-lg">Acerca de</h3>
       <p className="text-sm mt-2">Diseñada por Ren</p>
       <p className="text-sm text-[var(--dim)] mt-1">Versión: {APP_VERSION}</p>

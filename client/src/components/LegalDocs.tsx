@@ -3,7 +3,11 @@
 // sin reescribir; solo se les da formato (títulos, listas, negritas).
 // Se usa en la puerta de aceptación al iniciar y en Configuración →
 // Documentos legales, para volver a leerlos sin volver a aceptar.
-import type { ReactNode } from "react";
+// Rediseño minimalista (etapa 1, 2026-12-06): filas colapsadas con
+// acordeón — un documento abierto a la vez; el distintivo corto de la
+// fila es un recorte literal del distintivo real y al abrir se ve
+// completo. Los textos, las versiones y los distintivos no se tocaron.
+import { useState, type ReactNode } from "react";
 import { LEGAL_DOCS, LEGAL_TEST_NOTICE, type LegalDoc } from "../lib/legalDocs";
 
 function renderInline(text: string): ReactNode {
@@ -70,22 +74,111 @@ export function LegalMarkdown({ text }: { text: string }) {
   return <>{blocks}</>;
 }
 
-function LegalDocCard({ doc }: { doc: LegalDoc }) {
+/** Documento abierto en el acordeón: «privacy» | «terms» | «refunds» |
+ *  «notice», o null con todo colapsado. */
+export type OpenLegalDoc = "privacy" | "terms" | "refunds" | "notice" | null;
+
+type RowDoc = { id: string; title: string; badge: string; body: string };
+
+function DocIcon() {
   return (
-    <div id={`doc-${doc.id}`} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4">
-      <h3 className="font-display font-bold text-lg">{doc.title}</h3>
-      <p className="text-xs font-semibold text-[var(--dim)] mt-1">{doc.badge}</p>
-      <div className="mt-3 max-h-72 overflow-y-auto pr-1">
-        <LegalMarkdown text={doc.body} />
-      </div>
+    <svg
+      aria-hidden="true"
+      className="w-5 h-5 shrink-0 text-[var(--dim)]"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+    </svg>
+  );
+}
+
+/** Distintivo corto de la fila colapsada: recorte visual del distintivo
+ *  real (subcadena literal hasta « — »); sin ese separador, el distintivo
+ *  entero (el del apartado «Versión de prueba» ya es corto). */
+function shortBadge(badge: string): string {
+  return badge.split(" — ")[0] ?? badge;
+}
+
+function LegalDocRow({
+  doc,
+  open,
+  onToggle,
+  scrollable,
+}: {
+  doc: RowDoc;
+  open: boolean;
+  onToggle: () => void;
+  scrollable: boolean;
+}) {
+  return (
+    <div id={`doc-${doc.id}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full min-h-[62px] items-center gap-3 py-2 text-left"
+      >
+        <DocIcon />
+        <span className="min-w-0 flex-1">
+          <span className="block font-display font-bold">{doc.title}</span>
+          <span className="block text-xs text-[var(--dim)] mt-0.5">{shortBadge(doc.badge)}</span>
+        </span>
+        <span
+          aria-hidden="true"
+          className={`text-lg leading-none transition-transform ${open ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}
+        >
+          ›
+        </span>
+      </button>
+      {open && (
+        <div className="bg-[var(--surface)] rounded-2xl p-4 mb-2">
+          <p className="text-xs font-semibold text-[var(--dim)]">{doc.badge}</p>
+          {scrollable ? (
+            <div className="relative">
+              <div className="mt-3 max-h-72 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                <LegalMarkdown text={doc.body} />
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[var(--surface)] to-transparent"
+              />
+            </div>
+          ) : (
+            <div className="mt-3">
+              <LegalMarkdown text={doc.body} />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 /** Los 3 borradores legales y el apartado «Versión de prueba», para leer.
  *  `acceptedAt` (ISO) muestra cuándo se aceptaron, si ya hay aceptación;
- *  `versions` muestra las versiones aceptadas ese día. */
-export function LegalDocumentsView({ acceptedAt, versions }: { acceptedAt?: string | null; versions?: { privacy: string; terms: string; refunds: string; notice: string } | null }) {
+ *  `versions` muestra las versiones aceptadas ese día.
+ *  `openId` / `onOpenChange` controlan el acordeón desde fuera (App lo
+ *  usa para que «Volver a leer» abra el documento antes de desplazar);
+ *  sin ellos el componente guarda su propio estado. */
+export function LegalDocumentsView({
+  acceptedAt,
+  versions,
+  openId,
+  onOpenChange,
+}: {
+  acceptedAt?: string | null;
+  versions?: { privacy: string; terms: string; refunds: string; notice: string } | null;
+  openId?: OpenLegalDoc;
+  onOpenChange?: (id: OpenLegalDoc) => void;
+}) {
   const acceptedLabel = (() => {
     if (!acceptedAt) return null;
     try {
@@ -94,27 +187,28 @@ export function LegalDocumentsView({ acceptedAt, versions }: { acceptedAt?: stri
       return null;
     }
   })();
+  const [innerOpen, setInnerOpen] = useState<OpenLegalDoc>(null);
+  const open = openId !== undefined ? openId : innerOpen;
+  const setOpen = onOpenChange ?? setInnerOpen;
+  const toggle = (id: Exclude<OpenLegalDoc, null>) => setOpen(open === id ? null : id);
+  const noticeDoc: RowDoc = { ...LEGAL_TEST_NOTICE, id: "notice" };
   return (
     <div className="space-y-4">
       {acceptedLabel && (
-        <p className="text-sm text-[var(--dim)]" role="status">
+        <p className="text-xs text-[var(--dim)]" role="status">
           Usted aceptó estos documentos el {acceptedLabel}.
         </p>
       )}
       {acceptedLabel && versions && (
-        <p className="text-sm text-[var(--dim)]">
+        <p className="text-xs text-[var(--dim)]">
           Versiones aceptadas: aviso de privacidad {versions.privacy}, términos y condiciones {versions.terms}, política de reembolsos {versions.refunds} y versión de prueba {versions.notice}.
         </p>
       )}
-      {LEGAL_DOCS.map((doc) => (
-        <LegalDocCard key={doc.id} doc={doc} />
-      ))}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4">
-        <h3 className="font-display font-bold text-lg">{LEGAL_TEST_NOTICE.title}</h3>
-        <p className="text-xs font-semibold text-[var(--dim)] mt-1">{LEGAL_TEST_NOTICE.badge}</p>
-        <div className="mt-3">
-          <LegalMarkdown text={LEGAL_TEST_NOTICE.body} />
-        </div>
+      <div className="divide-y divide-[var(--border)]">
+        {LEGAL_DOCS.map((doc: LegalDoc) => (
+          <LegalDocRow key={doc.id} doc={doc} open={open === doc.id} onToggle={() => toggle(doc.id)} scrollable />
+        ))}
+        <LegalDocRow doc={noticeDoc} open={open === "notice"} onToggle={() => toggle("notice")} scrollable={false} />
       </div>
     </div>
   );
