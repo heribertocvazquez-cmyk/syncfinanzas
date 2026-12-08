@@ -116,7 +116,7 @@ const ID_LOOKUP_NOT_FOUND: Record<string, string> = {
   reverseMovement: "Movimiento no encontrado.",
 };
 
-const ADMIN_ONLY = new Set(["resetAllData", "updateHousehold", "deleteProfile", "deleteInvitation", "respondJoinRequest", "createGenericHouseholdInvite", "getGenericHouseholdInvite"]);
+const ADMIN_ONLY = new Set(["resetAllData", "updateHousehold", "deleteProfile", "deleteInvitation", "respondJoinRequest", "createGenericHouseholdInvite", "getGenericHouseholdInvite", "exportHouseholdBackup"]);
 
 async function householdIdForRow(
   db: ReturnType<typeof getDb>,

@@ -2173,6 +2173,25 @@ export function App(){
       downloadTextFile(`syncfinanzas-movimientos-${monthNow()}.csv`, toCsv(rows), "text/csv;charset=utf-8");
     } finally { setExportingCsv(false); }
   };
+  // Respaldo del hogar (seguro 2, paso 5): el servidor junta todo el
+  // hogar en un JSON versionado y se descarga como respaldo-YYYY-MM-DD.json.
+  // Solo el administrador ve el botón (el servidor también lo exige).
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupMsg, setBackupMsg] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const exportBackup = async () => {
+    if (!data?.household || exportingBackup) return;
+    setExportingBackup(true);
+    setBackupMsg("");
+    setBackupError("");
+    try {
+      const backup = await api.exportHouseholdBackup({ householdId: data.household.id });
+      downloadTextFile(`respaldo-${todayISO()}.json`, JSON.stringify(backup, null, 2), "application/json;charset=utf-8");
+      setBackupMsg("Respaldo guardado en este dispositivo.");
+    } catch (e) {
+      setBackupError(e instanceof Error ? e.message : "No se pudo guardar el respaldo. Inténtelo de nuevo.");
+    } finally { setExportingBackup(false); }
+  };
   const handleImportFile=async(file:File|undefined)=>{
     if(!file || !data) return;
     setImportError("");
@@ -3324,6 +3343,8 @@ export function App(){
     appliedRulePers,
     applyRuleTo,
     avg3Of,
+    backupError,
+    backupMsg,
     budAmount,
     budBackfill,
     budBackfillOpen,
@@ -3395,7 +3416,9 @@ export function App(){
     editingAcc,
     editingPatId,
     expandedMvCats,
+    exportBackup,
     exportCsv,
+    exportingBackup,
     exportingCsv,
     fbQuery,
     fbSaveError,

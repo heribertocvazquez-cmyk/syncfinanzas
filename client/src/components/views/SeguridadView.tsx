@@ -12,11 +12,16 @@ import { pinLock } from "../../lib/pin";
 import { Label, btnGhost, btnPrimary, inputCls } from "../../lib/uiShared";
 export default function SeguridadView({ ctx }: { ctx: any }) {
   const {
+  backupError,
+  backupMsg,
   changePin,
   createPin,
   delAccountOpen,
   delAccountPassword,
   deleteMyAccount,
+  exportBackup,
+  exportingBackup,
+  isAdmin,
   passkeysQuery,
   pinCurrent,
   pinMsg,
@@ -104,6 +109,23 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
                 onRevoke={(id)=>{ setRevokePasskeyId(id); revokePasskeyMut.mutate(id); }}
                 onAdded={()=>qc.invalidateQueries({queryKey:["passkeys"]})}
               />
+            </CollapsibleCard>
+            <CollapsibleCard flat
+              toggleLabel="el respaldo de su hogar"
+              title={<h3 className="font-display font-bold text-lg">Respaldo de su hogar</h3>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">Copia de todo el hogar en un archivo</p>}
+            >
+              <p className="text-sm text-[var(--dim)] mt-1">Guarda en este dispositivo un archivo con todo su hogar: cuentas, movimientos, fondos, metas y sus planes, presupuestos, categorías, perfiles, tandas, acuerdos, patrimonio, gastos recurrentes y los ajustes del hogar. Si los datos se borran o se dañan, ese archivo sirve para restablecerlos. Guárdelo fuera de este dispositivo (por ejemplo, en su computadora) para que no se pierda con el teléfono.</p>
+              <p className="text-sm text-[var(--dim)] mt-2">El archivo no incluye las fotos de los comprobantes (solo su referencia), ni las facturas, ni lo que vive solo en este dispositivo (tema, PIN y Face ID o huella).</p>
+              {isAdmin ? (
+                <div className="mt-3">
+                  <button type="button" aria-label="Guardar respaldo" className={btnPrimary} disabled={exportingBackup} onClick={()=>void exportBackup()}>{exportingBackup?"Guardando…":"Guardar respaldo"}</button>
+                  {backupMsg && <p className="text-sm text-[var(--green)] mt-2">{backupMsg}</p>}
+                  {backupError && <p className="text-sm text-[var(--red)] mt-2">{backupError}</p>}
+                </div>
+              ) : (
+                <p className="text-sm text-[var(--dim)] mt-3">Solo el administrador del hogar puede guardar el respaldo.</p>
+              )}
             </CollapsibleCard>
             <CollapsibleCard flat
               toggleLabel="el borrado de su cuenta"

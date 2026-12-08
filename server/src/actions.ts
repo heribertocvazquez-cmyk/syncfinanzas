@@ -9294,6 +9294,216 @@ export const Actions = {
       return { ok: true, imported, skipped, total: args.movements.length };
     },
   }),
+  // ---- Respaldo del hogar (seguro 2, paso 5: guardar respaldo) ----
+  // Junta TODO el hogar en un JSON versionado (versión 1) para que el
+  // administrador lo guarde en su dispositivo y lo restablezca si los
+  // datos se borran o se dañan (paso 6). Solo el administrador puede
+  // exportar: el archivo trae los datos de TODOS los integrantes,
+  // incluidos los movimientos privados ajenos, que un integrante no ve.
+  // El despachador exige membresía (rama genérica de householdId) y el
+  // conjunto ADMIN_ONLY exige el rol; el handler vuelve a comprobarlo.
+  // El JSON NUNCA trae credenciales, tokens ni datos de otros hogares:
+  // sin invitation_tokens, sin invitations pendientes, sin membresías
+  // (se reconstruyen desde profiles.userId + profiles.role), sin
+  // activity_log, sin notificaciones, sin tester_feedback y sin las
+  // tablas de seguridad (rate_limits, auth_lockouts). Las fotos de los
+  // comprobantes NO van en el archivo: movements.receiptBlobKey y
+  // tandaPayments.proofBlobKey son solo la clave en el almacén; si el
+  // almacén se borra, las fotos se pierden aunque el JSON se conserve.
+  // Tampoco van las facturas (invoices, sat_validations, diot_providers),
+  // los arqueos (cash_counts), las reglas de auto-categorización
+  // (category_rules) ni las propuestas de ajuste (spending_adjustments):
+  // no están en el esquema del respaldo; el paso 6 (restablecer) debe
+  // decidir si se agregan. Lo que vive solo en el dispositivo
+  // (localStorage: tema, PIN, Face ID/huella, recordatorio de IVA,
+  // orden del cajón) tampoco va: es por dispositivo, no del hogar.
+  // Las columnas que viven fuera del esquema Drizzle (fecha límite e
+  // importancia de fondos y metas, conversión de moneda, IVA y marca
+  // deducible de movimientos, extras de presupuestos, moneda de
+  // cuentas, régimen y premium del hogar) se leen con SQL directo
+  // tolerante, igual que getOverview: sin el SQL, quedan en nulo o en
+  // su valor por defecto y el respaldo no se rompe.
+  exportHouseholdBackup: defineAction({
+    description: "Exports the whole household as a versioned JSON backup (version 1): household, accounts, movements, funds, fund movements, goals, goal plans, budgets, categories, profiles, tandas (with participants, payments, fines, votes, deliveries, fund entries and organizer ratings), agreements (with votes), patrimony, recurring rules (with occurrences) and household settings. Admin only: the backup contains every member's data, including private rows. It never includes credentials, tokens or data from other households.",
+    request: z.object({ householdId: z.number().int().positive() }),
+    response: z.object({
+      version: z.literal(1),
+      exportedAt: z.string(),
+      household: z.object({ id: z.number(), ownerUserId: z.string().nullable(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), createdAt: z.string() }),
+      accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string().nullable(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string() })),
+      movements: z.array(z.object({ id: z.number(), type: z.string(), amount: z.number(), concept: z.string(), accountId: z.number().nullable(), toAccountId: z.number().nullable(), categoryId: z.number().nullable(), subcategory: z.string().nullable(), date: z.string(), visibility: z.string(), profileId: z.number().nullable(), receiptBlobKey: z.string().nullable(), reversalOfId: z.number().nullable(), createdAt: z.string(), budgetId: z.number().nullable(), splitGroupId: z.string().nullable(), originalAmount: z.number().nullable(), originalCurrency: z.string().nullable(), exchangeRate: z.number().nullable(), exchangeRateDate: z.string().nullable(), transferToAmount: z.number().nullable(), taxRate: z.number().nullable(), taxAmount: z.number().nullable(), isDeductible: z.boolean().nullable() })),
+      funds: z.array(z.object({ id: z.number(), name: z.string(), targetAmount: z.number().nullable(), targetDate: z.string().nullable(), importance: z.number(), visibility: z.string(), createdAt: z.string() })),
+      fundMovements: z.array(z.object({ id: z.number(), fundId: z.number(), type: z.string(), amount: z.number(), date: z.string(), note: z.string().nullable(), accountId: z.number().nullable(), originalAmount: z.number().nullable() })),
+      goals: z.array(z.object({ id: z.number(), name: z.string(), targetAmount: z.number(), savedAmount: z.number(), targetDate: z.string().nullable(), visibility: z.string(), importance: z.number(), createdAt: z.string() })),
+      goalPlans: z.array(z.object({ id: z.number(), goalId: z.number(), monthlyAmount: z.number(), months: z.number(), startMonth: z.string(), dueDay: z.number(), fundId: z.number().nullable(), status: z.string(), createdAt: z.string() })),
+      budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), month: z.string(), amount: z.number(), visibility: z.string(), subcategory: z.string().nullable(), includePriorExpenses: z.boolean(), startDate: z.string().nullable(), createdAt: z.string().nullable() })),
+      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()) })),
+      profiles: z.array(z.object({ id: z.number(), userId: z.string().nullable(), name: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), lastName: z.string().nullable(), role: z.string(), monthlyIncome: z.number(), fixedCommitments: z.number(), createdAt: z.string() })),
+      tandas: z.array(z.object({
+        id: z.number(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), organizerProfileId: z.number().nullable(), organizerName: z.string().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), turnsLocked: z.number(), treasurerProfileId: z.number().nullable(), substituteProfileId: z.number().nullable(), meetingDay: z.string(), createdAt: z.string(),
+        participants: z.array(z.object({ id: z.number(), name: z.string(), email: z.string().nullable(), drawOrder: z.number().nullable(), cardLast4: z.string().nullable(), joinedDate: z.string().nullable(), role: z.string(), excluded: z.number(), fixedDrawOrder: z.number().nullable() })),
+        payments: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), status: z.string(), reminderSent: z.number(), paidDate: z.string().nullable(), proofBlobKey: z.string().nullable(), verified: z.number(), fineAmount: z.number(), proofAmount: z.number().nullable(), mpOrderId: z.string().nullable() })),
+        fines: z.array(z.object({ id: z.number(), participantId: z.number(), quincenaIndex: z.number(), amount: z.number(), reason: z.string(), status: z.string(), createdAt: z.string() })),
+        votes: z.array(z.object({ id: z.number(), targetParticipantId: z.number(), voterName: z.string(), vote: z.string(), reason: z.string().nullable(), createdAt: z.string() })),
+        deliveries: z.array(z.object({ id: z.number(), quincenaIndex: z.number(), receiverId: z.number().nullable(), organizerConfirmed: z.number(), receiverConfirmed: z.number(), organizerConfirmedAt: z.string().nullable(), receiverConfirmedAt: z.string().nullable() })),
+        fundEntries: z.array(z.object({ id: z.number(), participantId: z.number().nullable(), kind: z.string(), amount: z.number(), note: z.string().nullable(), createdAt: z.string() })),
+        ratings: z.array(z.object({ id: z.number(), raterName: z.string(), stars: z.number(), comment: z.string().nullable(), createdAt: z.string() })),
+      })),
+      agreements: z.array(z.object({ id: z.number(), title: z.string(), description: z.string(), status: z.string(), createdAt: z.string(), votes: z.array(z.object({ id: z.number(), profileId: z.number(), vote: z.string() })) })),
+      patrimony: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), category: z.string(), value: z.number(), owner: z.string().nullable(), createdAt: z.string(), createdByProfileId: z.number().nullable() })),
+      recurrents: z.array(z.object({ id: z.number(), concept: z.string(), amount: z.number(), accountId: z.number(), categoryId: z.number().nullable(), frequency: z.string(), dayOfMonth: z.number().nullable(), weekday: z.number().nullable(), startDate: z.string(), endDate: z.string().nullable(), lastPromptedDate: z.string().nullable(), visibility: z.string(), isActive: z.number(), createdBy: z.string().nullable(), createdAt: z.string(), occurrences: z.array(z.object({ id: z.number(), dueDate: z.string(), status: z.string(), movementId: z.number().nullable(), resolvedAt: z.string().nullable(), createdAt: z.string() })) })),
+      settings: z.object({ mode: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), taxRegime: z.enum(["resico", "actividad_empresarial"]).nullable(), taxRegimeSetAt: z.string().nullable(), isPremium: z.boolean(), premiumUntil: z.string().nullable() }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      if (hid == null) throw new Error("No pertenece a este hogar.");
+      if (ctx.userRole !== "admin") throw new Error("Solo el administrador del hogar puede guardar el respaldo.");
+      await rateLimit(`export-backup:${ctx.user.id}`, 10, 60_000);
+      const hhRows = await db.select().from(schema.households).where(eq(schema.households.id, hid)).limit(1);
+      const hh = hhRows[0];
+      if (!hh) throw new Error("Hogar no encontrado.");
+      const iso = (v: unknown): string => toIsoString(v) ?? "";
+      const isoOrNull = (v: unknown): string | null => toIsoString(v);
+      // Filas del hogar, en orden de id para que el archivo sea estable.
+      const accountsR = await db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid)).orderBy(schema.accounts.id);
+      const categoriesR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid)).orderBy(schema.categories.id);
+      const movementsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid)).orderBy(schema.movements.id);
+      const budgetsR = await db.select().from(schema.budgets).where(eq(schema.budgets.householdId, hid)).orderBy(schema.budgets.id);
+      const fundsR = await db.select({ id: schema.funds.id, householdId: schema.funds.householdId, name: schema.funds.name, targetAmount: schema.funds.targetAmount, visibility: schema.funds.visibility, createdAt: schema.funds.createdAt }).from(schema.funds).where(eq(schema.funds.householdId, hid)).orderBy(schema.funds.id);
+      const fundMovementsR = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.householdId, hid)).orderBy(schema.fundMovements.id);
+      const goalsR = await db.select().from(schema.goals).where(eq(schema.goals.householdId, hid)).orderBy(schema.goals.id);
+      const goalPlansR = await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, hid)).orderBy(schema.goalPlans.id);
+      const profilesR = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, hid)).orderBy(schema.profiles.id);
+      const tandasR = await db.select().from(schema.tandas).where(eq(schema.tandas.householdId, hid)).orderBy(schema.tandas.id);
+      const agreementsR = await db.select().from(schema.agreements).where(eq(schema.agreements.householdId, hid)).orderBy(schema.agreements.id);
+      const patrimonyR = await db.select().from(schema.patrimonyItems).where(eq(schema.patrimonyItems.householdId, hid)).orderBy(schema.patrimonyItems.id);
+      const recurringRulesR = await db.select().from(schema.recurringRules).where(eq(schema.recurringRules.householdId, hid)).orderBy(schema.recurringRules.id);
+      // Detalle de tandas y acuerdos (tablas sin householdId propio se
+      // resuelven por sus llaves: agreementId, ruleId).
+      const tandaParticipantsR = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.householdId, hid)).orderBy(schema.tandaParticipants.id);
+      const tandaPaymentsR = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.householdId, hid)).orderBy(schema.tandaPayments.id);
+      const tandaFinesR = await db.select().from(schema.tandaFines).where(eq(schema.tandaFines.householdId, hid)).orderBy(schema.tandaFines.id);
+      const tandaVotesR = await db.select().from(schema.tandaVotes).where(eq(schema.tandaVotes.householdId, hid)).orderBy(schema.tandaVotes.id);
+      const tandaDeliveriesR = await db.select().from(schema.tandaDeliveries).where(eq(schema.tandaDeliveries.householdId, hid)).orderBy(schema.tandaDeliveries.id);
+      const tandaFundEntriesR = await db.select().from(schema.tandaFundEntries).where(eq(schema.tandaFundEntries.householdId, hid)).orderBy(schema.tandaFundEntries.id);
+      const organizerRatingsR = await db.select().from(schema.organizerRatings).where(eq(schema.organizerRatings.householdId, hid)).orderBy(schema.organizerRatings.id);
+      const agreementIds = agreementsR.map(a => a.id);
+      const agreementVotesR = agreementIds.length > 0 ? await db.select().from(schema.agreementVotes).where(inArray(schema.agreementVotes.agreementId, agreementIds)).orderBy(schema.agreementVotes.id) : [];
+      const ruleIds = recurringRulesR.map(r => r.id);
+      const occurrencesR = ruleIds.length > 0 ? await db.select().from(schema.recurringOccurrences).where(inArray(schema.recurringOccurrences.ruleId, ruleIds)).orderBy(schema.recurringOccurrences.id) : [];
+      // Columnas fuera del esquema Drizzle: lectura tolerante, igual que
+      // getOverview (mismos ayudantes donde existen).
+      const accFx = accountsR.length > 0 ? await readAccountFx(db, hid) : new Map<number, AccountFx>();
+      const fundMvFx = fundMovementsR.length > 0 ? await readFundMovementFx(db, hid) : new Map<number, number>();
+      const mvFx = movementsR.length > 0 ? await readMovementFx(db, hid) : new Map<number, MovementFx>();
+      const mvTax = movementsR.length > 0 ? await readMovementTax(db, hid) : new Map<number, MovementTax>();
+      const mvDed = movementsR.length > 0 ? await readMovementDeductible(db, hid) : new Map<number, boolean | null>();
+      const patrimonyCreators = patrimonyR.length > 0 ? await readPatrimonyCreators(db, hid) : new Map<number, number>();
+      const taxSettings = await readHouseholdTaxSettings(db, hid);
+      const fundDates = new Map<number, string>();
+      const fundImportances = new Map<number, number>();
+      if (fundsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, target_date, importance FROM funds WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; target_date: string | null; importance: number | null }[] } | { id: number; target_date: string | null; importance: number | null }[];
+          for (const row of rowsOfSql<{ id: number; target_date: string | null; importance: number | null }>(res)) {
+            if (row.target_date != null) fundDates.set(row.id, row.target_date);
+            if (row.importance != null) fundImportances.set(row.id, row.importance);
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
+      const goalImportances = new Map<number, number>();
+      if (goalsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, importance FROM goals WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; importance: number | null }[] } | { id: number; importance: number | null }[];
+          for (const row of rowsOfSql<{ id: number; importance: number | null }>(res)) if (row.importance != null) goalImportances.set(row.id, row.importance);
+        } catch { /* columna aún no creada */ }
+      }
+      const mvBudgetIds = new Map<number, number>();
+      const mvSplitGroups = new Map<number, string>();
+      if (movementsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, budget_id, split_group_id FROM movements WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; budget_id: number | null; split_group_id: string | null }[] } | { id: number; budget_id: number | null; split_group_id: string | null }[];
+          for (const row of rowsOfSql<{ id: number; budget_id: number | null; split_group_id: string | null }>(res)) {
+            if (row.budget_id != null) mvBudgetIds.set(row.id, row.budget_id);
+            if (row.split_group_id != null) mvSplitGroups.set(row.id, row.split_group_id);
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
+      const budgetExtras = new Map<number, { subcategory: string | null; includePriorExpenses: boolean; startDate: string | null; createdAt: string | null }>();
+      if (budgetsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, subcategory, include_prior_expenses, created_at, start_date FROM budgets WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; subcategory: string | null; include_prior_expenses: boolean | null; created_at: string | Date | null; start_date: string | Date | null }[] } | { id: number; subcategory: string | null; include_prior_expenses: boolean | null; created_at: string | Date | null; start_date: string | Date | null }[];
+          for (const row of rowsOfSql<{ id: number; subcategory: string | null; include_prior_expenses: boolean | null; created_at: string | Date | null; start_date: string | Date | null }>(res)) {
+            budgetExtras.set(row.id, { subcategory: row.subcategory ?? null, includePriorExpenses: row.include_prior_expenses ?? true, startDate: toDateStr(row.start_date), createdAt: toIsoString(row.created_at) });
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
+      const participantDrawOrder = new Map<number, number>();
+      if (tandaParticipantsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, fixed_draw_order FROM tanda_participants WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; fixed_draw_order: number | null }[] } | { id: number; fixed_draw_order: number | null }[];
+          for (const row of rowsOfSql<{ id: number; fixed_draw_order: number | null }>(res)) if (row.fixed_draw_order != null) participantDrawOrder.set(row.id, row.fixed_draw_order);
+        } catch { /* columna aún no creada */ }
+      }
+      const paymentExtras = new Map<number, { proofAmount: number | null; mpOrderId: string | null }>();
+      if (tandaPaymentsR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, proof_amount, mp_order_id FROM tanda_payments WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number; proof_amount: number | null; mp_order_id: string | null }[] } | { id: number; proof_amount: number | null; mp_order_id: string | null }[];
+          for (const row of rowsOfSql<{ id: number; proof_amount: number | null; mp_order_id: string | null }>(res)) paymentExtras.set(row.id, { proofAmount: row.proof_amount ?? null, mpOrderId: row.mp_order_id ?? null });
+        } catch { /* columnas aún no creadas */ }
+      }
+      const byTanda = <T extends { tandaId: number }>(rows: T[]) => {
+        const m = new Map<number, T[]>();
+        for (const r of rows) { const list = m.get(r.tandaId) ?? []; list.push(r); m.set(r.tandaId, list); }
+        return m;
+      };
+      const participantsByTanda = byTanda(tandaParticipantsR);
+      const paymentsByTanda = byTanda(tandaPaymentsR);
+      const finesByTanda = byTanda(tandaFinesR);
+      const votesByTanda = byTanda(tandaVotesR);
+      const deliveriesByTanda = byTanda(tandaDeliveriesR);
+      const fundEntriesByTanda = byTanda(tandaFundEntriesR);
+      const ratingsByTanda = byTanda(organizerRatingsR);
+      const agreementVotesByAgreement = new Map<number, typeof agreementVotesR>();
+      for (const v of agreementVotesR) { const list = agreementVotesByAgreement.get(v.agreementId) ?? []; list.push(v); agreementVotesByAgreement.set(v.agreementId, list); }
+      const occurrencesByRule = new Map<number, typeof occurrencesR>();
+      for (const o of occurrencesR) { const list = occurrencesByRule.get(o.ruleId) ?? []; list.push(o); occurrencesByRule.set(o.ruleId, list); }
+      const parseSubcategories = (raw: string): string[] => {
+        try { const v: unknown = JSON.parse(raw); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
+      };
+      const backup = {
+        version: 1 as const,
+        exportedAt: new Date().toISOString(),
+        household: { id: hh.id, ownerUserId: hh.ownerUserId ?? null, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, createdAt: iso(hh.createdAt) },
+        accounts: accountsR.map(a => { const fx = accFx.get(a.id); return { id: a.id, name: a.name, type: a.type, visibility: a.visibility, initialBalance: a.initialBalance, ownerProfileId: a.ownerProfileId ?? null, currency: fx?.currency ?? null, initialBalanceOriginal: fx?.initialBalanceOriginal ?? null, createdAt: iso(a.createdAt) }; }),
+        movements: movementsR.map(m => { const fx = mvFx.get(m.id); const tax = mvTax.get(m.id); return { id: m.id, type: m.type, amount: m.amount, concept: m.concept, accountId: m.accountId ?? null, toAccountId: m.toAccountId ?? null, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null, date: m.date, visibility: m.visibility, profileId: m.profileId ?? null, receiptBlobKey: m.receiptBlobKey ?? null, reversalOfId: m.reversalOfId ?? null, createdAt: iso(m.createdAt), budgetId: mvBudgetIds.get(m.id) ?? null, splitGroupId: mvSplitGroups.get(m.id) ?? null, originalAmount: fx?.originalAmount ?? null, originalCurrency: fx?.originalCurrency ?? null, exchangeRate: fx?.exchangeRate ?? null, exchangeRateDate: fx?.exchangeRateDate ?? null, transferToAmount: fx?.transferToAmount ?? null, taxRate: tax?.taxRate ?? null, taxAmount: tax?.taxAmount ?? null, isDeductible: mvDed.get(m.id) ?? null }; }),
+        funds: fundsR.map(f => ({ id: f.id, name: f.name, targetAmount: f.targetAmount ?? null, targetDate: fundDates.get(f.id) ?? null, importance: fundImportances.get(f.id) ?? 3, visibility: f.visibility, createdAt: iso(f.createdAt) })),
+        fundMovements: fundMovementsR.map(fm => ({ id: fm.id, fundId: fm.fundId, type: fm.type, amount: fm.amount, date: fm.date, note: fm.note ?? null, accountId: fm.accountId ?? null, originalAmount: fundMvFx.get(fm.id) ?? null })),
+        goals: goalsR.map(g => ({ id: g.id, name: g.name, targetAmount: g.targetAmount, savedAmount: g.savedAmount, targetDate: g.targetDate ?? null, visibility: g.visibility, importance: goalImportances.get(g.id) ?? 3, createdAt: iso(g.createdAt) })),
+        goalPlans: goalPlansR.map(p => ({ id: p.id, goalId: p.goalId, monthlyAmount: p.monthlyAmount, months: p.months, startMonth: p.startMonth, dueDay: p.dueDay, fundId: p.fundId ?? null, status: p.status, createdAt: iso(p.createdAt) })),
+        budgets: budgetsR.map(b => { const extra = budgetExtras.get(b.id); return { id: b.id, categoryId: b.categoryId, month: b.month, amount: b.amount, visibility: b.visibility, subcategory: extra?.subcategory ?? null, includePriorExpenses: extra?.includePriorExpenses ?? true, startDate: extra?.startDate ?? null, createdAt: extra?.createdAt ?? null }; }),
+        categories: categoriesR.map(c => ({ id: c.id, name: c.name, kind: c.kind, isSystem: c.isSystem, isActive: c.isActive, subcategories: parseSubcategories(c.subcategories) })),
+        profiles: profilesR.map(p => ({ id: p.id, userId: p.userId ?? null, name: p.name, email: p.email ?? null, kind: p.kind, dependentType: p.dependentType ?? null, lastName: p.lastName ?? null, role: p.role, monthlyIncome: p.monthlyIncome, fixedCommitments: p.fixedCommitments, createdAt: iso(p.createdAt) })),
+        tandas: tandasR.map(t => ({
+          id: t.id, name: t.name, participantCount: t.participantCount, amountPerQuincena: t.amountPerQuincena, startDate: t.startDate, organizerProfileId: t.organizerProfileId ?? null, organizerName: t.organizerName ?? null, frequency: t.frequency, cadenceDays: t.cadenceDays, drawMode: t.drawMode, coverageRule: t.coverageRule, fineAmount: t.fineAmount, turnsLocked: t.turnsLocked, treasurerProfileId: t.treasurerProfileId ?? null, substituteProfileId: t.substituteProfileId ?? null, meetingDay: t.meetingDay, createdAt: iso(t.createdAt),
+          participants: (participantsByTanda.get(t.id) ?? []).map(p => ({ id: p.id, name: p.name, email: p.email ?? null, drawOrder: p.drawOrder ?? null, cardLast4: p.cardLast4 ?? null, joinedDate: p.joinedDate ?? null, role: p.role, excluded: p.excluded, fixedDrawOrder: participantDrawOrder.get(p.id) ?? null })),
+          payments: (paymentsByTanda.get(t.id) ?? []).map(p => { const extra = paymentExtras.get(p.id); return { id: p.id, participantId: p.participantId, quincenaIndex: p.quincenaIndex, status: p.status, reminderSent: p.reminderSent, paidDate: p.paidDate ?? null, proofBlobKey: p.proofBlobKey ?? null, verified: p.verified, fineAmount: p.fineAmount, proofAmount: extra?.proofAmount ?? null, mpOrderId: extra?.mpOrderId ?? null }; }),
+          fines: (finesByTanda.get(t.id) ?? []).map(f => ({ id: f.id, participantId: f.participantId, quincenaIndex: f.quincenaIndex, amount: f.amount, reason: f.reason, status: f.status, createdAt: iso(f.createdAt) })),
+          votes: (votesByTanda.get(t.id) ?? []).map(v => ({ id: v.id, targetParticipantId: v.targetParticipantId, voterName: v.voterName, vote: v.vote, reason: v.reason ?? null, createdAt: iso(v.createdAt) })),
+          deliveries: (deliveriesByTanda.get(t.id) ?? []).map(d => ({ id: d.id, quincenaIndex: d.quincenaIndex, receiverId: d.receiverId ?? null, organizerConfirmed: d.organizerConfirmed, receiverConfirmed: d.receiverConfirmed, organizerConfirmedAt: isoOrNull(d.organizerConfirmedAt), receiverConfirmedAt: isoOrNull(d.receiverConfirmedAt) })),
+          fundEntries: (fundEntriesByTanda.get(t.id) ?? []).map(e => ({ id: e.id, participantId: e.participantId ?? null, kind: e.kind, amount: e.amount, note: e.note ?? null, createdAt: iso(e.createdAt) })),
+          ratings: (ratingsByTanda.get(t.id) ?? []).map(r => ({ id: r.id, raterName: r.raterName, stars: r.stars, comment: r.comment ?? null, createdAt: iso(r.createdAt) })),
+        })),
+        agreements: agreementsR.map(a => ({ id: a.id, title: a.title, description: a.description, status: a.status, createdAt: iso(a.createdAt), votes: (agreementVotesByAgreement.get(a.id) ?? []).map(v => ({ id: v.id, profileId: v.profileId, vote: v.vote })) })),
+        patrimony: patrimonyR.map(p => ({ id: p.id, name: p.name, kind: p.kind, category: p.category, value: p.value, owner: p.owner ?? null, createdAt: iso(p.createdAt), createdByProfileId: patrimonyCreators.get(p.id) ?? null })),
+        recurrents: recurringRulesR.map(r => ({ id: r.id, concept: r.concept, amount: r.amount, accountId: r.accountId, categoryId: r.categoryId ?? null, frequency: r.frequency, dayOfMonth: r.dayOfMonth ?? null, weekday: r.weekday ?? null, startDate: r.startDate, endDate: r.endDate ?? null, lastPromptedDate: r.lastPromptedDate ?? null, visibility: r.visibility, isActive: r.isActive, createdBy: r.createdBy ?? null, createdAt: iso(r.createdAt), occurrences: (occurrencesByRule.get(r.id) ?? []).map(o => ({ id: o.id, dueDate: o.dueDate, status: o.status, movementId: o.movementId ?? null, resolvedAt: isoOrNull(o.resolvedAt), createdAt: iso(o.createdAt) })) })),
+        settings: { mode: hh.mode, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, taxRegime: taxSettings.taxRegime, taxRegimeSetAt: taxSettings.taxRegimeSetAt, isPremium: isPremiumHousehold(taxSettings), premiumUntil: taxSettings.premiumUntil },
+      };
+      await logActivity(ctx, hid, "Respaldo guardado", `Respaldo v1: ${accountsR.length} cuentas, ${movementsR.length} movimientos, ${tandasR.length} tandas.`);
+      return backup;
+    },
+  }),
   checkPeriodicAlerts: defineAction({
     description: "Creates the periodic card alerts that apply today (cut-off in 3 days or less, payment after the cut-off). One per card and event per month; returns how many were created.",
     request: z.object({ householdId: z.number() }),
