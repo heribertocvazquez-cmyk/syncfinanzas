@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, TesterFeedbackForm } from "./App";
+import { ModuleBoundary } from "./components/ModuleBoundary";
 import { AuthGate } from "./components/AuthGate";
 import { LegalGate } from "./components/LegalGate";
 import "./theme.css";
@@ -119,7 +120,9 @@ createRoot(rootEl).render(
         {isFeedbackForm ? <TesterFeedbackForm /> : (
           <AuthGate>
             <LegalGate>
-              <App />
+              <ModuleBoundary module="app" moduleLabel="Aplicación" variant="shell">
+                <App />
+              </ModuleBoundary>
             </LegalGate>
           </AuthGate>
         )}

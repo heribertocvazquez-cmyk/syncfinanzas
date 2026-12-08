@@ -27,6 +27,7 @@ import type { IncExpDetailMov } from "./components/IncExpDetailModal";
 import { PlanFinancieroWizard } from "./components/PlanFinancieroWizard";
 import { HomeMovementsCard } from "./components/HomeMovementsCard";
 import { CollapsibleCard } from "./components/CollapsibleCard";
+import { ModuleBoundary } from "./components/ModuleBoundary";
 import { LegalDocumentsView } from "./components/LegalDocs";
 import { AboutSection } from "./components/AboutSection";
 import { money, money2, fmtDate, todayISO, getHouseholdCurrency, setHouseholdCurrency } from "./lib/format";
@@ -3375,7 +3376,7 @@ export function App(){
           </div>
         )}
         {!appInstalled && !installDismissed && <div className="mb-3"><InstallCard installed={appInstalled} onInstall={handleInstallClick} onDismiss={dismissInstall} /></div>}
-        {effTab==="inicio" && (
+        {effTab==="inicio" && (<ModuleBoundary module="inicio" moduleLabel="Inicio" onGoHome={() => goTab("inicio")} render={() => (
           <section>
             {/* Botón compacto «Análisis financiero» primero en Inicio
                 (2026-12-05, previo aprobado por Heriberto): una sola
@@ -3383,9 +3384,9 @@ export function App(){
                 tocarlo se abre el pop-up con el detalle. La tarjeta
                 grande que vivía después del héroe deja de existir. */}
             <div className="mb-4 md:mb-6">
-              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
+              <AnalisisInicioButton householdId={data.household!.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
             </div>
-            <IvaPinnedCard householdId={data.household.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
+            <IvaPinnedCard householdId={data.household!.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
             {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
                 tarjeta persistente, sin botón de cierre, hasta crear la
                 primera cuenta. */}
@@ -3535,9 +3536,9 @@ export function App(){
             </div>
 
           </section>
-        )}
+        )} />)}
 
-        {effTab==="movimientos" && (
+        {effTab==="movimientos" && (<ModuleBoundary module="movimientos" moduleLabel="Movimientos" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Movimientos</h2>
@@ -3642,9 +3643,9 @@ export function App(){
             </CollapsibleCard>
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="cuentas" && (<>
+        {effTab==="cuentas" && (<ModuleBoundary module="cuentas" moduleLabel="Cuentas" onGoHome={() => goTab("inicio")} render={() => (<>
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Cuentas</h2>
@@ -3740,10 +3741,10 @@ export function App(){
               )}
             </div>
           )}
-        </>)}
+        </>)} />)}
 
 
-        {effTab==="presupuestos" && (
+        {effTab==="presupuestos" && (<ModuleBoundary module="presupuestos" moduleLabel="Presupuestos" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Presupuestos</h2>
@@ -3807,9 +3808,9 @@ export function App(){
               {data.budgets.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin presupuestos</p><p className="text-sm text-[var(--dim)] mt-1">Uno por categoría o subcategoría y mes.</p><button type="button" aria-label="+ Agregar presupuesto" className={btnPrimary+" mt-3"} onClick={()=>{setBudCreateOpen(true); window.setTimeout(()=>focusField("bud-amount"),60);}}>+ Agregar presupuesto</button></div>}
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="fondos" && (
+        {effTab==="fondos" && (<ModuleBoundary module="fondos" moduleLabel="Fondos" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Fondos</h2>
@@ -3845,9 +3846,9 @@ export function App(){
               {data.funds.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin fondos</p><p className="text-sm text-[var(--dim)] mt-1">Cree el fondo de emergencia.</p></div>}
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="aportaciones" && (
+        {effTab==="aportaciones" && (<ModuleBoundary module="aportaciones" moduleLabel="Aportaciones" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Aportaciones</h2>
@@ -3878,9 +3879,9 @@ export function App(){
             </CollapsibleCard>
             )}
           </section>
-        )}
+        )} />)}
 
-        {effTab==="metas" && (
+        {effTab==="metas" && (<ModuleBoundary module="metas" moduleLabel="Metas" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Metas</h2>
@@ -3912,7 +3913,7 @@ export function App(){
                 <div className="grid md:grid-cols-3 gap-2 items-end">
                   <div><Label htmlFor="goal-monthly">Aporte mensual ($)</Label><input id="goal-monthly" aria-label="Aporte mensual del plan" type="number" min="1" className={inputCls} value={goalMonthly} onChange={e=>setGoalMonthly(e.target.value)} placeholder="Se calcula del plazo" /></div>
                   <div><Label htmlFor="goal-months">Plazo (meses)</Label><input id="goal-months" aria-label="Plazo del plan en meses" type="number" min="1" max="120" required className={inputCls} value={goalMonths} onChange={e=>setGoalMonths(e.target.value)} placeholder="Ej. 12" /></div>
-                  <div><Label htmlFor="goal-dueday">Día del mes</Label><input id="goal-dueday" aria-label="Día del mes del aporte" type="number" min="1" max="28" className={inputCls} value={goalDueDay} onChange={e=>setGoalDueDay(e.target.value)} placeholder={`Día ${data.household.cutoffDay}`} /></div>
+                  <div><Label htmlFor="goal-dueday">Día del mes</Label><input id="goal-dueday" aria-label="Día del mes del aporte" type="number" min="1" max="28" className={inputCls} value={goalDueDay} onChange={e=>setGoalDueDay(e.target.value)} placeholder={`Día ${data.household!.cutoffDay}`} /></div>
                 </div>
                 {(Number(goalSaved)||0)>0 && <div><Label htmlFor="goal-initial-acc">¿De qué cuenta es ese dinero?</Label><select id="goal-initial-acc" aria-label="Cuenta de donde es el dinero ya ahorrado" className={inputCls} value={goalInitialAcc} onChange={e=>{setGoalInitialAcc(e.target.value);setGoalFormError("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>}
               </div>
@@ -3992,9 +3993,9 @@ export function App(){
               {data.goals.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin metas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su primera meta.</p><button type="button" aria-label="+ Agregar meta" className={btnPrimary+" mt-3"} onClick={()=>{setGoalCreateOpen(true); window.setTimeout(()=>focusField("goal-target"),60);}}>+ Agregar meta</button></div>}
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="acuerdos" && (
+        {effTab==="acuerdos" && (<ModuleBoundary module="acuerdos" moduleLabel="Acuerdos" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Acuerdos</h2>
@@ -4071,9 +4072,9 @@ export function App(){
             </div>
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="patrimonio" && (
+        {effTab==="patrimonio" && (<ModuleBoundary module="patrimonio" moduleLabel="Patrimonio" onGoHome={() => goTab("inicio")} render={() => (
           <section>
             <div className="bg-[var(--accent)] text-[var(--accent-text)] rounded-2xl p-4 sm:p-5 flex flex-wrap gap-6">
               <div><p className="text-sm opacity-80">Patrimonio neto</p><p className="font-display text-2xl font-extrabold whitespace-nowrap">{money2(s.netWorth)}</p></div>
@@ -4104,9 +4105,9 @@ export function App(){
               ))}
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="categorias" && (
+        {effTab==="categorias" && (<ModuleBoundary module="categorias" moduleLabel="Categorías" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Categorías</h2>
@@ -4207,15 +4208,15 @@ export function App(){
             </CollapsibleCard>
             )}
           </section>
-        )}
+        )} />)}
 
-        {effTab==="analisis" && data?.household && (
+        {effTab==="analisis" && data?.household && (<ModuleBoundary module="analisis" moduleLabel="Análisis" onGoHome={() => goTab("inicio")} render={() => (
           <section>
-            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} /></Suspense>
+            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household!.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} /></Suspense>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="recurrentes" && (
+        {effTab==="recurrentes" && (<ModuleBoundary module="recurrentes" moduleLabel="Gastos recurrentes" onGoHome={() => goTab("inicio")} render={() => (
           <section>
             {recRulesQuery.isPending ? (
               <p className="text-sm text-[var(--dim)]">Cargando gastos recurrentes…</p>
@@ -4295,9 +4296,9 @@ export function App(){
             </form>)}
             </>)}
           </section>
-        )}
+        )} />)}
 
-        {effTab==="perfiles" && (
+        {effTab==="perfiles" && (<ModuleBoundary module="perfiles" moduleLabel="Perfiles" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Perfiles</h2>
@@ -4423,10 +4424,10 @@ export function App(){
             </div>
             </div>
           </section>
-        )}
+        )} />)}
 
         
-        {effTab==="personal" && (
+        {effTab==="personal" && (<ModuleBoundary module="personal" moduleLabel="Personal" onGoHome={() => goTab("inicio")} render={() => (
           <section className="space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Personal</h2>
@@ -4554,9 +4555,9 @@ export function App(){
               </div>
             </div>
           </section>
-        )}
+        )} />)}
 
-        {effTab==="tandas" && (
+        {effTab==="tandas" && (<ModuleBoundary module="tandas" moduleLabel="Tandas" onGoHome={() => goTab("inicio")} render={() => (
           <TandasModule
             tandas={allTandas}
             detailId={tandaDetailId}
@@ -4570,9 +4571,9 @@ export function App(){
             detailDeps={tandaDetailDeps}
             permsFor={tandaPerms}
           />
-        )}
+        )} />)}
 
-        {effTab==="guia" && (
+        {effTab==="guia" && (<ModuleBoundary module="guia" moduleLabel="Guía de uso" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Guía de uso</h2>
@@ -4687,9 +4688,9 @@ export function App(){
               </div>
             </CollapsibleCard>
           </section>
-        )}
+        )} />)}
 
-{effTab==="hogar" && (
+{effTab==="hogar" && (<ModuleBoundary module="hogar" moduleLabel="Hogar" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Hogar</h2>
@@ -4799,8 +4800,8 @@ export function App(){
             </div>
             </div>
           </section>
-        )}
-        {effTab==="seguridad" && (
+        )} />)}
+        {effTab==="seguridad" && (<ModuleBoundary module="seguridad" moduleLabel="Seguridad" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Seguridad</h2>
@@ -4896,8 +4897,8 @@ export function App(){
             </CollapsibleCard>
             </div>
           </section>
-        )}
-        {effTab==="desarrollador" && isAppOwner && (
+        )} />)}
+        {effTab==="desarrollador" && isAppOwner && (<ModuleBoundary module="desarrollador" moduleLabel="Desarrollador" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Desarrollador</h2>
@@ -4987,8 +4988,8 @@ export function App(){
             </CollapsibleCard>
             </div>
           </section>
-        )}
-        {effTab==="legales" && (
+        )} />)}
+        {effTab==="legales" && (<ModuleBoundary module="legales" moduleLabel="Documentos legales" onGoHome={() => goTab("inicio")} render={() => (
           <section className="max-w-2xl space-y-6">
             <div>
               <h2 className="font-display font-bold text-[21px]">Documentos legales</h2>
@@ -4997,7 +4998,7 @@ export function App(){
             <LegalDocumentsView acceptedAt={legalQuery.data?.acceptedAt ?? null} versions={legalQuery.data?.versions ?? null} openId={openLegalDoc} onOpenChange={setOpenLegalDoc} />
             <AboutSection onReadDoc={scrollToLegalDoc} />
           </section>
-        )}
+        )} />)}
       </main>
       <InstallStepsDialog open={installStepsOpen} onClose={()=>setInstallStepsOpen(false)} />
       <HelpAssistant onGo={goTab} open={helpOpen} onOpenChange={setHelpOpen} hidden={menuOpen} dynamicFaqs={dynamicFaqs} overview={data} nudge={activeNudge} />
