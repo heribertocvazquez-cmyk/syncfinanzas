@@ -132,7 +132,7 @@ export function HomeMovementsCard(p: {
   );
   if (!p.hasAnyMovements || p.rows.length === 0) {
     return (
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-4 md:mt-6">
+      <div className="mt-4 md:mt-6">
         {header}
         <p className="text-sm text-[var(--dim)] mt-2">
           {!p.hasAnyMovements
@@ -145,6 +145,7 @@ export function HomeMovementsCard(p: {
   }
   return (
     <CollapsibleCard
+      flat
       className="mt-4 md:mt-6"
       open={p.showAll}
       onToggle={p.onToggleShowAll}

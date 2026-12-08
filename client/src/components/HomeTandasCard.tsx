@@ -19,6 +19,7 @@ export function HomeTandasCard({
   if (tandas.length === 0) return null;
   return (
     <CollapsibleCard
+      flat
       title={<h2 className="font-display font-bold text-lg">Mis tandas</h2>}
       above={
         <p className="text-sm text-[var(--dim)] mt-1">
