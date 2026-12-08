@@ -1,0 +1,266 @@
+// InicioView: vista del módulo «Inicio» — antes era JSX en
+// línea en App.tsx (rama effTab==="inicio"). Paso 2 de los dos seguros
+// (2026-12-08): cada módulo en su propio pedazo (React.lazy). El cambio
+// es solo cómo se carga el código: el JSX, los textos y el diseño son
+// los mismos que tenía en línea. Todo lo que la vista usaba del ámbito
+// de App llega en `ctx` (un solo objeto, construido en App.tsx); lo
+// demás se importa aquí como antes.
+import { Suspense } from "react";
+import type { FormEvent } from "react";
+import { AnalisisInicioButton } from "../AnalisisInicioButton";
+import { CollapsibleCard } from "../CollapsibleCard";
+import { HomeMovementsCard } from "../HomeMovementsCard";
+import { HomeTandasCard } from "../HomeTandasCard";
+import { IvaPinnedCard } from "../IvaPinnedCard";
+import { fmtDate, getHouseholdCurrency, money, money2, todayISO } from "../../lib/format";
+import { fundNeedPerMonth, fundPct, planMonthShortfall } from "../../lib/goalMonth";
+import { fmtMonthShort, groupSplitMovements, isSplitGroup } from "../../lib/movementsList";
+import type { SplittableMovement } from "../../lib/movementsList";
+import { Label, btnGhost, btnPrimary, inputCls } from "../../lib/uiShared";
+export default function InicioView({ ctx }: { ctx: any }) {
+  const {
+  BarsFallback,
+  CategoryChart,
+  DONUT_PALETTE_INICIO,
+  DonutFallback,
+  MonthlyChart,
+  TYPE_LABEL,
+  accOptionLabel,
+  activeGoalPlans,
+  allTandas,
+  cashDefaultId,
+  catDetail,
+  data,
+  fmtMonth,
+  getAccName,
+  getCatName,
+  goFinanzas,
+  goTab,
+  goToForm,
+  goalsSum,
+  homeMovSummary,
+  homeMovs,
+  impEditFundId,
+  impEditGoalId,
+  monthBudgetsSum,
+  monthRemaining,
+  monthShortfall,
+  monthsWithMovs,
+  movTitle,
+  netVar,
+  openCoquitoForBudget,
+  openInicioMovement,
+  openTandaDetail,
+  openTandaImpEditor,
+  payBudAssignPendingSql,
+  payBudget,
+  pinnedFund,
+  pinnedGoal,
+  pinnedPlan,
+  pinnedTanda,
+  quickBud,
+  quickBudAcc,
+  quickBudAccError,
+  quickBudAmt,
+  quickFundId,
+  quickGoal,
+  quickPat,
+  quickPatVal,
+  renderFundImpEditor,
+  renderFundPlan,
+  renderImpEditor,
+  renderQuickFundForm,
+  renderQuickGoalForm,
+  renderTandaImpEditor,
+  s,
+  setCatDetail,
+  setFundDetailId,
+  setImpEditFundId,
+  setImpEditFundValue,
+  setImpEditGoalId,
+  setImpEditValue,
+  setIncExpDetail,
+  setPayBudAssignPendingSql,
+  setQuickBud,
+  setQuickBudAcc,
+  setQuickBudAccError,
+  setQuickBudAmt,
+  setQuickFundAcc,
+  setQuickFundAccError,
+  setQuickFundAmt,
+  setQuickFundId,
+  setQuickGoal,
+  setQuickGoalAcc,
+  setQuickGoalAccError,
+  setQuickGoalAmt,
+  setQuickPat,
+  setQuickPatVal,
+  setShowAllHomeMovs,
+  setShowSummary,
+  setViewMonth,
+  showAllHomeMovs,
+  tandaPerms,
+  updatePat,
+  } = ctx;
+  return (
+          <section>
+            {/* Botón compacto «Análisis financiero» primero en Inicio
+                (2026-12-05, previo aprobado por Heriberto): una sola
+                fila con borde turquesa grueso, arriba de todo; al
+                tocarlo se abre el pop-up con el detalle. La tarjeta
+                grande que vivía después del héroe deja de existir. */}
+            <div className="mb-4 md:mb-6">
+              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
+            </div>
+            <IvaPinnedCard householdId={data.household.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
+            {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
+                tarjeta persistente, sin botón de cierre, hasta crear la
+                primera cuenta. */}
+            {data.accounts.length===0 && (
+              <div className="mb-4 md:mb-6">
+                <h2 className="font-display font-bold text-lg">Agregue su primera cuenta</h2>
+                <p className="text-sm text-[var(--dim)] mt-1">Sin cuenta no se puede registrar ningún gasto.</p>
+                <button type="button" className={btnPrimary+" mt-3"} onClick={()=>goToForm("cuentas","acc-name")}>Agregar cuenta</button>
+              </div>
+            )}
+            {/* Meta fijada por importancia 5 (variante A): lo primero de
+                Inicio, arriba del total del ingreso, como tarjeta plegable
+                estilo app con su resumen de una línea; se abre dentro de
+                su propia viñeta y sale de «Metas y patrimonio». */}
+            {pinnedGoal && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+              title={<h2 className="font-display font-bold text-lg">{pinnedGoal.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedGoal.pct}% · {money(pinnedGoal.savedAmount)} de {money(pinnedGoal.targetAmount)} · {pinnedGoal.targetAmount-pinnedGoal.savedAmount>0?`Restan ${money(pinnedGoal.targetAmount-pinnedGoal.savedAmount)} para la meta`:"Meta alcanzada"}</p>}
+            >
+              <div className="h-2 bg-[var(--surface2)] rounded-full mt-2"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${pinnedGoal.pct}%`}} /></div>
+              {pinnedPlan && pinnedPlan.status!=="cumplido" && <>
+                {(pinnedPlan.monthsByPlan ?? 0)>0 && <p className="text-sm mt-2">Llegas en {pinnedPlan.monthsByPlan} {(pinnedPlan.monthsByPlan ?? 0)===1?"mes":"meses"}{pinnedGoal.savedAmount>0 && (pinnedPlan.monthsFromZero ?? 0)>0 ? ` · Desde cero: ${pinnedPlan.monthsFromZero} meses` : ""}</p>}
+                {planMonthShortfall(pinnedPlan, data.fundMovements, s.currentMonth)>0 && <p className="text-sm mt-1">Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(planMonthShortfall(pinnedPlan, data.fundMovements, s.currentMonth))}</b></p>}
+              </>}
+              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedGoal.importance ?? 3)}{"☆".repeat(5-(pinnedGoal.importance ?? 3))} {pinnedGoal.importance ?? 3} de 5 <button type="button" aria-label={`Cambiar la importancia de ${pinnedGoal.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditGoalId(impEditGoalId===pinnedGoal.id?null:pinnedGoal.id); setImpEditValue(String(pinnedGoal.importance ?? 3));}}>Cambiar</button></p>
+              {impEditGoalId===pinnedGoal.id && renderImpEditor(pinnedGoal)}
+              <div className="flex gap-2 mt-3">
+                {pinnedPlan && <button type="button" aria-label={`Aportar a la meta ${pinnedGoal.name}`} className={btnPrimary+" flex-1"} onClick={()=>{setQuickGoal(quickGoal===pinnedGoal.id?null:pinnedGoal.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}>Aportar</button>}
+                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("metas")}>Ver en Metas</button>
+              </div>
+              {pinnedPlan && quickGoal===pinnedGoal.id && renderQuickGoalForm(pinnedGoal)}
+            </CollapsibleCard>}
+            {/* Fondo fijado por importancia 5: igual que la meta fijada,
+                justo después de ella y arriba del total del ingreso. */}
+            {pinnedFund && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+              title={<h2 className="font-display font-bold text-lg">{pinnedFund.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedFund.targetAmount ? `${fundPct(pinnedFund)}% · ${money(pinnedFund.balance)} de ${money(pinnedFund.targetAmount)} · ${pinnedFund.targetAmount-pinnedFund.balance>0?`Restan ${money(pinnedFund.targetAmount-pinnedFund.balance)} para el fondo`:"Meta alcanzada"}` : `${money(pinnedFund.balance)} · Sin meta`}</p>}
+            >
+              {pinnedFund.targetAmount ? <div className="h-2 bg-[var(--surface2)] rounded-full mt-2"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${fundPct(pinnedFund)}%`}} /></div> : null}
+              {pinnedFund.targetDate && <p className="text-sm mt-2">Meta {fmtDate(pinnedFund.targetDate)}{(()=>{const need=fundNeedPerMonth(pinnedFund); return need!==null && need>0 ? ` · faltan ${money(need)}/mes` : "";})()}</p>}
+              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedFund.importance ?? 3)}{"☆".repeat(5-(pinnedFund.importance ?? 3))} {pinnedFund.importance ?? 3} de 5 <button type="button" aria-label={`Cambiar la importancia de ${pinnedFund.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditFundId(impEditFundId===pinnedFund.id?null:pinnedFund.id); setImpEditFundValue(String(pinnedFund.importance ?? 3));}}>Cambiar</button></p>
+              {impEditFundId===pinnedFund.id && renderFundImpEditor(pinnedFund)}
+              <div className="flex gap-2 mt-3">
+                <button type="button" aria-label={`Aportar al fondo ${pinnedFund.name}`} className={btnPrimary+" flex-1"} onClick={()=>{setQuickFundId(quickFundId===pinnedFund.id?null:pinnedFund.id);setQuickFundAmt("");setQuickFundAcc("");setQuickFundAccError("");}}>Aportar</button>
+                <button type="button" aria-label={`Ver el detalle del fondo ${pinnedFund.name}`} className={btnGhost+" flex-1"} onClick={()=>setFundDetailId(pinnedFund.id)}>Ver el detalle</button>
+                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("fondos")}>Ver en Fondos</button>
+              </div>
+              {quickFundId===pinnedFund.id && renderQuickFundForm(pinnedFund)}
+              {renderFundPlan(pinnedFund, (amt: any, accId: any) => { setQuickFundId(pinnedFund.id); setQuickFundAmt(String(amt)); setQuickFundAcc(accId != null ? String(accId) : ""); setQuickFundAccError(""); })}
+            </CollapsibleCard>}
+            {/* Tanda fijada por importancia 5: igual que el fondo fijado,
+                justo después de él y arriba del total del ingreso. */}
+            {pinnedTanda && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+              title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
+            >
+              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canManage && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
+              {renderTandaImpEditor(pinnedTanda)}
+              <div className="flex gap-2 mt-3">
+                <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} className={btnPrimary+" flex-1"} onClick={()=>openTandaDetail(pinnedTanda.id)}>Ver el detalle</button>
+                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
+              </div>
+            </CollapsibleCard>}
+            {/* Tarjeta principal quieta (propuesta Unslop): Disponible en
+                36 px, flujo del mes y variación contra el mes anterior,
+                calculada de monthlySeries. Al tocarla se abre la ventana
+                «Resumen del mes», como antes hacía la banda. */}
+            <button type="button" aria-label="Ver el resumen completo del mes" onClick={()=>setShowSummary(true)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+              <span className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]"><span>Disponible · {fmtMonth(s.currentMonth).toUpperCase()}</span><span aria-label={`Moneda del hogar: ${getHouseholdCurrency()}`}>{getHouseholdCurrency()}</span></span>
+              <span className="block font-display text-4xl font-extrabold leading-tight mt-1">{money2(s.availableFree)}</span>
+              <span className="block text-sm text-[var(--dim)] mt-1">Total {money2(s.totalBalance)} − fondos apartados {money2(s.fundsReserved)}.</span>
+              <span className="mt-4 grid grid-cols-3 gap-2 text-center">
+                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Entradas</span><span className="block font-display text-base font-bold text-[var(--green)]">{money(s.monthIncome)}</span></span>
+                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(s.monthExpense)}</span></span>
+                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Neto</span><span className="block font-display text-base font-bold">{money(s.monthNet)}</span></span>
+              </span>
+              {activeGoalPlans.length>0 && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
+              {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
+            </button>
+
+            {data.totalMovements>0 && (
+            <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
+              <div>
+                <h2 className="font-display font-bold text-lg">Gasto por categoría · <span className="whitespace-nowrap"><svg className="inline-block align-[-2px] text-[var(--dim)]" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> {fmtMonthShort(s.currentMonth)}</span></h2>
+                                <Suspense fallback={DonutFallback}><CategoryChart data={data.personal.byCategory} detailOpen={catDetail!==null} palette={DONUT_PALETTE_INICIO} large reserveLine minIconPct={5} onSelect={(d: any)=>setCatDetail({categoryId:d.categoryId,name:d.name,total:d.total,month:s.currentMonth,pct:d.pct})} /></Suspense>
+              </div>
+              <div>
+                <h2 className="font-display font-bold text-lg">Ingresos vs gastos · 3 meses atrás</h2>
+                <Suspense fallback={BarsFallback}><MonthlyChart series={s.monthlySeries} currentMonth={s.currentMonth} todayMonth={todayISO().slice(0,7)} inicio onSelect={(kind: any,month: any,label: any)=>setIncExpDetail({kind,month,label})} /></Suspense>
+              </div>
+            </div>
+            )}
+            <HomeMovementsCard
+              month={s.currentMonth}
+              monthLabel={fmtMonth(s.currentMonth)}
+              onMonthChange={setViewMonth}
+              monthsWithMovements={monthsWithMovs}
+              summary={homeMovSummary}
+              rows={groupSplitMovements(homeMovs as (SplittableMovement & { categoryId: number | null })[]).map((entry)=>{ if (isSplitGroup(entry)) { const g = entry; return {key:g.key,title:movTitle(g.parts[0]!),detail:`${fmtDate(g.date)} · Gasto · ${g.parts.length} categorías · ${getAccName(g.accountId)}${g.allReversed?" · Reversado (fuera de los totales)":""}`,amount:`−${money(g.total)}`,isIncome:false,struck:g.allReversed,subRows:[...g.parts].reverse().map(p=>({title:getCatName(p.categoryId),amount:money(p.amount)}))}; } const m = entry; return {key:m.id,title:movTitle(m),detail:`${fmtDate(m.date)} · ${TYPE_LABEL[m.type]||m.type} · ${getCatName(m.categoryId)} · ${getAccName(m.accountId)}${m.isReversed?" · Reversado (fuera de los totales)":""}${m.reversalOfId?" · Reversión (fuera de los totales)":""}`,amount:`${m.type==="income"?"+":"−"}${money(m.amount)}`,isIncome:m.type==="income",struck:!!(m.isReversed||m.reversalOfId)}; })}
+              hasAnyMovements={data.totalMovements>0}
+              showAll={showAllHomeMovs}
+              onToggleShowAll={()=>setShowAllHomeMovs((v: any)=>!v)}
+              onNewMovement={openInicioMovement}
+            />
+            <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
+              {data.budgets.filter((b: any)=>b.month===s.currentMonth).length===0 ? null : (
+              <CollapsibleCard flat title={<h2 className="font-display font-bold text-lg">Presupuestos</h2>} above={<p className="text-sm text-[var(--dim)] mt-1">Total {money(monthBudgetsSum.total)} · Gastado {money(monthBudgetsSum.spent)}</p>}>
+                {data.budgets.filter((b: any)=>b.month===s.currentMonth).map((b: any)=>(
+                  <div key={b.id} className="mt-3"><button type="button" aria-label={`Pagar del presupuesto de ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="w-full text-left" onClick={()=>{setQuickBud(quickBud===b.id?null:b.id);setQuickBudAmt("");setQuickBudAcc(cashDefaultId);setQuickBudAccError("");setPayBudAssignPendingSql(false);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""} · {b.visibility==="shared"?"Compartido":"Privado"}</span><span className="flex items-center gap-1 shrink-0"><b className="text-base whitespace-nowrap">{money(b.spent)} / {money(b.amount)}</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1 overflow-hidden"><div className={`h-full rounded-full ${b.pct>=100?"bg-[var(--red)]":"bg-[var(--accent)]"}`} style={{width:`${Math.min(100,b.pct)}%`}} /></div></button><div className="flex items-center justify-between gap-2 mt-1">{b.remaining<0?<p className="text-[13px] font-bold text-[var(--red)]">Sobrepasado por {money(-b.remaining)} · {b.pct}% usado</p>:<p className="text-[13px] text-[var(--dim)]">Restan {money(b.remaining)} · {b.pct}% usado</p>}{b.remaining!==0 && <button type="button" aria-label={`Consejo para ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center text-[var(--gold-text)]" onClick={()=>openCoquitoForBudget(b,b.remaining<0?"excedido":"sobrante")}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>}</div>{quickBud===b.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!quickBudAmt||Number(quickBudAmt)<=0) return; if(data.accounts.length>0 && !quickBudAcc){ setQuickBudAccError("Seleccione la cuenta de donde se descuenta."); return; } payBudget.mutate({categoryId:b.categoryId,categoryName:getCatName(b.categoryId),subcategory:b.subcategory??undefined,budgetId:todayISO().slice(0,7)===b.month?b.id:undefined,visibility:b.visibility,amount:Number(quickBudAmt),accountId:quickBudAcc?Number(quickBudAcc):null});}}><p className="font-display font-bold text-sm">Pagar · {getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""}</p><div><Label htmlFor={`qb-amt-${b.id}`}>Importe ($)</Label><input id={`qb-amt-${b.id}`} autoFocus aria-label={`Importe a pagar del presupuesto de ${getCatName(b.categoryId)}`} type="number" min="0.01" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickBudAmt} onChange={e=>setQuickBudAmt(e.target.value)} /></div><div><Label htmlFor={`qb-acc-${b.id}`}>¿De dónde se descuenta?</Label><select id={`qb-acc-${b.id}`} aria-label="Cuenta de donde se descuenta el pago del presupuesto" className={inputCls} value={quickBudAcc} onChange={e=>{setQuickBudAcc(e.target.value); setQuickBudAccError("");}}>{data.accounts.length>0?<option value="">Seleccione la cuenta</option>:<option value="">Efectivo</option>}{data.accounts.map((a: any)=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{quickBudAccError && <p className="text-sm text-[var(--red)]">{quickBudAccError}</p>}{payBudget.error && <p className="text-sm text-[var(--red)]">{String(payBudget.error)}</p>}{payBudAssignPendingSql && <p className="text-sm text-[var(--red)]">La asignación al presupuesto se guardará cuando se ejecute el SQL pendiente (supabase/add-movement-budget-assignment.sql).</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={payBudget.isPending||!quickBudAmt}>{payBudget.isPending?"Guardando…":"Guardar pago"}</button><button type="button" className={btnGhost} onClick={()=>setQuickBud(null)}>Cancelar</button></div></form>)}
+                  </div>
+                ))}
+              </CollapsibleCard>
+              )}
+              {( 
+              <CollapsibleCard
+                flat
+                title={<h2 className="font-display font-bold text-lg">Metas y patrimonio</h2>}
+                above={<>
+                <div className="border-t border-[var(--border)] mt-3 pt-3 flex justify-between gap-2"><span className="text-sm">Patrimonio neto</span>{/* Un paso por encima de las cifras de Entradas, Salidas y Neto (font-display text-lg font-extrabold): con las mismas clases el cambio no se percibía (Heriberto 2026-11-18); shrink-0 es solo para que no se apriete en la fila. */}<b className="font-display text-lg font-extrabold whitespace-nowrap shrink-0">{money2(s.netWorth)}</b></div>
+                <p className="text-xs text-[var(--dim)]">Activos {money(s.totalAssets)} − Pasivos {money(s.totalLiabilities)}.</p>
+                {data.goals.length>0 && <p className="text-xs text-[var(--dim)]">Metas: {money(goalsSum.saved)} ahorrado de {money(goalsSum.target)} · {data.goals.length} {data.goals.length===1?"meta":"metas"}</p>}
+                </>}
+                below={<>
+                {data.patrimony.length>3 && <button type="button" aria-label="Ver todo el patrimonio" className="text-sm font-bold underline mt-2" onClick={()=>goTab("patrimonio")}>Ver todos</button>}
+                {data.patrimony.length===0 && <button type="button" aria-label="Agregar patrimonio" className={btnPrimary+" mt-2"} onClick={()=>goToForm("patrimonio","pat-value")}>+ Agregar patrimonio</button>}
+                {data.goals.length===0 && <button type="button" aria-label="Agregar meta" className={btnPrimary+" mt-2"} onClick={()=>goToForm("metas","goal-target")}>+ Agregar meta</button>}
+                </>}
+              >
+                {data.goals.filter((g: any)=>g.id!==pinnedGoal?.id).slice(0,3).map((g: any)=>{ const gPlan=data.goalPlans.find((p: any)=>p.goalId===g.id); return <div key={g.id} className="mt-3"><button type="button" aria-label={gPlan?`Aportar a la meta ${g.name}`:`La meta ${g.name} no tiene plan de ahorro`} className="w-full text-left" onClick={()=>{ if(!gPlan) return; setQuickGoal(quickGoal===g.id?null:g.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{g.name}{!gPlan && <span className="ml-2 text-xs font-semibold text-[var(--gold-text)]">Sin plan</span>}</span><span className="flex items-center gap-1 shrink-0"><b>{g.pct}%</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${g.pct}%`}} /></div><p className="text-[13px] text-[var(--dim)]">{money(g.savedAmount)} de {money(g.targetAmount)}{g.targetDate?` · meta ${fmtDate(g.targetDate)}`:""} · {g.targetAmount-g.savedAmount>0?`Restan ${money(g.targetAmount-g.savedAmount)} para la meta`:"Meta alcanzada"}{!gPlan && " · Arme el plan en Metas para aportar"}</p></button>{quickGoal===g.id && gPlan && renderQuickGoalForm(g)}
+                </div>; })}
+                {data.patrimony.slice(0,3).map((p: any)=><div key={p.id} className="mt-2"><button type="button" aria-label={`Actualizar el valor de ${p.name}`} className="w-full text-left flex justify-between gap-2 text-sm" onClick={()=>{setQuickPat(quickPat===p.id?null:p.id);setQuickPatVal(String(p.value));}}><span className="min-w-0">{p.name} · {p.kind==="asset"?"Activo":"Pasivo"}</span><b className="shrink-0 whitespace-nowrap">{money(p.value)}</b></button>{quickPat===p.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); updatePat.mutate({id:p.id,name:p.name,kind:p.kind,category:p.category,value:Number(quickPatVal)||0,owner:p.owner});}}><p className="font-display font-bold text-sm">Actualizar · {p.name}</p><div><Label htmlFor={`qp-val-${p.id}`}>Valor ($)</Label><input id={`qp-val-${p.id}`} autoFocus aria-label={`Nuevo valor de ${p.name}`} type="number" min="0" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickPatVal} onChange={e=>setQuickPatVal(e.target.value)} /></div>{updatePat.error && <p className="text-sm text-[var(--red)]">{String(updatePat.error)}</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={updatePat.isPending}>{updatePat.isPending?"Guardando…":"Guardar valor"}</button><button type="button" className={btnGhost} onClick={()=>setQuickPat(null)}>Cancelar</button></div></form>)}
+                </div>)}
+              </CollapsibleCard>
+              )}
+              {data.funds.length===0 ? null : (
+              <CollapsibleCard
+                flat
+                title={<h2 className="font-display font-bold text-lg">Fondos</h2>}
+                above={<p className="text-sm text-[var(--dim)] mt-1">Fondos: {money(data.funds.reduce((s: any,f: any)=>s+f.balance,0))} apartados · {data.funds.length} {data.funds.length===1?"fondo":"fondos"}</p>}
+                below={<button type="button" aria-label="Ver todos los fondos" className="text-sm font-bold underline mt-2" onClick={()=>goTab("fondos")}>Ver en Fondos</button>}
+                toggleLabel="Fondos"
+              >
+                {data.funds.filter((f: any)=>f.id!==pinnedFund?.id).slice(0,3).map((f: any)=>{ const pct=fundPct(f); return <div key={f.id} className="mt-3"><button type="button" aria-label={`Ver el detalle del fondo ${f.name}`} className="w-full text-left" onClick={()=>{setFundDetailId(f.id);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{f.name}</span><span className="flex items-center gap-1 shrink-0"><b>{f.targetAmount?`${pct}%`:money(f.balance)}</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div>{f.targetAmount ? <div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${pct}%`}} /></div> : null}<p className="text-[13px] text-[var(--dim)]">{f.targetAmount?`${money(f.balance)} de ${money(f.targetAmount)}`:`${money(f.balance)}`}{f.targetDate?` · meta ${fmtDate(f.targetDate)}`:""}{f.targetAmount?(f.targetAmount-f.balance>0?` · Restan ${money(f.targetAmount-f.balance)} para el fondo`:" · Meta alcanzada"):" · Sin meta"}</p></button>
+                </div>; })}
+              </CollapsibleCard>
+              )}
+              <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
+            </div>
+
+          </section>
+        );
+}

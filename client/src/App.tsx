@@ -10,46 +10,40 @@ import { conceptFallback, conceptFromReceipt, editedItemsSum } from "./lib/recei
 import { readReceiptText, ocrStatusText, OcrError, warmUpOcr } from "./lib/ocr";
 import { downloadTextFile, parseCsv, toCsv } from "./lib/csv";
 import { pinCheck, pinIsSet, pinLock, pinMarkUnlocked, pinRemove, pinSet, pinUnlocked } from "./lib/pin";
-import { canSeeMovementRow, fmtMonthShort, groupMovementsByAccount, groupSplitMovements, isSplitGroup, monthMovements, movementTitle, requiredAccountNotice, requiredGoalAccountNotice, requiredGoalReturnAccountNotice, requiredInitialAccountNotice, sortMovementsByDate, type IncExpDetailView } from "./lib/movementsList";
+import { canSeeMovementRow,  groupMovementsByAccount, groupSplitMovements, isSplitGroup, monthMovements, movementTitle, requiredAccountNotice, requiredGoalAccountNotice,   sortMovementsByDate, type IncExpDetailView } from "./lib/movementsList";
 import { readStoredProfile, resolveActiveProfile, writeStoredProfile } from "./lib/activeProfile";
 import { clearStoredHousehold, readStoredHousehold, writeStoredHousehold } from "./lib/activeHousehold";
 import { HouseholdSwitcher } from "./components/HouseholdSwitcher";
-import { categoryCounts, guideCounts, invitationCounts, sumBudgets, sumCashCounts, sumContributions, sumGoals, sumMonthMovements } from "./lib/cardSummaries";
+import {    sumBudgets,   sumGoals, sumMonthMovements } from "./lib/cardSummaries";
 import { exceededCategoryName, findTandaForNotification, visibleNotifications } from "./lib/notifications";
-import { MovementsFilter } from "./components/MovementsFilter";
+
 import { DEFAULT_MOVEMENTS_FILTER, filterMovements, type MovementsFilterValue } from "./lib/movementsFilter";
 import { buildBalanceBreakdown } from "./lib/balanceBreakdown";
-import { pickTipGoal, planCumulativeContributed, planMonthShortfall, planPriorSurplus, pickPinnedGoal, pickPinnedFund, sortTandasByImportance, pickPinnedTanda, fundPct, fundNeedPerMonth, fundPlan, totalMonthShortfall, readFundFrequency, writeFundFrequency, goalRefundPreview, type FundFrequency } from "./lib/goalMonth";
-import { accountSummaryRows, type AccountSummary } from "./lib/accountSummary";
+import { pickTipGoal,    pickPinnedGoal, pickPinnedFund, sortTandasByImportance, pickPinnedTanda, fundPct, fundNeedPerMonth, fundPlan, totalMonthShortfall, readFundFrequency, writeFundFrequency,  type FundFrequency } from "./lib/goalMonth";
+import {  type AccountSummary } from "./lib/accountSummary";
 import { MoneyLocationModal } from "./components/MoneyLocationModal";
 import { IncExpDetailModal } from "./components/IncExpDetailModal";
 import type { IncExpDetailMov } from "./components/IncExpDetailModal";
 import { PlanFinancieroWizard } from "./components/PlanFinancieroWizard";
-import { HomeMovementsCard } from "./components/HomeMovementsCard";
-import { CollapsibleCard } from "./components/CollapsibleCard";
+
 import { ModuleBoundary } from "./components/ModuleBoundary";
-import { LegalDocumentsView } from "./components/LegalDocs";
-import { AboutSection } from "./components/AboutSection";
 import { money, money2, fmtDate, todayISO, getHouseholdCurrency, setHouseholdCurrency } from "./lib/format";
 import { accountRateNotice, accountRateNoticePending, CURRENCIES, currencyName, findStoredRate, fxLabel, moneyIn, movementRateNotice, previewEquivalent, suggestCurrency, type ExchangeRateInfo, type HouseholdCurrency } from "./lib/currency";
 import { CurrencyPicker } from "./components/CurrencyPicker";
-import { Label, inputCls, btnPrimary, btnGold, btnGhost, btnDanger, Empty } from "./lib/uiShared";
+import { Label, inputCls, btnPrimary, btnGold, btnGhost } from "./lib/uiShared";
 import { OcrDetail } from "./components/OcrDetail";
 import type { AnalysisView } from "./components/AnalisisTab";
-import { AnalisisInicioButton } from "./components/AnalisisInicioButton";
-import { IvaPinnedCard } from "./components/IvaPinnedCard";
+
 import { MovementTaxSection, taxFromRate } from "./components/MovementTaxSection";
 import { LoadingSplash } from "./components/LoadingSplash";
-import { TandasModule } from "./components/TandasModule";
+
 import type { TandaFormValues, TandaKind } from "./components/TandaForm";
-import { HomeTandasCard } from "./components/HomeTandasCard";
-import { GenericHouseholdInvite } from "./components/GenericHouseholdInvite";
-import { HouseholdCode } from "./components/HouseholdCode";
+
 import { JoinHouseholdByCode } from "./components/JoinHouseholdByCode";
-import { JoinRequestRow } from "./components/JoinRequestRow";
+
 import { UpdateBellNotice } from "./components/UpdateBellNotice";
 import { InstallCard, InstallStepsDialog, shouldAutoShowInstallGuide } from "./components/InstallCard";
-import { FeedbackReviewList } from "./components/FeedbackReview";
+
 import type { FeedbackState } from "./lib/feedback";
 import type { TandaDetailDeps, TandaInviteSend as InviteSend, TandaProofReview } from "./components/TandaDetail";
 import { tandaProofReadAmounts } from "./components/TandaDetail";
@@ -58,19 +52,19 @@ import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components
 import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, IMPUESTOS_ROWS_BUILT, IMPUESTOS_ROW_LABELS, orderFinanzasRows, orderImpuestosRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
 import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from "./lib/ivaReminder";
 import { readIvaReminderChoice, readIvaReminderOn, writeIvaReminderOn } from "./lib/ivaReminderPref";
-import { logUsageEvent, usageActionLabel, usageModuleLabel } from "./lib/usageLog";
+import { logUsageEvent } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
 import { applicableBudget, HELP_FAQS, dynamicHelpFaqs, findHelpAnswer, frequentQuestions, loadHelpLearning, loadNudgeShown, markNudgeShown, matchSavingsWizard, pickHelpNudge, pickOpeningMessage, predictHelp, recordHelpLearning, recordHelpQuestion, reviewMovement, wizardMotive, wizardResultText, wizardStep, type HelpFaq, type HelpMsg, type HelpNudge, type OverviewData, type WizardState } from "./lib/helpDynamic";
 import { applyMovementChange, type MovementChange, type SavedMovement } from "./lib/optimisticOverview";
 import { api, fetchSession, signOut } from "./api";
 import { PdfViewer } from "./components/PdfViewer";
-import { PasskeySettings } from "./components/PasskeySettings";
+
 import guiaResumenPdf from "./assets/guia-resumen-registro.pdf";
 import guiaPlanificacionPdf from "./assets/guia-planificacion.pdf";
 import guiaDecisionesPdf from "./assets/guia-decisiones-patrimonio.pdf";
 import guiaTandasPdf from "./assets/guia-tandas.pdf";
 import guiaConfiguracionPdf from "./assets/guia-configuracion-ayuda.pdf";
-import { APP_VERSION } from "./version";
+
 import { APP_UPDATE_EVENT, APP_UPDATE_GONE_EVENT, UPDATE_APPLY_TIMEOUT_MS, applyAppUpdate, checkForAppUpdate, isUpdateAvailable } from "./serviceWorkerUpdate";
 import { clearDeferredInstallPrompt, consumeDeferredInstallPrompt } from "./installPrompt";
 
@@ -181,12 +175,62 @@ const MonthlyChart = lazy(()=>import("./components/Charts").then((m)=>({default:
 // memoria y en la caché del navegador, así que solo la primera apertura
 // espera la descarga.
 const AnalisisTab = lazy(()=>import("./components/AnalisisTab").then((m)=>({default:m.AnalisisTab})));
+
+// Paso 2 de los dos seguros (2026-12-08): cada módulo en su propio
+// pedazo. Las vistas que vivían como JSX en línea en App.tsx se
+// extrajeron a client/src/components/views/ y se cargan con React.lazy:
+// el paquete principal no las trae; cada una se descarga al abrir su
+// módulo (el trozo queda en memoria y en la caché del navegador, así
+// que solo la primera apertura espera la descarga). El patrón es el
+// mismo que el de AnalisisTab: lazy + Suspense con «Cargando …».
+// TandasModule ya vivía en su propio archivo: solo se hace lazy.
+const InicioView = lazy(()=>import("./components/views/InicioView"));
+const PersonalView = lazy(()=>import("./components/views/PersonalView"));
+const MovimientosView = lazy(()=>import("./components/views/MovimientosView"));
+const CuentasView = lazy(()=>import("./components/views/CuentasView"));
+const PresupuestosView = lazy(()=>import("./components/views/PresupuestosView"));
+const FondosView = lazy(()=>import("./components/views/FondosView"));
+const AportacionesView = lazy(()=>import("./components/views/AportacionesView"));
+const MetasView = lazy(()=>import("./components/views/MetasView"));
+const AcuerdosView = lazy(()=>import("./components/views/AcuerdosView"));
+const PatrimonioView = lazy(()=>import("./components/views/PatrimonioView"));
+const CategoriasView = lazy(()=>import("./components/views/CategoriasView"));
+const RecurrentesView = lazy(()=>import("./components/views/RecurrentesView"));
+const PerfilesView = lazy(()=>import("./components/views/PerfilesView"));
+const TandasModuleLazy = lazy(()=>import("./components/TandasModule").then((m)=>({default:m.TandasModule})));
+const GuiaView = lazy(()=>import("./components/views/GuiaView"));
+const HogarView = lazy(()=>import("./components/views/HogarView"));
+const SeguridadView = lazy(()=>import("./components/views/SeguridadView"));
+const DesarrolladorView = lazy(()=>import("./components/views/DesarrolladorView"));
+const LegalesView = lazy(()=>import("./components/views/LegalesView"));
 const DonutFallback = <div className="mt-2" aria-hidden="true"><div className="mx-auto w-[220px] h-[220px] md:w-60 md:h-60" /><div className="mt-2 h-[30px]" /></div>;
 const BarsFallback = <div className="mt-2 h-[170px]" aria-hidden="true" />;
 // Mientras se descarga el trozo de Análisis: la misma línea discreta que
 // usa la vista de recurrentes («Cargando gastos recurrentes…»), nunca el
 // splash completo.
 const AnalisisTabFallback = <p className="text-sm text-[var(--dim)]">Cargando análisis…</p>;
+
+// Mientras se descarga el trozo de cada módulo: la misma línea discreta
+// que usa AnalisisTabFallback, nunca el splash completo.
+const InicioViewFallback = <p className="text-sm text-[var(--dim)]">Cargando inicio…</p>;
+const PersonalViewFallback = <p className="text-sm text-[var(--dim)]">Cargando personal…</p>;
+const MovimientosViewFallback = <p className="text-sm text-[var(--dim)]">Cargando movimientos…</p>;
+const CuentasViewFallback = <p className="text-sm text-[var(--dim)]">Cargando cuentas…</p>;
+const PresupuestosViewFallback = <p className="text-sm text-[var(--dim)]">Cargando presupuestos…</p>;
+const FondosViewFallback = <p className="text-sm text-[var(--dim)]">Cargando fondos…</p>;
+const AportacionesViewFallback = <p className="text-sm text-[var(--dim)]">Cargando aportaciones…</p>;
+const MetasViewFallback = <p className="text-sm text-[var(--dim)]">Cargando metas…</p>;
+const AcuerdosViewFallback = <p className="text-sm text-[var(--dim)]">Cargando acuerdos…</p>;
+const PatrimonioViewFallback = <p className="text-sm text-[var(--dim)]">Cargando patrimonio…</p>;
+const CategoriasViewFallback = <p className="text-sm text-[var(--dim)]">Cargando categorías…</p>;
+const RecurrentesViewFallback = <p className="text-sm text-[var(--dim)]">Cargando gastos recurrentes…</p>;
+const PerfilesViewFallback = <p className="text-sm text-[var(--dim)]">Cargando perfiles…</p>;
+const TandasViewFallback = <p className="text-sm text-[var(--dim)]">Cargando tandas…</p>;
+const GuiaViewFallback = <p className="text-sm text-[var(--dim)]">Cargando guía de uso…</p>;
+const HogarViewFallback = <p className="text-sm text-[var(--dim)]">Cargando hogar…</p>;
+const SeguridadViewFallback = <p className="text-sm text-[var(--dim)]">Cargando seguridad…</p>;
+const DesarrolladorViewFallback = <p className="text-sm text-[var(--dim)]">Cargando desarrollador…</p>;
+const LegalesViewFallback = <p className="text-sm text-[var(--dim)]">Cargando documentos legales…</p>;
 function Help({children}:{children:React.ReactNode}){ return <p className="text-[13px] leading-snug text-[var(--dim)] bg-[var(--surface2)] rounded-xl px-3 py-2">{children}</p>; }
 function focusField(id:string){ const el=document.getElementById(id); el?.scrollIntoView({behavior:"smooth",block:"center"}); (el as HTMLElement|null)?.focus(); }
 
@@ -2393,7 +2437,7 @@ export function App(){
               <div>
                 <button type="button" aria-label="Volver" className="rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold" onClick={() => { setTab("inicio"); setTandaDetailId(null); }}>‹ Volver</button>
               </div>
-              <TandasModule
+              <Suspense fallback={TandasViewFallback}><TandasModuleLazy
                 tandas={guestTandas}
                 detailId={tandaDetailId}
                 onDetailChange={setTandaDetailId}
@@ -2406,7 +2450,7 @@ export function App(){
                 detailDeps={tandaDetailDeps}
                 permsFor={tandaPerms}
                 hideForm
-              />
+              /></Suspense>
             </div>
           ) : (<>
           {resetDone && <div className="mb-3 bg-[var(--surface)] border-2 border-[var(--green)] rounded-2xl p-4 sm:p-5 flex items-start gap-2" role="status"><p className="text-sm flex-1"><b>Datos eliminados.</b> Empiece de nuevo.</p><button type="button" aria-label="Cerrar el aviso de reinicio completado" onClick={()=>setResetDone(false)} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button></div>}
@@ -3227,6 +3271,616 @@ export function App(){
     const gFx = g.parts.length>0 && gOrigCur!=null && g.parts.every(p=>p.originalCurrency===gOrigCur) ? fxLabel(gOrigTotal, gOrigCur, g.total, hhCur) : null;
     return <div key={part.id} className={`py-2 ${pAnnulled?"opacity-70":""}`}><div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm">{movTitle(first)}{part.subcategory ? ` · ${part.subcategory}` : ""}</p><p className="text-xs text-[var(--dim)]">{fmtDate(part.date)} · Gasto · {getAccName(part.accountId)} · {part.visibility==="shared"?"Compartido":"Privado"} · por {part.profileId?(fullName(data.profiles.find(x=>x.id===part.profileId)||{name:"Integrante"})):"el hogar"}</p>{pAnnulled && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}</div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${pAnnulled?"line-through":""}`}>−{fxLabel(part.originalAmount, part.originalCurrency, part.amount, hhCur) ?? money2(part.amount)}</p>{part.id===first.id && g.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={g.receiptUrl} alt={`Foto del comprobante de ${g.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br /><button aria-label={`Ver foto del comprobante de ${g.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(g.receiptUrl)}>Ver comprobante</button></span>}{!pAnnulled && <><button aria-label={`Editar ${g.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(first.id);setEditingSplitGroup(g.groupId);setMvType("expense");setMvAmount(String(gFx ? gOrigTotal : g.total));setMvCurrency(gOrigCur ?? "");setMvConcept(g.concept);setMvAccount(g.accountId?String(g.accountId):"");setMvToAccount("");setMvCat("");setMvSub("");setMvBudget(null);setMvDate(g.date);setMvVis(g.visibility as "private"|"shared");setMvSplit(true);setMvSplitLines(partsAsc.map(p=>({ key: splitKeyRef.current++, categoryId: p.categoryId?String(p.categoryId):"", amount: String(p.originalAmount ?? p.amount), budgetId: p.budgetId ?? null })));setMvTaxRate(null);setMvTaxAmount(null);setMvTaxFromReceipt(false);setMvDeductible(false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${g.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===part.id?null:part.id)}>Reversar</button><button aria-label={`Eliminar ${g.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===part.id?null:part.id)}>Eliminar</button></>}</div></div>{confirmReverseId===part.id && !pAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b>? Se reversan las {g.parts.length} partes; todas quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${g.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(first.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}{confirmDeleteMvId===part.id && !pAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este gasto dividido?</p><p className="text-xs text-[var(--dim)] mt-1">«{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b> · {g.parts.length} partes. Se eliminan todas las partes. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${g.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(first.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}</div>;
   };
+  // client/src/components/views/ reciben en `ctx` todo lo que usaban del
+  // ámbito de App. No es estado nuevo: son los mismos valores que el JSX
+  // en línea leía por clausura; el cambio es solo cómo se carga el
+  // código, no cómo se ve ni cómo se comporta. La lista se generó por
+  // análisis del AST de App.tsx con el checker de TypeScript (cada vista
+  // desestructura solo lo que usa); si una vista necesitara algo más, se
+  // agrega aquí y en su desestructura.
+  const moduleCtx = {
+    BarsFallback,
+    CategoryChart,
+    DONUT_PALETTE_INICIO,
+    DonutFallback,
+    GUIDE_PDF_BY_GROUP,
+    Help,
+    MODULE_GROUPS,
+    MonthlyChart,
+    TABS,
+    TYPE_LABEL,
+    accCreateOpen,
+    accCurrencyEffective,
+    accCurrencyPendingSql,
+    accFormName,
+    accInit,
+    accNotice,
+    accOptionLabel,
+    accRate,
+    accSummaryOpen,
+    accType,
+    accVis,
+    acceptAdj,
+    acceptFirst,
+    acceptLast,
+    acceptPlan,
+    accountSummaries,
+    activeGoalPlans,
+    activityOpen,
+    addGoal,
+    addSub,
+    adjAnalysis,
+    adjCuts,
+    adjError,
+    adjGoalId,
+    adjPropCuts,
+    agDesc,
+    agFormOpen,
+    agTitle,
+    allTandas,
+    analyzeAdj,
+    analyzePlan,
+    appUsersQuery,
+    appliedRulePers,
+    applyRuleTo,
+    avg3Of,
+    budAmount,
+    budBackfill,
+    budBackfillOpen,
+    budCat,
+    budCreateOpen,
+    budEditId,
+    budIncludePrior,
+    budMonth,
+    budPendingSql,
+    budStartDate,
+    budStartDatePendingSql,
+    budSub,
+    budVis,
+    cashDefaultId,
+    catDetail,
+    catFormName,
+    catFormOpen,
+    catGroups,
+    catKind,
+    catSubs,
+    ccCounted,
+    ccError,
+    ccExpanded,
+    ccNote,
+    ccOpen,
+    ccQuery,
+    changePin,
+    checkUpdatesManually,
+    clearPatForm,
+    confirmDelFundId,
+    confirmDelGoalId,
+    confirmDelInvId,
+    confirmDelPatId,
+    confirmDeleteProfId,
+    confirmRecOcc,
+    contributionFxPreview,
+    copiedLink,
+    copyLink,
+    createCat,
+    createInv,
+    createPin,
+    data,
+    delAcc,
+    delAccountOpen,
+    delAccountPassword,
+    delAg,
+    delBud,
+    delFund,
+    delGoal,
+    delInv,
+    delPat,
+    delProf,
+    delRecRule,
+    delRule,
+    deleteAccountPreviewId,
+    deleteAgreementPreviewId,
+    deleteBudgetPreviewId,
+    deleteMyAccount,
+    demo,
+    devFeedbackOpen,
+    devUsageOpen,
+    devUsersOpen,
+    dupPat,
+    editCurrency,
+    editName,
+    editProfId,
+    editProfLast,
+    editProfName,
+    editingAcc,
+    editingPatId,
+    expandedMvCats,
+    exportCsv,
+    exportingCsv,
+    fbQuery,
+    fbSaveError,
+    filteredMovs,
+    fmtMonth,
+    focusField,
+    fullName,
+    fundAcc,
+    fundAccError,
+    fundAccountBalance,
+    fundAmt,
+    fundCardOpen,
+    fundCreateError,
+    fundCreateOpen,
+    fundDate,
+    fundDatePendingSql,
+    fundEditDate,
+    fundEditDatePendingSql,
+    fundEditError,
+    fundEditId,
+    fundEditTarget,
+    fundImpPendingSql,
+    fundImportance,
+    fundMode,
+    fundMove,
+    fundMoveWarn,
+    fundName,
+    fundTarget,
+    fundTargetDateError,
+    fundTargetWarning,
+    fundWithdrawPreviewId,
+    getAccName,
+    getCatName,
+    goFinanzas,
+    goTab,
+    goToForm,
+    goalAdd,
+    goalAddAcc,
+    goalAddAccError,
+    goalCreateOpen,
+    goalDate,
+    goalDueDay,
+    goalFormError,
+    goalImportance,
+    goalInitialAcc,
+    goalMonthly,
+    goalMonths,
+    goalName,
+    goalSaved,
+    goalTarget,
+    goalWithdrawPreviewId,
+    goalsSum,
+    handleImportFile,
+    handleInstallClick,
+    hh,
+    hhCur,
+    hhInvResult,
+    homeMovSummary,
+    homeMovs,
+    impEditFundId,
+    impEditGoalId,
+    importError,
+    importFileName,
+    importMv,
+    importOpen,
+    importRows,
+    importanceLabel,
+    inv,
+    invEmail2,
+    invName2,
+    inviteMessage,
+    isAdmin,
+    legalQuery,
+    markOpinionNotifRead,
+    me,
+    meEarly,
+    micIcon,
+    minFundTargetDate,
+    monthBudgetsSum,
+    monthNow,
+    monthRemaining,
+    monthSetAside,
+    monthShortfall,
+    monthTotalOf,
+    monthsWithMovs,
+    movTitle,
+    mvFilters,
+    mvQuery,
+    mvTotals,
+    myEmail,
+    netVar,
+    newCatName,
+    newSubByCat,
+    nextHundredAbove,
+    ocrBusyPers,
+    ocrDetailPers,
+    ocrErrDetailPers,
+    ocrErrorPers,
+    ocrLabelPers,
+    ocrNewCatName,
+    ocrNoticePers,
+    ocrProgressPers,
+    onTandaFormChange,
+    openAgs,
+    openBudgetEdit,
+    openBudgetForm,
+    openCats,
+    openCoquitoForBudget,
+    openGuideSegments,
+    openInicioMovement,
+    openLegalDoc,
+    openRecForm,
+    openTandaDetail,
+    openTandaImpEditor,
+    passkeysQuery,
+    patCat,
+    patKind,
+    patName,
+    patOwner,
+    patValue,
+    payBudAssignPendingSql,
+    payBudget,
+    persAccount,
+    persAccountError,
+    persAmt,
+    persCat,
+    persConcept,
+    persMore,
+    persReceipt,
+    persReview,
+    persStep,
+    pickAndReadReceipt,
+    pickProfile,
+    pickReceipt,
+    pinCurrent,
+    pinMsg,
+    pinNew1,
+    pinNew2,
+    pinSetState,
+    pinnedFund,
+    pinnedGoal,
+    pinnedPlan,
+    pinnedTanda,
+    planError,
+    planGoalId,
+    planInitialAcc,
+    planInitialAccError,
+    planMonths,
+    planResult,
+    profCreateOpen,
+    profEmail,
+    profFixed,
+    profIncome,
+    profKind,
+    profLast,
+    profName,
+    profType,
+    proposeAdj,
+    qc,
+    quickBud,
+    quickBudAcc,
+    quickBudAccError,
+    quickBudAmt,
+    quickFundId,
+    quickGoal,
+    quickGuideOpen,
+    quickPat,
+    quickPatVal,
+    recAccount,
+    recAmount,
+    recCat,
+    recConcept,
+    recDay,
+    recDelId,
+    recEditId,
+    recEnd,
+    recFormOpen,
+    recFreq,
+    recFreqLabel,
+    recPending,
+    recRules,
+    recRulesQuery,
+    recStart,
+    recVis,
+    recWeekday,
+    recWhenText,
+    rejectAdj,
+    rejectAgreementPreviewId,
+    removePin,
+    removeSub,
+    renderFundImpEditor,
+    renderFundPlan,
+    renderImpEditor,
+    renderMvForm,
+    renderMvPartRow,
+    renderMvRow,
+    renderQuickFundForm,
+    renderQuickGoalForm,
+    renderTandaImpEditor,
+    resendInv,
+    resetAll,
+    resetStep,
+    resetWord,
+    respondInv2,
+    respondJoinReq,
+    revMv,
+    revokePasskeyId,
+    revokePasskeyMut,
+    ruleCat,
+    ruleKeyword,
+    rules,
+    rulesQuery,
+    runOcr,
+    s,
+    salaryInput,
+    saveAcc,
+    saveAg,
+    saveBud,
+    saveCat,
+    saveCc,
+    saveFund,
+    saveGoalWithPlan,
+    saveHh,
+    savePat,
+    savePatNow,
+    savePersExp,
+    saveProf,
+    saveProfEdit,
+    saveRecRule,
+    saveRule,
+    saveSalary,
+    saveTanda,
+    scrollFormTop,
+    scrollToLegalDoc,
+    setAccCreateOpen,
+    setAccCurrency,
+    setAccFormName,
+    setAccInit,
+    setAccSummaryOpen,
+    setAccType,
+    setAccVis,
+    setAcceptFirst,
+    setAcceptLast,
+    setActivityOpen,
+    setAdjAnalysis,
+    setAdjCuts,
+    setAdjError,
+    setAdjGoalId,
+    setAdjPropCuts,
+    setAgDesc,
+    setAgFormOpen,
+    setAgTitle,
+    setAppliedRulePers,
+    setBudAmount,
+    setBudBackfillOpen,
+    setBudCat,
+    setBudCreateOpen,
+    setBudEditId,
+    setBudIncludePrior,
+    setBudMonth,
+    setBudPendingSql,
+    setBudStartDate,
+    setBudSub,
+    setBudVis,
+    setCatDetail,
+    setCatFormName,
+    setCatFormOpen,
+    setCatKind,
+    setCatSubs,
+    setCcCounted,
+    setCcError,
+    setCcExpanded,
+    setCcNote,
+    setCcOpen,
+    setConfirmDelFundId,
+    setConfirmDelGoalId,
+    setConfirmDelInvId,
+    setConfirmDelPatId,
+    setConfirmDeleteProfId,
+    setConfirmReverseId,
+    setDelAccountOpen,
+    setDelAccountPassword,
+    setDeleteAccountPreviewId,
+    setDeleteAgreementPreviewId,
+    setDeleteBudgetPreviewId,
+    setDevFeedbackOpen,
+    setDevUsageOpen,
+    setDevUsersOpen,
+    setDupPat,
+    setEditApproval,
+    setEditContrib,
+    setEditCurrency,
+    setEditCutoff,
+    setEditMode,
+    setEditName,
+    setEditProfId,
+    setEditProfLast,
+    setEditProfName,
+    setEditThreshold,
+    setEditingAcc,
+    setEditingPatId,
+    setExpandedMvCats,
+    setFbSaveError,
+    setFbStatus,
+    setFeedbackOpen,
+    setFundAcc,
+    setFundAccError,
+    setFundAmt,
+    setFundCardOpen,
+    setFundCreateError,
+    setFundCreateOpen,
+    setFundDate,
+    setFundDetailId,
+    setFundEditDate,
+    setFundEditDatePendingSql,
+    setFundEditError,
+    setFundEditId,
+    setFundEditTarget,
+    setFundImportance,
+    setFundMode,
+    setFundMoveWarn,
+    setFundName,
+    setFundTarget,
+    setFundWithdrawPreviewId,
+    setGoalAdd,
+    setGoalAddAcc,
+    setGoalAddAccError,
+    setGoalCreateOpen,
+    setGoalDate,
+    setGoalDueDay,
+    setGoalFormError,
+    setGoalImportance,
+    setGoalInitialAcc,
+    setGoalMonthly,
+    setGoalMonths,
+    setGoalName,
+    setGoalSaved,
+    setGoalTarget,
+    setGoalWithdrawPreviewId,
+    setGuidePdf,
+    setImpEditFundId,
+    setImpEditFundValue,
+    setImpEditGoalId,
+    setImpEditValue,
+    setImportError,
+    setImportFileName,
+    setImportOpen,
+    setImportRows,
+    setIncExpDetail,
+    setInvEmail2,
+    setInvName2,
+    setMvFilters,
+    setNewCatName,
+    setNewSubByCat,
+    setOcrDetailPers,
+    setOcrErrDetailPers,
+    setOcrErrorPers,
+    setOcrLabelPers,
+    setOcrNewCatName,
+    setOcrNoticePers,
+    setOpenAgs,
+    setOpenCats,
+    setOpenGuideSegments,
+    setOpenLegalDoc,
+    setPatCat,
+    setPatKind,
+    setPatName,
+    setPatOwner,
+    setPatValue,
+    setPayBudAssignPendingSql,
+    setPersAccount,
+    setPersAccountError,
+    setPersAmt,
+    setPersCat,
+    setPersConcept,
+    setPersMore,
+    setPersReceipt,
+    setPersStep,
+    setPinCurrent,
+    setPinLocked,
+    setPinNew1,
+    setPinNew2,
+    setPlanError,
+    setPlanGoalId,
+    setPlanInitialAcc,
+    setPlanInitialAccError,
+    setPlanMonths,
+    setPlanResult,
+    setPlanWizardOpen,
+    setProfCreateOpen,
+    setProfEmail,
+    setProfFixed,
+    setProfIncome,
+    setProfKind,
+    setProfLast,
+    setProfName,
+    setProfType,
+    setQuickBud,
+    setQuickBudAcc,
+    setQuickBudAccError,
+    setQuickBudAmt,
+    setQuickFundAcc,
+    setQuickFundAccError,
+    setQuickFundAmt,
+    setQuickFundId,
+    setQuickGoal,
+    setQuickGoalAcc,
+    setQuickGoalAccError,
+    setQuickGoalAmt,
+    setQuickGuideOpen,
+    setQuickPat,
+    setQuickPatVal,
+    setRecAccount,
+    setRecActive,
+    setRecAmount,
+    setRecCat,
+    setRecConcept,
+    setRecDay,
+    setRecDelId,
+    setRecEditId,
+    setRecEnd,
+    setRecFormOpen,
+    setRecFreq,
+    setRecStart,
+    setRecVis,
+    setRecWeekday,
+    setReceiptView,
+    setRejectAgreementPreviewId,
+    setResetStep,
+    setResetWord,
+    setRevokePasskeyId,
+    setRuleCat,
+    setRuleKeyword,
+    setSalaryInput,
+    setShowAccPreview,
+    setShowAgPreview,
+    setShowAllHomeMovs,
+    setShowDemoPreview,
+    setShowSummary,
+    setSnoozeRowAmt,
+    setSnoozeRowOpen,
+    setTandaDetailId,
+    setUpdatesOpen,
+    setUsageDetailUser,
+    setViewMonth,
+    setWithdrawGoalAcc,
+    setWithdrawGoalAccError,
+    setWithdrawGoalAmt,
+    setWithdrawGoalId,
+    showAccPreview,
+    showAgPreview,
+    showAllHomeMovs,
+    showDemoPreview,
+    skipRecOcc,
+    snoozeMap,
+    snoozeMut,
+    snoozePendingSql,
+    snoozeRowAmt,
+    snoozeRowOpen,
+    startVoice,
+    submitPatForm,
+    tandaDetailDeps,
+    tandaDetailId,
+    tandaFormValues,
+    tandaPerms,
+    unassignedFunds,
+    updateCheckMsg,
+    updateChecking,
+    updateFund,
+    updatePat,
+    updatePatModule,
+    updatesOpen,
+    usageDetailUser,
+    usageQuery,
+    voiceBusyPers,
+    voiceErrorPers,
+    voiceNoticePers,
+    voteAg,
+    withdrawGoal,
+    withdrawGoalAcc,
+    withdrawGoalAccError,
+    withdrawGoalAmt,
+    withdrawGoalId,
+  };
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -3377,837 +4031,44 @@ export function App(){
         )}
         {!appInstalled && !installDismissed && <div className="mb-3"><InstallCard installed={appInstalled} onInstall={handleInstallClick} onDismiss={dismissInstall} /></div>}
         {effTab==="inicio" && (<ModuleBoundary module="inicio" moduleLabel="Inicio" onGoHome={() => goTab("inicio")} render={() => (
-          <section>
-            {/* Botón compacto «Análisis financiero» primero en Inicio
-                (2026-12-05, previo aprobado por Heriberto): una sola
-                fila con borde turquesa grueso, arriba de todo; al
-                tocarlo se abre el pop-up con el detalle. La tarjeta
-                grande que vivía después del héroe deja de existir. */}
-            <div className="mb-4 md:mb-6">
-              <AnalisisInicioButton householdId={data.household!.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
-            </div>
-            <IvaPinnedCard householdId={data.household!.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
-            {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
-                tarjeta persistente, sin botón de cierre, hasta crear la
-                primera cuenta. */}
-            {data.accounts.length===0 && (
-              <div className="mb-4 md:mb-6">
-                <h2 className="font-display font-bold text-lg">Agregue su primera cuenta</h2>
-                <p className="text-sm text-[var(--dim)] mt-1">Sin cuenta no se puede registrar ningún gasto.</p>
-                <button type="button" className={btnPrimary+" mt-3"} onClick={()=>goToForm("cuentas","acc-name")}>Agregar cuenta</button>
-              </div>
-            )}
-            {/* Meta fijada por importancia 5 (variante A): lo primero de
-                Inicio, arriba del total del ingreso, como tarjeta plegable
-                estilo app con su resumen de una línea; se abre dentro de
-                su propia viñeta y sale de «Metas y patrimonio». */}
-            {pinnedGoal && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
-              title={<h2 className="font-display font-bold text-lg">{pinnedGoal.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedGoal.pct}% · {money(pinnedGoal.savedAmount)} de {money(pinnedGoal.targetAmount)} · {pinnedGoal.targetAmount-pinnedGoal.savedAmount>0?`Restan ${money(pinnedGoal.targetAmount-pinnedGoal.savedAmount)} para la meta`:"Meta alcanzada"}</p>}
-            >
-              <div className="h-2 bg-[var(--surface2)] rounded-full mt-2"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${pinnedGoal.pct}%`}} /></div>
-              {pinnedPlan && pinnedPlan.status!=="cumplido" && <>
-                {(pinnedPlan.monthsByPlan ?? 0)>0 && <p className="text-sm mt-2">Llegas en {pinnedPlan.monthsByPlan} {(pinnedPlan.monthsByPlan ?? 0)===1?"mes":"meses"}{pinnedGoal.savedAmount>0 && (pinnedPlan.monthsFromZero ?? 0)>0 ? ` · Desde cero: ${pinnedPlan.monthsFromZero} meses` : ""}</p>}
-                {planMonthShortfall(pinnedPlan, data.fundMovements, s.currentMonth)>0 && <p className="text-sm mt-1">Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(planMonthShortfall(pinnedPlan, data.fundMovements, s.currentMonth))}</b></p>}
-              </>}
-              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedGoal.importance ?? 3)}{"☆".repeat(5-(pinnedGoal.importance ?? 3))} {pinnedGoal.importance ?? 3} de 5 <button type="button" aria-label={`Cambiar la importancia de ${pinnedGoal.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditGoalId(impEditGoalId===pinnedGoal.id?null:pinnedGoal.id); setImpEditValue(String(pinnedGoal.importance ?? 3));}}>Cambiar</button></p>
-              {impEditGoalId===pinnedGoal.id && renderImpEditor(pinnedGoal)}
-              <div className="flex gap-2 mt-3">
-                {pinnedPlan && <button type="button" aria-label={`Aportar a la meta ${pinnedGoal.name}`} className={btnPrimary+" flex-1"} onClick={()=>{setQuickGoal(quickGoal===pinnedGoal.id?null:pinnedGoal.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}>Aportar</button>}
-                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("metas")}>Ver en Metas</button>
-              </div>
-              {pinnedPlan && quickGoal===pinnedGoal.id && renderQuickGoalForm(pinnedGoal)}
-            </CollapsibleCard>}
-            {/* Fondo fijado por importancia 5: igual que la meta fijada,
-                justo después de ella y arriba del total del ingreso. */}
-            {pinnedFund && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
-              title={<h2 className="font-display font-bold text-lg">{pinnedFund.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedFund.targetAmount ? `${fundPct(pinnedFund)}% · ${money(pinnedFund.balance)} de ${money(pinnedFund.targetAmount)} · ${pinnedFund.targetAmount-pinnedFund.balance>0?`Restan ${money(pinnedFund.targetAmount-pinnedFund.balance)} para el fondo`:"Meta alcanzada"}` : `${money(pinnedFund.balance)} · Sin meta`}</p>}
-            >
-              {pinnedFund.targetAmount ? <div className="h-2 bg-[var(--surface2)] rounded-full mt-2"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${fundPct(pinnedFund)}%`}} /></div> : null}
-              {pinnedFund.targetDate && <p className="text-sm mt-2">Meta {fmtDate(pinnedFund.targetDate)}{(()=>{const need=fundNeedPerMonth(pinnedFund); return need!==null && need>0 ? ` · faltan ${money(need)}/mes` : "";})()}</p>}
-              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedFund.importance ?? 3)}{"☆".repeat(5-(pinnedFund.importance ?? 3))} {pinnedFund.importance ?? 3} de 5 <button type="button" aria-label={`Cambiar la importancia de ${pinnedFund.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditFundId(impEditFundId===pinnedFund.id?null:pinnedFund.id); setImpEditFundValue(String(pinnedFund.importance ?? 3));}}>Cambiar</button></p>
-              {impEditFundId===pinnedFund.id && renderFundImpEditor(pinnedFund)}
-              <div className="flex gap-2 mt-3">
-                <button type="button" aria-label={`Aportar al fondo ${pinnedFund.name}`} className={btnPrimary+" flex-1"} onClick={()=>{setQuickFundId(quickFundId===pinnedFund.id?null:pinnedFund.id);setQuickFundAmt("");setQuickFundAcc("");setQuickFundAccError("");}}>Aportar</button>
-                <button type="button" aria-label={`Ver el detalle del fondo ${pinnedFund.name}`} className={btnGhost+" flex-1"} onClick={()=>setFundDetailId(pinnedFund.id)}>Ver el detalle</button>
-                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("fondos")}>Ver en Fondos</button>
-              </div>
-              {quickFundId===pinnedFund.id && renderQuickFundForm(pinnedFund)}
-              {renderFundPlan(pinnedFund, (amt, accId) => { setQuickFundId(pinnedFund.id); setQuickFundAmt(String(amt)); setQuickFundAcc(accId != null ? String(accId) : ""); setQuickFundAccError(""); })}
-            </CollapsibleCard>}
-            {/* Tanda fijada por importancia 5: igual que el fondo fijado,
-                justo después de él y arriba del total del ingreso. */}
-            {pinnedTanda && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
-              title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
-            >
-              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canManage && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
-              {renderTandaImpEditor(pinnedTanda)}
-              <div className="flex gap-2 mt-3">
-                <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} className={btnPrimary+" flex-1"} onClick={()=>openTandaDetail(pinnedTanda.id)}>Ver el detalle</button>
-                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
-              </div>
-            </CollapsibleCard>}
-            {/* Tarjeta principal quieta (propuesta Unslop): Disponible en
-                36 px, flujo del mes y variación contra el mes anterior,
-                calculada de monthlySeries. Al tocarla se abre la ventana
-                «Resumen del mes», como antes hacía la banda. */}
-            <button type="button" aria-label="Ver el resumen completo del mes" onClick={()=>setShowSummary(true)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
-              <span className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]"><span>Disponible · {fmtMonth(s.currentMonth).toUpperCase()}</span><span aria-label={`Moneda del hogar: ${getHouseholdCurrency()}`}>{getHouseholdCurrency()}</span></span>
-              <span className="block font-display text-4xl font-extrabold leading-tight mt-1">{money2(s.availableFree)}</span>
-              <span className="block text-sm text-[var(--dim)] mt-1">Total {money2(s.totalBalance)} − fondos apartados {money2(s.fundsReserved)}.</span>
-              <span className="mt-4 grid grid-cols-3 gap-2 text-center">
-                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Entradas</span><span className="block font-display text-base font-bold text-[var(--green)]">{money(s.monthIncome)}</span></span>
-                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(s.monthExpense)}</span></span>
-                <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Neto</span><span className="block font-display text-base font-bold">{money(s.monthNet)}</span></span>
-              </span>
-              {activeGoalPlans.length>0 && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
-              {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
-            </button>
-
-            {data.totalMovements>0 && (
-            <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
-              <div>
-                <h2 className="font-display font-bold text-lg">Gasto por categoría · <span className="whitespace-nowrap"><svg className="inline-block align-[-2px] text-[var(--dim)]" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> {fmtMonthShort(s.currentMonth)}</span></h2>
-                                <Suspense fallback={DonutFallback}><CategoryChart data={data.personal.byCategory} detailOpen={catDetail!==null} palette={DONUT_PALETTE_INICIO} large reserveLine minIconPct={5} onSelect={(d)=>setCatDetail({categoryId:d.categoryId,name:d.name,total:d.total,month:s.currentMonth,pct:d.pct})} /></Suspense>
-              </div>
-              <div>
-                <h2 className="font-display font-bold text-lg">Ingresos vs gastos · 3 meses atrás</h2>
-                <Suspense fallback={BarsFallback}><MonthlyChart series={s.monthlySeries} currentMonth={s.currentMonth} todayMonth={todayISO().slice(0,7)} inicio onSelect={(kind,month,label)=>setIncExpDetail({kind,month,label})} /></Suspense>
-              </div>
-            </div>
-            )}
-            <HomeMovementsCard
-              month={s.currentMonth}
-              monthLabel={fmtMonth(s.currentMonth)}
-              onMonthChange={setViewMonth}
-              monthsWithMovements={monthsWithMovs}
-              summary={homeMovSummary}
-              rows={groupSplitMovements(homeMovs).map((entry)=>{ if (isSplitGroup(entry)) { const g = entry; return {key:g.key,title:movTitle(g.parts[0]!),detail:`${fmtDate(g.date)} · Gasto · ${g.parts.length} categorías · ${getAccName(g.accountId)}${g.allReversed?" · Reversado (fuera de los totales)":""}`,amount:`−${money(g.total)}`,isIncome:false,struck:g.allReversed,subRows:[...g.parts].reverse().map(p=>({title:getCatName(p.categoryId),amount:money(p.amount)}))}; } const m = entry; return {key:m.id,title:movTitle(m),detail:`${fmtDate(m.date)} · ${TYPE_LABEL[m.type]||m.type} · ${getCatName(m.categoryId)} · ${getAccName(m.accountId)}${m.isReversed?" · Reversado (fuera de los totales)":""}${m.reversalOfId?" · Reversión (fuera de los totales)":""}`,amount:`${m.type==="income"?"+":"−"}${money(m.amount)}`,isIncome:m.type==="income",struck:!!(m.isReversed||m.reversalOfId)}; })}
-              hasAnyMovements={data.totalMovements>0}
-              showAll={showAllHomeMovs}
-              onToggleShowAll={()=>setShowAllHomeMovs(v=>!v)}
-              onNewMovement={openInicioMovement}
-            />
-            <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
-              {data.budgets.filter(b=>b.month===s.currentMonth).length===0 ? null : (
-              <CollapsibleCard flat title={<h2 className="font-display font-bold text-lg">Presupuestos</h2>} above={<p className="text-sm text-[var(--dim)] mt-1">Total {money(monthBudgetsSum.total)} · Gastado {money(monthBudgetsSum.spent)}</p>}>
-                {data.budgets.filter(b=>b.month===s.currentMonth).map(b=>(
-                  <div key={b.id} className="mt-3"><button type="button" aria-label={`Pagar del presupuesto de ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="w-full text-left" onClick={()=>{setQuickBud(quickBud===b.id?null:b.id);setQuickBudAmt("");setQuickBudAcc(cashDefaultId);setQuickBudAccError("");setPayBudAssignPendingSql(false);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""} · {b.visibility==="shared"?"Compartido":"Privado"}</span><span className="flex items-center gap-1 shrink-0"><b className="text-base whitespace-nowrap">{money(b.spent)} / {money(b.amount)}</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1 overflow-hidden"><div className={`h-full rounded-full ${b.pct>=100?"bg-[var(--red)]":"bg-[var(--accent)]"}`} style={{width:`${Math.min(100,b.pct)}%`}} /></div></button><div className="flex items-center justify-between gap-2 mt-1">{b.remaining<0?<p className="text-[13px] font-bold text-[var(--red)]">Sobrepasado por {money(-b.remaining)} · {b.pct}% usado</p>:<p className="text-[13px] text-[var(--dim)]">Restan {money(b.remaining)} · {b.pct}% usado</p>}{b.remaining!==0 && <button type="button" aria-label={`Consejo para ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center text-[var(--gold-text)]" onClick={()=>openCoquitoForBudget(b,b.remaining<0?"excedido":"sobrante")}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>}</div>{quickBud===b.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!quickBudAmt||Number(quickBudAmt)<=0) return; if(data.accounts.length>0 && !quickBudAcc){ setQuickBudAccError("Seleccione la cuenta de donde se descuenta."); return; } payBudget.mutate({categoryId:b.categoryId,categoryName:getCatName(b.categoryId),subcategory:b.subcategory??undefined,budgetId:todayISO().slice(0,7)===b.month?b.id:undefined,visibility:b.visibility,amount:Number(quickBudAmt),accountId:quickBudAcc?Number(quickBudAcc):null});}}><p className="font-display font-bold text-sm">Pagar · {getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""}</p><div><Label htmlFor={`qb-amt-${b.id}`}>Importe ($)</Label><input id={`qb-amt-${b.id}`} autoFocus aria-label={`Importe a pagar del presupuesto de ${getCatName(b.categoryId)}`} type="number" min="0.01" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickBudAmt} onChange={e=>setQuickBudAmt(e.target.value)} /></div><div><Label htmlFor={`qb-acc-${b.id}`}>¿De dónde se descuenta?</Label><select id={`qb-acc-${b.id}`} aria-label="Cuenta de donde se descuenta el pago del presupuesto" className={inputCls} value={quickBudAcc} onChange={e=>{setQuickBudAcc(e.target.value); setQuickBudAccError("");}}>{data.accounts.length>0?<option value="">Seleccione la cuenta</option>:<option value="">Efectivo</option>}{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{quickBudAccError && <p className="text-sm text-[var(--red)]">{quickBudAccError}</p>}{payBudget.error && <p className="text-sm text-[var(--red)]">{String(payBudget.error)}</p>}{payBudAssignPendingSql && <p className="text-sm text-[var(--red)]">La asignación al presupuesto se guardará cuando se ejecute el SQL pendiente (supabase/add-movement-budget-assignment.sql).</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={payBudget.isPending||!quickBudAmt}>{payBudget.isPending?"Guardando…":"Guardar pago"}</button><button type="button" className={btnGhost} onClick={()=>setQuickBud(null)}>Cancelar</button></div></form>)}
-                  </div>
-                ))}
-              </CollapsibleCard>
-              )}
-              {( 
-              <CollapsibleCard
-                flat
-                title={<h2 className="font-display font-bold text-lg">Metas y patrimonio</h2>}
-                above={<>
-                <div className="border-t border-[var(--border)] mt-3 pt-3 flex justify-between gap-2"><span className="text-sm">Patrimonio neto</span>{/* Un paso por encima de las cifras de Entradas, Salidas y Neto (font-display text-lg font-extrabold): con las mismas clases el cambio no se percibía (Heriberto 2026-11-18); shrink-0 es solo para que no se apriete en la fila. */}<b className="font-display text-lg font-extrabold whitespace-nowrap shrink-0">{money2(s.netWorth)}</b></div>
-                <p className="text-xs text-[var(--dim)]">Activos {money(s.totalAssets)} − Pasivos {money(s.totalLiabilities)}.</p>
-                {data.goals.length>0 && <p className="text-xs text-[var(--dim)]">Metas: {money(goalsSum.saved)} ahorrado de {money(goalsSum.target)} · {data.goals.length} {data.goals.length===1?"meta":"metas"}</p>}
-                </>}
-                below={<>
-                {data.patrimony.length>3 && <button type="button" aria-label="Ver todo el patrimonio" className="text-sm font-bold underline mt-2" onClick={()=>goTab("patrimonio")}>Ver todos</button>}
-                {data.patrimony.length===0 && <button type="button" aria-label="Agregar patrimonio" className={btnPrimary+" mt-2"} onClick={()=>goToForm("patrimonio","pat-value")}>+ Agregar patrimonio</button>}
-                {data.goals.length===0 && <button type="button" aria-label="Agregar meta" className={btnPrimary+" mt-2"} onClick={()=>goToForm("metas","goal-target")}>+ Agregar meta</button>}
-                </>}
-              >
-                {data.goals.filter(g=>g.id!==pinnedGoal?.id).slice(0,3).map(g=>{ const gPlan=data.goalPlans.find(p=>p.goalId===g.id); return <div key={g.id} className="mt-3"><button type="button" aria-label={gPlan?`Aportar a la meta ${g.name}`:`La meta ${g.name} no tiene plan de ahorro`} className="w-full text-left" onClick={()=>{ if(!gPlan) return; setQuickGoal(quickGoal===g.id?null:g.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{g.name}{!gPlan && <span className="ml-2 text-xs font-semibold text-[var(--gold-text)]">Sin plan</span>}</span><span className="flex items-center gap-1 shrink-0"><b>{g.pct}%</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${g.pct}%`}} /></div><p className="text-[13px] text-[var(--dim)]">{money(g.savedAmount)} de {money(g.targetAmount)}{g.targetDate?` · meta ${fmtDate(g.targetDate)}`:""} · {g.targetAmount-g.savedAmount>0?`Restan ${money(g.targetAmount-g.savedAmount)} para la meta`:"Meta alcanzada"}{!gPlan && " · Arme el plan en Metas para aportar"}</p></button>{quickGoal===g.id && gPlan && renderQuickGoalForm(g)}
-                </div>; })}
-                {data.patrimony.slice(0,3).map(p=><div key={p.id} className="mt-2"><button type="button" aria-label={`Actualizar el valor de ${p.name}`} className="w-full text-left flex justify-between gap-2 text-sm" onClick={()=>{setQuickPat(quickPat===p.id?null:p.id);setQuickPatVal(String(p.value));}}><span className="min-w-0">{p.name} · {p.kind==="asset"?"Activo":"Pasivo"}</span><b className="shrink-0 whitespace-nowrap">{money(p.value)}</b></button>{quickPat===p.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); updatePat.mutate({id:p.id,name:p.name,kind:p.kind,category:p.category,value:Number(quickPatVal)||0,owner:p.owner});}}><p className="font-display font-bold text-sm">Actualizar · {p.name}</p><div><Label htmlFor={`qp-val-${p.id}`}>Valor ($)</Label><input id={`qp-val-${p.id}`} autoFocus aria-label={`Nuevo valor de ${p.name}`} type="number" min="0" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickPatVal} onChange={e=>setQuickPatVal(e.target.value)} /></div>{updatePat.error && <p className="text-sm text-[var(--red)]">{String(updatePat.error)}</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={updatePat.isPending}>{updatePat.isPending?"Guardando…":"Guardar valor"}</button><button type="button" className={btnGhost} onClick={()=>setQuickPat(null)}>Cancelar</button></div></form>)}
-                </div>)}
-              </CollapsibleCard>
-              )}
-              {data.funds.length===0 ? null : (
-              <CollapsibleCard
-                flat
-                title={<h2 className="font-display font-bold text-lg">Fondos</h2>}
-                above={<p className="text-sm text-[var(--dim)] mt-1">Fondos: {money(data.funds.reduce((s,f)=>s+f.balance,0))} apartados · {data.funds.length} {data.funds.length===1?"fondo":"fondos"}</p>}
-                below={<button type="button" aria-label="Ver todos los fondos" className="text-sm font-bold underline mt-2" onClick={()=>goTab("fondos")}>Ver en Fondos</button>}
-                toggleLabel="Fondos"
-              >
-                {data.funds.filter(f=>f.id!==pinnedFund?.id).slice(0,3).map(f=>{ const pct=fundPct(f); return <div key={f.id} className="mt-3"><button type="button" aria-label={`Ver el detalle del fondo ${f.name}`} className="w-full text-left" onClick={()=>{setFundDetailId(f.id);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{f.name}</span><span className="flex items-center gap-1 shrink-0"><b>{f.targetAmount?`${pct}%`:money(f.balance)}</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div>{f.targetAmount ? <div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${pct}%`}} /></div> : null}<p className="text-[13px] text-[var(--dim)]">{f.targetAmount?`${money(f.balance)} de ${money(f.targetAmount)}`:`${money(f.balance)}`}{f.targetDate?` · meta ${fmtDate(f.targetDate)}`:""}{f.targetAmount?(f.targetAmount-f.balance>0?` · Restan ${money(f.targetAmount-f.balance)} para el fondo`:" · Meta alcanzada"):" · Sin meta"}</p></button>
-                </div>; })}
-              </CollapsibleCard>
-              )}
-              <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
-            </div>
-
-          </section>
+          <Suspense fallback={InicioViewFallback}><InicioView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="movimientos" && (<ModuleBoundary module="movimientos" moduleLabel="Movimientos" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Movimientos</h2>
-              <p className="text-[13px] text-[var(--dim)]">Registro con filtros y comprobantes.</p>
-            </div>
-            <div className="grid md:grid-cols-[340px_1fr] gap-4 md:gap-6 items-start">
-            {renderMvForm(true)}
-            <CollapsibleCard
-              flat
-              toggleLabel="movimientos"
-              title={<h2 className="font-display font-bold text-lg">Movimientos</h2>}
-              above={<p className="text-xs text-[var(--dim)] mt-1">{mvQuery.isPending ? "Cargando movimientos…" : `${mvTotals.total} movimientos · Entradas ${money(mvTotals.incomeTotal)} · Salidas ${money(mvTotals.expenseTotal)}`}</p>}
-            >
-              {/* El embudo vive dentro del contenido plegable: su panel es
-                  absoluto y su ancho es min(320px, 100%) de su contenedor
-                  relativo. La tarjeta nace cerrada con +/− (decisión de
-                  Heriberto 2026-11-27, como Metas y Fondos); cerrada solo
-                  se ven el título y el resumen. */}
-              <MovementsFilter
-                value={mvFilters}
-                onChange={setMvFilters}
-                accounts={data.accounts}
-                subcategories={Array.from(new Set(data.categories.flatMap(c=>c.subcategories))).sort()}
-                monthsWithMovements={monthsWithMovs}
-              />
-              <div className="flex gap-2 flex-wrap mt-2">
-                <button type="button" aria-label="Exportar los movimientos visibles a CSV" className={btnGhost} disabled={exportingCsv} onClick={exportCsv}>{exportingCsv?"Exportando…":"Exportar CSV"}</button>
-                <button type="button" aria-label="Importar movimientos desde un archivo CSV" aria-expanded={importOpen} className={btnGhost} onClick={()=>{setImportOpen(o=>!o); setImportError("");}}>{importOpen?"Cerrar importación":"Importar CSV"}</button>
-              </div>
-              {importOpen && (
-                <div className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2">
-                  <p className="font-display font-bold text-sm">Importar movimientos</p>
-                  <p className="text-xs text-[var(--dim)]">Archivo CSV con columnas Fecha, Concepto e Importe (opcional: Tipo, Categoría, Cuenta). Se separan por coma o punto y coma.</p>
-                  <input aria-label="Elegir archivo CSV para importar" type="file" accept=".csv,text/csv" className="w-full text-sm" onChange={e=>{ void handleImportFile(e.target.files?.[0]); e.target.value=""; }} />
-                  {importFileName && <p className="text-xs text-[var(--dim)]">Archivo: {importFileName}</p>}
-                  {importError && <p className="text-sm text-[var(--red)]">{importError}</p>}
-                  {importRows && (
-                    <>
-                      <p className="text-sm"><b>{importRows.filter(r=>r.include).length}</b> por importar · <b>{importRows.filter(r=>r.duplicate).length}</b> posible(s) duplicado(s) no se importan.</p>
-                      <div className="max-h-64 overflow-auto border border-[var(--border)] rounded-xl bg-[var(--surface)]">
-                        <table className="w-full text-xs">
-                          <thead><tr className="text-left border-b border-[var(--border)]"><th className="p-2">Fecha</th><th className="p-2">Concepto</th><th className="p-2">Importe</th><th className="p-2">Categoría</th><th className="p-2">Importar</th></tr></thead>
-                          <tbody>
-                            {importRows.map((r,i)=>(
-                              <tr key={i} className={`border-b border-[var(--border)] last:border-0 ${r.duplicate?"opacity-60":""}`}>
-                                <td className="p-2 whitespace-nowrap">{fmtDate(r.date)}</td>
-                                <td className="p-2">{r.concept}{r.duplicate && <span className="block text-[var(--red)] font-bold">Posible duplicado</span>}</td>
-                                <td className="p-2 whitespace-nowrap">{money2(r.amount)}</td>
-                                <td className="p-2"><select aria-label={`Categoría de ${r.concept}`} className={inputCls+" text-xs py-1"} value={r.categoryId??""} onChange={e=>{ const v=e.target.value; setImportRows(rows=>rows!.map((x,j)=>j===i?{...x,categoryId:v?Number(v):null,categoryName:v?getCatName(Number(v)):"Sin categoría"}:x)); }}><option value="">Sin categoría</option>{data.categories.filter(c=>c.kind===(r.type==="income"?"income":"expense")).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
-                                <td className="p-2"><input type="checkbox" aria-label={`Importar ${r.concept}`} checked={r.include} onChange={e=>setImportRows(rows=>rows!.map((x,j)=>j===i?{...x,include:e.target.checked}:x))} /></td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <div className="flex gap-2">
-                        <button type="button" className={btnPrimary+" flex-1"} disabled={importMv.isPending || importRows.filter(r=>r.include).length===0} onClick={()=>importMv.mutate(importRows)}>{importMv.isPending?"Importando…":`Importar ${importRows.filter(r=>r.include).length} movimiento(s)`}</button>
-                        <button type="button" className={btnGhost} onClick={()=>{setImportRows(null);setImportFileName("");}}>Cancelar</button>
-                      </div>
-                      {importMv.error && <p className="text-sm text-[var(--red)]">{String(importMv.error)}</p>}
-                    </>
-                  )}
-                </div>
-              )}
-              {revMv.error && <p className="text-sm text-[var(--red)] mt-2">{String(revMv.error)}</p>}
-              {revMv.isSuccess && <p className="text-sm text-[var(--green)] mt-2">Movimiento reversado.</p>}
-              <div className="divide-y divide-[var(--border)] mt-2">
-                <div className="divide-y divide-[var(--border)] mt-2">
-                  {catGroups.map((cg)=>{
-                    const cgOpen = expandedMvCats.has(cg.key);
-                    return (
-                    <div key={cg.key} className="py-2">
-                      <button type="button" aria-expanded={cgOpen} aria-label={`${cgOpen?"Ocultar":"Ver"} los movimientos de ${cg.name}`} onClick={()=>setExpandedMvCats(prev=>{ const next=new Set(prev); if(next.has(cg.key)) next.delete(cg.key); else next.add(cg.key); return next; })} className="w-full flex items-start justify-between gap-2 text-left">
-                        <span className="min-w-0">
-                          <span className="font-semibold text-sm block">{cgOpen?"▾":"▸"} {cg.name}</span>
-                          <span className="text-xs text-[var(--dim)] block">{cg.kind==="income"?"Ingreso":"Gasto"} · {cg.count} {cg.count===1?"movimiento":"movimientos"}</span>
-                        </span>
-                        <span className="text-right shrink-0">
-                          <span className="font-display font-bold block whitespace-nowrap">{cg.total<0?"−":cg.total>0?"+":""}{money2(Math.abs(cg.total))}</span>
-                          <span className="text-xs text-[var(--dim)]">{cg.pct}%</span>
-                        </span>
-                      </button>
-                      {cgOpen && (
-                      <div className="mt-1 divide-y divide-[var(--border)]">
-                        {cg.subs.map((sub)=>(
-                        <div key={sub.key} className="divide-y divide-[var(--border)]">
-                          <div className="flex justify-between gap-2 py-1 text-[13px]"><span className="font-semibold">{sub.name}</span><b className="whitespace-nowrap">{money2(Math.abs(sub.total))}</b></div>
-                          {sub.rows.map((row)=>row.kind==="m"?renderMvRow(row.m):renderMvPartRow(row.g,row.p,row.first))}
-                        </div>
-                        ))}
-                        {cg.direct.map((row)=>row.kind==="m"?renderMvRow(row.m):renderMvPartRow(row.g,row.p,row.first))}
-                      </div>
-                      )}
-                    </div>
-                    );
-                  })}
-                </div>
-              </div>
-              {mvQuery.hasNextPage && <div className="mt-3 text-center"><button type="button" className={btnGhost} disabled={mvQuery.isFetchingNextPage} onClick={()=>mvQuery.fetchNextPage()}>{mvQuery.isFetchingNextPage?"Cargando más…":"Cargar más"}</button></div>}
-              {mvQuery.isPending && <p className="text-sm text-[var(--dim)] mt-2">Cargando movimientos…</p>}
-              {!mvQuery.isPending && filteredMovs.length===0 && <p className="text-sm text-[var(--dim)] mt-2">Sin movimientos con ese filtro. Cambie el filtro o registre el primero.</p>}
-            </CollapsibleCard>
-            </div>
-          </section>
+          <Suspense fallback={MovimientosViewFallback}><MovimientosView ctx={moduleCtx} /></Suspense>
         )} />)}
 
-        {effTab==="cuentas" && (<ModuleBoundary module="cuentas" moduleLabel="Cuentas" onGoHome={() => goTab("inicio")} render={() => (<>
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Cuentas</h2>
-              <p className="text-[13px] text-[var(--dim)]">Cuentas con saldo automático y arqueo de cuentas.</p>
-            </div>
-            {!accCreateOpen ? (
-            <button type="button" aria-expanded={accCreateOpen} aria-label="Crear una cuenta nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setAccCreateOpen(true)}>
-              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-              <span className="font-semibold text-sm">Nueva cuenta</span>
-            </button>
-            ) : (
-            <>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">{showAccPreview ? (editingAcc?"Revise antes de guardar":"Revise antes de crear") : (editingAcc?"Editar cuenta":"Nueva cuenta")}</h3>
-              <button type="button" aria-label="Cerrar el formulario de cuenta" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>{setAccCreateOpen(false);setEditingAcc(null);setAccCurrency("");setShowAccPreview(false);}}>−</button>
-            </div>
-            {showAccPreview ? (
-              <div className="space-y-2">
-                {(()=>{ const orig=editingAcc!=null?data.accounts.find(a=>a.id===editingAcc):undefined; const initVal=Number(accInit)||0; const initFx = accCurrencyEffective!==hhCur && accRate ? fxLabel(initVal, accCurrencyEffective, previewEquivalent(initVal, accRate) ?? initVal, hhCur) : null; const rows=[{label:"Nombre",old:orig?.name,val:accFormName},{label:"Tipo",old:orig?(TYPE_LABEL[orig.type]||orig.type):undefined,val:TYPE_LABEL[accType]},{label:"Visibilidad",old:orig?(orig.visibility==="shared"?"Compartida":"Privada"):undefined,val:accVis==="shared"?"Compartida":"Privada"},{label:"Moneda",old:orig?.currency,val:accCurrencyEffective},{label:"Saldo inicial",old:orig?(fxLabel(orig.initialBalanceOriginal, orig.currency, orig.initialBalance, hhCur) ?? money2(orig.initialBalance)):undefined,val:initFx ?? money2(initVal)}]; return (<div className="divide-y divide-[var(--border)]">{rows.map(r=>{ const changed=r.old!==undefined&&r.old!==r.val; return (<div key={r.label} className={`py-2 flex justify-between gap-2 ${changed?"bg-[var(--surface2)] rounded-lg px-2":""}`}><span className="text-sm text-[var(--dim)]">{r.label}</span><span className={`text-sm font-bold text-right ${changed?"text-[var(--accent)]":""}`}>{changed?`${r.old} → ${r.val}`:r.val}</span></div>); })}</div>); })()}
-                <button type="button" className={btnPrimary+" w-full"} disabled={saveAcc.isPending} onClick={()=>saveAcc.mutate()}>{saveAcc.isPending?"Guardando…":editingAcc?"Guardar cambios":"Crear cuenta"}</button>
-                <button type="button" className={btnGhost+" w-full"} onClick={()=>setShowAccPreview(false)}>Corregir</button>
-                <p className="text-xs text-[var(--dim)]">Si algo no coincide, «Corregir» vuelve al formulario con los datos tal como estaban.</p>
-                {saveAcc.error && <p className="text-sm text-[var(--red)]">{String(saveAcc.error)}</p>}
-              </div>
-            ) : (
-            <form className="space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();setShowAccPreview(true);}}>
-              <Help>Se captura una sola vez.</Help>
-              <div><Label htmlFor="acc-name">Nombre</Label><input id="acc-name" aria-label="Nombre de la cuenta" required className={inputCls} value={accFormName} onChange={e=>setAccFormName(e.target.value)} placeholder="Ej. Nómina Banorte" /></div>
-              <div className="grid grid-cols-2 gap-2">
-                <div><Label htmlFor="acc-type">Tipo</Label><select id="acc-type" aria-label="Tipo de cuenta" className={inputCls} value={accType} onChange={e=>setAccType(e.target.value as typeof accType)}><option value="bank">Bancaria</option><option value="cash">Efectivo</option><option value="credit">Tarjeta de crédito</option><option value="investment">Inversión</option><option value="loan">Préstamo</option></select></div>
-                <div><Label htmlFor="acc-vis">Visibilidad</Label><select id="acc-vis" aria-label="Visibilidad de la cuenta" className={inputCls} value={accVis} onChange={e=>setAccVis(e.target.value as "private"|"shared")}><option value="shared">Compartida</option><option value="private">Privada</option></select></div>
-              </div>
-              <div><Label htmlFor="acc-currency">Moneda de la cuenta</Label><select id="acc-currency" aria-label="Moneda de la cuenta" className={inputCls} value={accCurrencyEffective} onChange={e=>setAccCurrency(e.target.value)}>{CURRENCIES.map(c=><option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</select></div>
-              {accNotice && <p className="text-xs text-[var(--dim)]">{accNotice}</p>}
-              {accCurrencyPendingSql && <p className="text-sm text-[var(--red)]">La moneda de la cuenta se guardará cuando se ejecute el SQL pendiente (supabase/exchange-rates.sql).</p>}
-              <div><Label htmlFor="acc-init">Saldo inicial ({accCurrencyEffective})</Label><input id="acc-init" aria-label="Saldo inicial" type="number" step="0.01" className={inputCls} value={accInit} onChange={e=>setAccInit(e.target.value)} /></div>
-              <button className={btnPrimary+" w-full"}>{editingAcc?"Revisar cambios":"Revisar"}</button>
-              {editingAcc && <button type="button" className={btnGhost+" w-full"} onClick={()=>{setEditingAcc(null);setAccCurrency("");setAccCreateOpen(false);}}>Cancelar</button>}
-            </form>)}
-            </>
-            )}
-            <div className="divide-y divide-[var(--border)]">
-              {data.accounts.map(a=>{ const accSum=accountSummaries.find(x=>x.accountId===a.id); const accMovs=data.movements.filter(m=>!m.isReversed&&m.reversalOfId==null&&(m.accountId===a.id||m.toAccountId===a.id)); const accFx = fxLabel(a.nativeBalance, a.currency, a.balance, hhCur); const accInitFx = fxLabel(a.initialBalanceOriginal, a.currency, a.initialBalance, hhCur); return <div key={a.id} className="py-3"><p className="font-display font-bold text-lg">{a.name}</p><p className="text-xs text-[var(--dim)]">{TYPE_LABEL[a.type]||a.type} · {a.visibility==="shared"?"Compartida":"Privada"} · Inicial {accInitFx ?? money(a.initialBalance)}</p><p className={accFx ? "font-display text-base font-extrabold mt-2" : "font-display text-xl font-extrabold mt-2 whitespace-nowrap"}>{accFx ?? money2(a.balance)}</p><div className="mt-2 flex gap-2"><button aria-label={`Editar cuenta ${a.name}`} className="text-xs underline" onClick={()=>{setShowAccPreview(false);setAccCreateOpen(true);setEditingAcc(a.id);setAccFormName(a.name);setAccType(a.type as typeof accType);setAccVis(a.visibility as "private"|"shared");setAccInit(String(a.initialBalanceOriginal ?? a.initialBalance));setAccCurrency(a.currency ?? hhCur);}}>Editar</button>{deleteAccountPreviewId!==a.id && (<button aria-label={`Eliminar cuenta ${a.name}`} className="text-xs underline text-[var(--red)]" onClick={()=>setDeleteAccountPreviewId(a.id)}>Eliminar</button>)}</div>{deleteAccountPreviewId===a.id && (<div className="mt-3 border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2" aria-label={`Revisión de la eliminación de la cuenta ${a.name}`}><p className="font-display font-bold text-sm">Revise antes de eliminar</p><div className="divide-y divide-[var(--border)]">{[{label:"Cuenta",val:a.name,changed:false},{label:"Saldo actual",val:accFx ?? money2(a.balance),changed:true},{label:"Saldo inicial",val:accInitFx ?? money(a.initialBalance),changed:false},{label:"Movimientos en este mes",val:String(accMovs.length),changed:false}].map(r=>(<div key={r.label} className="py-2 flex justify-between gap-2"><span className="text-sm text-[var(--dim)]">{r.label}</span><span className={`text-sm font-bold text-right ${r.changed?"text-[var(--accent)]":""}`}>{r.val}</span></div>))}</div><p className="text-sm text-[var(--dim)]">{TYPE_LABEL[a.type]||a.type} · {a.visibility==="shared"?"Compartida":"Privada"}</p><p className="text-sm font-semibold">Qué pasa al eliminar:</p><p className="text-sm">La cuenta se elimina y no se puede recuperar.</p><p className="text-sm">Sus movimientos no se borran: quedarán como «Sin cuenta».</p><p className="text-sm">Su saldo de {accFx ?? money2(a.balance)} sale del total del hogar.</p>{data.accounts.length===1 && (<p className="text-sm text-[var(--red)]">Es la única cuenta del hogar: sin cuentas no se podrán guardar gastos nuevos hasta crear otra.</p>)}<div className="flex gap-2"><button type="button" aria-label={`Confirmar la eliminación de la cuenta ${a.name}`} className={btnDanger+" flex-1"} disabled={delAcc.isPending} onClick={()=>delAcc.mutate(a.id)}>{delAcc.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label={`Cancelar la eliminación de la cuenta ${a.name}`} className={btnGhost} onClick={()=>setDeleteAccountPreviewId(null)}>Cancelar</button></div></div>)}{accSum && <><button type="button" aria-label={`Ver resumen de la cuenta ${a.name}`} aria-expanded={accSummaryOpen[a.id] ?? false} className="text-xs underline mt-2" onClick={()=>setAccSummaryOpen((o)=>({...o,[a.id]:!(o[a.id] ?? false)}))}>{(accSummaryOpen[a.id] ?? false)?"Ocultar resumen":"Ver resumen"}</button>{(accSummaryOpen[a.id] ?? false) && <div className="mt-2 border-t border-[var(--border)] pt-2 text-sm space-y-1">{accountSummaryRows(accSum).map(r=>(<div key={r.key} className="flex justify-between gap-2"><span className={r.key==="balance"?"font-bold":"text-[var(--dim)]"}>{r.label}</span><b className="whitespace-nowrap">{r.sign<0?"−":""}{money2(r.amount)}</b></div>))}{unassignedFunds>0 && <p className="text-xs text-[var(--dim)]">Las aportaciones sin cuenta ({money(unassignedFunds)} apartado) no se asignan a ninguna cuenta.</p>}</div>}</>}</div>; })}
-              {data.accounts.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin cuentas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su primera cuenta.</p><button type="button" aria-label="+ Agregar cuenta" className={btnPrimary+" mt-3"} onClick={()=>{setAccCreateOpen(true); window.setTimeout(()=>focusField("acc-name"),60);}}>+ Agregar cuenta</button></div>}
-            </div>
-          </section>
-          {isAdmin && (
-            <div className="mt-6">
-              <button type="button" aria-label={ccOpen?"Cerrar el arqueo de cuentas":"Abrir el arqueo de cuentas"} className={btnPrimary} onClick={()=>{ setCcOpen(!ccOpen); setCcError(""); }}>{ccOpen?"Cerrar arqueo":"Arqueo de cuentas"}</button>
-              {ccOpen && (()=>{ const useSalary=s.hasSalaryIncome===1; const rows=[{key:"cash",name:"Efectivo",app:useSalary?s.salaryRemaining:s.unassignedNet,detail:useSalary?`Sueldo ${money(s.salaryIncome)} - Gastado ${money(s.salarySpent)} = Restante ${money2(s.salaryRemaining)}`:`En la app: ${money2(s.unassignedNet)}`,note:useSalary?undefined:"Registre el ingreso en Perfiles para comparar con el restante del sueldo."},...data.accounts.map(a=>({key:`acc-${a.id}`,name:a.name,app:a.balance,detail:`En la app: ${money2(a.balance)}`,note:undefined as string|undefined}))]; const countedRows=rows.filter(r=>{const v=ccCounted[r.key]; return v!=null&&v!==""&&Number(v)>=0&&!Number.isNaN(Number(v));}); const totalApp=Math.round(countedRows.reduce((x,r)=>x+r.app,0)*100)/100; const totalCounted=Math.round(countedRows.reduce((x,r)=>x+Number(ccCounted[r.key]),0)*100)/100; const totalDiff=Math.round((totalCounted-totalApp)*100)/100; return (
-              <div className="mt-3">
-                <h2 className="font-display font-bold text-lg">Arqueo de cuentas</h2>
-                <p className="text-sm text-[var(--dim)] mt-1">Anote lo que contó en físico. El renglón de efectivo compara el restante del sueldo con lo contado. El arqueo no cambia los saldos, solo muestra la diferencia para revisarla después.</p>
-                <div className="divide-y divide-[var(--border)] mt-2">
-                  {rows.map(r=>{ const v=ccCounted[r.key]??""; const n=Number(v); const has=v!==""&&!Number.isNaN(n)&&n>=0; const d=has?Math.round((n-r.app)*100)/100:0; return (
-                  <div key={r.key} className="py-2.5 grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_auto_auto] gap-2 items-center">
-                    <div><p className="font-semibold text-sm">{r.name}</p><p className="text-xs text-[var(--dim)]">{r.detail}</p>{r.note && <p className="text-xs text-[var(--dim)] mt-0.5">{r.note}</p>}</div>
-                    <div><Label htmlFor={`cc-${r.key}`}>Contado ($)</Label><input id={`cc-${r.key}`} aria-label={`Cantidad contada en ${r.name}`} type="number" min="0" step="0.01" className={inputCls+" w-32"} value={v} onChange={e=>setCcCounted({...ccCounted,[r.key]:e.target.value})} placeholder="0.00" /></div>
-                    <div className="sm:text-right">{!has ? <span className="text-xs text-[var(--dim)]">Sin contar</span> : d===0 ? <span className="text-xs font-bold text-[var(--green)]">Sin diferencia</span> : <span className={`text-xs font-bold ${d<0?"text-[var(--red)]":"text-[var(--green)]"}`}>{d<0?`Falta ${money2(-d)}`:`Sobra ${money2(d)}`}</span>}</div>
-                  </div>); })}
-                </div>
-                <div className="flex flex-wrap gap-4 text-sm mt-2 pt-2 border-t border-[var(--border)]"><span>En la app: <b className="whitespace-nowrap">{money2(totalApp)}</b></span><span>Contado: <b className="whitespace-nowrap">{money2(totalCounted)}</b></span><span>Diferencia: {countedRows.length===0 ? <b className="text-[var(--dim)]">Sin contar</b> : totalDiff===0 ? <b className="text-[var(--green)]">Sin diferencia</b> : <b className={totalDiff<0?"text-[var(--red)]":"text-[var(--green)]"}>{totalDiff<0?`Falta ${money2(-totalDiff)}`:`Sobra ${money2(totalDiff)}`}</b>}</span></div>
-                <div className="mt-3"><Label htmlFor="cc-note">Nota (opcional)</Label><input id="cc-note" aria-label="Nota del arqueo, opcional" className={inputCls} value={ccNote} onChange={e=>setCcNote(e.target.value)} placeholder="Ej. Arqueo de cierre de mes" /></div>
-                {ccError && <p className="text-sm text-[var(--red)] mt-2" role="alert">{ccError}</p>}
-                <div className="flex gap-2 mt-3"><button type="button" className={btnPrimary} disabled={saveCc.isPending} onClick={()=>saveCc.mutate()}>{saveCc.isPending?"Guardando…":"Guardar arqueo"}</button><button type="button" className={btnGhost} onClick={()=>{ setCcOpen(false); setCcError(""); }}>Cancelar</button></div>
-              </div>); })()}
-              {ccQuery.isPending ? (
-              <div className="mt-3">
-                <h3 className="font-display font-bold text-lg">Historial de arqueos</h3>
-                <p className="text-sm text-[var(--dim)] mt-2">Cargando arqueos…</p>
-              </div>
-              ) : ccQuery.error ? (
-              <div className="mt-3">
-                <h3 className="font-display font-bold text-lg">Historial de arqueos</h3>
-                <p className="text-sm text-[var(--red)] mt-2">No se pudieron cargar los arqueos.</p>
-              </div>
-              ) : !ccQuery.data || ccQuery.data.counts.length===0 ? (
-              <div className="mt-3">
-                <h3 className="font-display font-bold text-lg">Historial de arqueos</h3>
-                <p className="text-sm text-[var(--dim)] mt-2">Sin arqueos guardados todavía.</p>
-              </div>
-              ) : (
-              <CollapsibleCard flat className="mt-3" title={<h3 className="font-display font-bold text-lg">Historial de arqueos</h3>} above={(()=>{ const cs = sumCashCounts(ccQuery.data.counts); return <p className="text-sm text-[var(--dim)] mt-1">{cs.total} {cs.total===1?"arqueo":"arqueos"} · {cs.withDiff} con diferencia{cs.netDiff===0 ? "" : cs.netDiff<0 ? ` · Faltan ${money2(-cs.netDiff)}` : ` · Sobran ${money2(cs.netDiff)}`}</p>; })()}>
-                <div className="divide-y divide-[var(--border)] mt-2">
-                  {ccQuery.data.counts.map(c=>(
-                    <div key={c.id} className="py-3">
-                      <div className="flex justify-between gap-2 items-start"><div><p className="font-display font-bold text-sm">Arqueo · {fmtDate(c.createdAt.slice(0,10))}</p><p className="text-xs text-[var(--dim)]">{c.createdByName}{c.note?` · ${c.note}`:""}</p><p className="text-xs text-[var(--dim)] mt-1">En la app {money2(c.totalApp)} · Contado {money2(c.totalCounted)}</p></div><p className={`font-display font-extrabold shrink-0 ${c.totalDiff===0?"text-[var(--green)]":c.totalDiff<0?"text-[var(--red)]":"text-[var(--green)]"}`}>{c.totalDiff===0?"Sin diferencia":c.totalDiff<0?`Falta ${money2(-c.totalDiff)}`:`Sobra ${money2(c.totalDiff)}`}</p></div>
-                      <button type="button" aria-label={`Ver detalle del arqueo del ${fmtDate(c.createdAt.slice(0,10))}`} className="text-xs underline mt-2" onClick={()=>setCcExpanded(ccExpanded===c.id?null:c.id)}>{ccExpanded===c.id?"Ocultar detalle":"Ver detalle"}</button>
-                      {ccExpanded===c.id && <div className="divide-y divide-[var(--border)] mt-2">{c.lines.map(l=>(<div key={l.accountId??"cash"} className="py-2 flex flex-wrap justify-between gap-2 text-sm"><span>{l.accountName}</span><span className="text-[var(--dim)]">App {money2(l.appBalance)} · Contado {money2(l.countedAmount)} · {l.difference===0?<b className="text-[var(--green)]">Sin diferencia</b>:l.difference<0?<b className="whitespace-nowrap text-[var(--red)]">Falta {money2(-l.difference)}</b>:<b className="whitespace-nowrap text-[var(--green)]">Sobra {money2(l.difference)}</b>}</span></div>))}</div>}
-                    </div>
-                  ))}</div>
-              </CollapsibleCard>
-              )}
-            </div>
-          )}
-        </>)} />)}
+        {effTab==="cuentas" && (<ModuleBoundary module="cuentas" moduleLabel="Cuentas" onGoHome={() => goTab("inicio")} render={() => (
+          <Suspense fallback={CuentasViewFallback}><CuentasView ctx={moduleCtx} /></Suspense>
+        )} />)}
 
 
         {effTab==="presupuestos" && (<ModuleBoundary module="presupuestos" moduleLabel="Presupuestos" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Presupuestos</h2>
-              <p className="text-[13px] text-[var(--dim)]">Límites mensuales por categoría.</p>
-            </div>
-            {!budCreateOpen ? (
-            <button type="button" aria-expanded={budCreateOpen} aria-label="Crear un presupuesto nuevo" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setBudCreateOpen(true)}>
-              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-              <span className="font-semibold text-sm">Nuevo presupuesto</span>
-            </button>
-            ) : (
-            <>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">{budEditId!=null?"Editar presupuesto":"Nuevo presupuesto"}</h3>
-              <button type="button" aria-label="Cerrar el formulario de presupuesto" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>{setBudCreateOpen(false);setBudEditId(null);setBudAmount("");setBudSub("");setBudIncludePrior(false);setBudStartDate(todayISO());setBudBackfillOpen(false);}}>−</button>
-            </div>
-            <form className="grid md:grid-cols-5 gap-2 items-end" onSubmit={(e:FormEvent)=>{e.preventDefault();setBudPendingSql(false);if(budBackfill.length>0){setBudBackfillOpen(true);return;}saveBud.mutate({});}}>
-              <div><Label htmlFor="bud-cat">Categoría de gasto</Label><select id="bud-cat" aria-label="Categoría del presupuesto" required className={inputCls} disabled={budEditId!=null} value={budCat} onChange={e=>{setBudCat(e.target.value);setBudSub("");}}><option value="">Seleccione…</option>{data.categories.filter(c=>c.kind==="expense").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-              <div><Label htmlFor="bud-sub">Subcategoría</Label><select id="bud-sub" aria-label="Subcategoría del presupuesto" className={inputCls} value={budSub} onChange={e=>setBudSub(e.target.value)} disabled={!budCat||budEditId!=null}><option value="">Toda la categoría</option>{(data.categories.find(c=>c.id===Number(budCat))?.subcategories||[]).map(sb=><option key={sb} value={sb}>{sb}</option>)}</select></div>
-              <div><Label htmlFor="bud-month">Mes</Label><input id="bud-month" aria-label="Mes del presupuesto" type="month" required className={inputCls} disabled={budEditId!=null} value={budMonth} onChange={e=>setBudMonth(e.target.value)} /></div>
-              <div><Label htmlFor="bud-amount">Presupuestado ($)</Label><input id="bud-amount" aria-label="Monto presupuestado" type="number" min="0" required className={inputCls} value={budAmount} onChange={e=>setBudAmount(e.target.value)} /></div>
-              <div><Label htmlFor="bud-vis">Visibilidad</Label><select id="bud-vis" aria-label="Visibilidad del presupuesto" className={inputCls} value={budVis} onChange={e=>setBudVis(e.target.value as "private"|"shared")}><option value="shared">Compartido</option><option value="private">Privado</option></select></div>
-              <div className={budIncludePrior?"md:col-span-4":"md:col-span-2"}><Label htmlFor="bud-prior">Gastos ya capturados este mes</Label><select id="bud-prior" aria-label="Gastos ya capturados este mes" className={inputCls} value={budIncludePrior?"yes":"no"} onChange={e=>setBudIncludePrior(e.target.value==="yes")}><option value="no">No, empezar desde cero</option><option value="yes">Sí, incluirlos en el presupuesto</option></select></div>
-              {!budIncludePrior && <div className="md:col-span-2"><Label htmlFor="bud-start">Fecha de inicio</Label><input id="bud-start" aria-label="Fecha de inicio del presupuesto" type="date" className={inputCls} value={budStartDate} onChange={e=>setBudStartDate(e.target.value)} /></div>}
-              <button className={btnPrimary} disabled={saveBud.isPending}>{budEditId!=null?"Guardar cambios":"Crear presupuesto"}</button>{budEditId!=null && <button type="button" className={btnGhost} onClick={()=>{setBudCreateOpen(false);setBudEditId(null);setBudAmount("");setBudSub("");setBudIncludePrior(false);setBudStartDate(todayISO());setBudBackfillOpen(false);}}>Cancelar</button>}
-            </form>
-            {budBackfillOpen && budBackfill.length>0 && <div className="mt-3 border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2" aria-label="Revisión de los gastos ya registrados">
-              <p className="font-display font-bold text-sm">Gastos ya registrados en este presupuesto</p>
-              <p className="text-sm">Desde el {fmtDate(budStartDate)} se registraron estos gastos de {getCatName(Number(budCat))}{budSub ? ` · ${budSub}` : ""}. ¿Quieres agregarlos al presupuesto?</p>
-              <div className="divide-y divide-[var(--border)]">{budBackfill.map(m=>(<div key={m.id} className="py-2 flex justify-between gap-2"><span className="text-sm">{fmtDate(m.date)} · {m.concept}</span><span className="text-sm font-bold whitespace-nowrap">{money(m.amount)}</span></div>))}</div>
-              <p className="text-sm font-bold">Total: {money(budBackfill.reduce((s,m)=>s+m.amount,0))}</p>
-              <div className="flex gap-2">
-                <button type="button" aria-label="Sí, agregar los gastos registrados al presupuesto" className={btnPrimary+" flex-1"} disabled={saveBud.isPending} onClick={()=>{setBudBackfillOpen(false);saveBud.mutate({});}}>Sí, agregarlos</button>
-                <button type="button" aria-label="No, empezar el presupuesto limpio" className={btnGhost} disabled={saveBud.isPending} onClick={()=>{setBudBackfillOpen(false);saveBud.mutate({startDateOverride: todayISO()});}}>No, empezar limpio</button>
-              </div>
-            </div>}
-            <p className="text-[13px] leading-snug text-[var(--dim)]">{budSub ? `Solo cuentan los gastos de ${budSub}. ` : "Cuentan los gastos de toda la categoría. "}{budIncludePrior ? "Los gastos ya capturados este mes se descuentan del presupuesto." : budStartDate!==todayISO() ? `Nace como nuevo: solo cuentan los gastos capturados desde el ${fmtDate(budStartDate)}.` : "Nace como nuevo: los gastos ya capturados este mes no se descuentan; solo cuentan los gastos que registre desde ahora."}</p>
-            </>
-            )}
-            {budPendingSql && <p className="text-sm text-[var(--red)] mt-2">La subcategoría y la elección de gastos previos se guardarán cuando se ejecute el SQL pendiente (supabase/add-budget-subcategory.sql).</p>}
-            {budStartDatePendingSql && <p className="text-sm text-[var(--red)] mt-2">La fecha de inicio se guardará cuando se ejecute el SQL pendiente (supabase/add-budget-start-date.sql).</p>}
-            {(()=>{ const cur=monthNow(); const rows=data.categories.filter((c)=>c.kind==="expense").map((c)=>{ const total=monthTotalOf(c.id,cur) ?? 0; const a=avg3Of(c.id,cur); return { cat:c, total, avg:a.avg, monthsWithData:a.monthsWithData, suggested:Math.ceil(Math.max(total,a.avg)/100)*100, snoozed:snoozeMap.get(c.id) ?? null }; }).filter((r)=>r.total>=1 && !data.budgets.some((b)=>b.categoryId===r.cat.id && b.month===cur && b.subcategory==null)).sort((a,b)=>b.total-a.total); if(rows.length===0) return null; return (
-            <CollapsibleCard flat defaultOpen title={<h2 className="font-display font-bold text-lg">Categorías sin presupuesto este mes</h2>} above={<p className="text-sm text-[var(--dim)] mt-1">{rows.length} {rows.length===1?"categoría":"categorías"} con gasto y sin presupuesto · desde $1</p>} toggleLabel="categorías sin presupuesto">
-              {rows.map((r)=>(<div key={r.cat.id} className="py-3 border-b border-[var(--border)] last:border-0">
-                <p className="font-semibold">{r.cat.name}</p>
-                <p className="text-sm text-[var(--dim)]">Total del mes {money(r.total)} · {r.monthsWithData>0 ? `Promedio ${r.monthsWithData===3?"3 meses":`de ${r.monthsWithData} ${r.monthsWithData===1?"mes":"meses"}`}: ${money(r.avg)}` : "Aún no hay promedio de meses anteriores"} · Límite sugerido {money(r.suggested)}</p>
-                <div className="flex flex-wrap gap-2 mt-2">
-                  <button type="button" className={btnPrimary} onClick={()=>openBudgetForm(r.cat.id,cur,r.suggested)}>Crear presupuesto</button>
-                  <button type="button" className={btnGhost} onClick={()=>{ setSnoozeRowOpen((o)=>({...o,[r.cat.id]:!(o[r.cat.id] ?? false)})); setSnoozeRowAmt((a)=>({...a,[r.cat.id]:a[r.cat.id] ?? String(nextHundredAbove(r.total))})); }}>Avísame cuando llegue a…</button>
-                </div>
-                {r.snoozed!=null && !(snoozeRowOpen[r.cat.id] ?? false) && <p className="text-sm mt-2">Aviso guardado: le pregunto de nuevo cuando llegue a {money(r.snoozed)}. <button type="button" className="text-xs underline font-bold" onClick={()=>{ setSnoozeRowOpen((o)=>({...o,[r.cat.id]:true})); setSnoozeRowAmt((a)=>({...a,[r.cat.id]:String(r.snoozed)})); }}>Cambiar</button></p>}
-                {(snoozeRowOpen[r.cat.id] ?? false) && (<div className="mt-2 flex flex-wrap gap-2 items-end">
-                  <div><Label htmlFor={`snooze-row-${r.cat.id}`}>Avísame cuando llegue a ($)</Label><input id={`snooze-row-${r.cat.id}`} aria-label={`Avísame de nuevo de ${r.cat.name} cuando llegue a`} type="number" min="0" className={inputCls} value={snoozeRowAmt[r.cat.id] ?? ""} onChange={(e)=>setSnoozeRowAmt((a)=>({...a,[r.cat.id]:e.target.value}))} /></div>
-                  <button type="button" className={btnPrimary} disabled={snoozeMut.isPending} onClick={()=>{ const v=Number(snoozeRowAmt[r.cat.id])||0; if(v<=0) return; snoozeMut.mutate({categoryId:r.cat.id,month:cur,nextThreshold:v}); setSnoozeRowOpen((o)=>({...o,[r.cat.id]:false})); }}>Guardar aviso</button>
-                </div>)}
-                {snoozePendingSql && <p className="text-xs text-[var(--red)] mt-2">La posposición se guardará cuando se ejecute el SQL pendiente (supabase/add-budget-suggestion-snooze.sql).</p>}
-              </div>))}
-            </CollapsibleCard>); })()}
-            <div className="divide-y divide-[var(--border)]">
-              {data.budgets.map(b=>{ const bName=`${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`; const bMovs=data.movements.filter(m=>(m.type==="expense"||m.type==="debt_payment")&&!m.isReversed&&m.reversalOfId==null&&applicableBudget(data,{type:m.type as "expense"|"debt_payment",amount:m.amount,categoryId:m.categoryId,concept:m.concept,date:m.date,subcategory:m.subcategory??null,budgetId:m.budgetId??null})?.id===b.id); const bHasGeneral=b.subcategory!=null&&data.budgets.some(x=>x.categoryId===b.categoryId&&x.month===b.month&&x.subcategory==null); const bOthers=data.budgets.filter(x=>x.id!==b.id&&x.categoryId===b.categoryId&&x.month===b.month); return <div key={b.id} className="py-3"><div className="flex justify-between"><b className="font-display">{getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""}</b><span className="text-xs bg-[var(--surface2)] rounded-full px-2 py-1">{b.month} · {b.visibility==="shared"?"Compartido":"Privado"}</span></div><p className="text-sm mt-2">Presupuestado <span className="whitespace-nowrap">{money(b.amount)}</span> · Gastado <span className="whitespace-nowrap">{money(b.spent)}</span> · {b.remaining<0?<b className="text-[var(--red)] whitespace-nowrap">Sobrepasado por {money(-b.remaining)}</b>:<b className="whitespace-nowrap">Restan {money(b.remaining)}</b>}</p><div className="h-2 bg-[var(--surface2)] rounded-full mt-2 overflow-hidden"><div className={`h-full ${b.pct>=100?"bg-[var(--red)]":b.pct>=80?"bg-[var(--gold)]":"bg-[var(--green)]"}`} style={{width:`${Math.min(100,b.pct)}%`}} /></div>{b.remaining<0?<p className="text-xs mt-1 font-bold text-[var(--red)]">Presupuesto excedido · {b.pct}% usado</p>:<p className="text-xs text-[var(--dim)] mt-1">{b.pct}% usado</p>}{!b.includePriorExpenses && <p className="text-xs text-[var(--dim)] mt-1">{b.startDate ? `Cuenta solo los gastos desde el ${fmtDate(b.startDate)}.` : "Cuenta solo los gastos desde su creación."}</p>}{deleteBudgetPreviewId===b.id ? (<div className="mt-3 border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2" aria-label={`Revisión de la eliminación del presupuesto de ${bName}`}><p className="font-display font-bold text-sm">Revise antes de eliminar</p><div className="divide-y divide-[var(--border)]">{[{label:"Presupuesto",val:bName,changed:false},{label:"Presupuestado",val:money(b.amount),changed:false},{label:"Gastado",val:money(b.spent),changed:false},{label:"Restan",val:b.remaining<0?`Sobrepasado por ${money(-b.remaining)}`:money(b.remaining),changed:true}].map(r=>(<div key={r.label} className="py-2 flex justify-between gap-2"><span className="text-sm text-[var(--dim)]">{r.label}</span><span className={`text-sm font-bold text-right ${r.changed?(b.remaining<0?"text-[var(--red)]":"text-[var(--accent)]"):""}`}>{r.val}</span></div>))}</div><p className="text-sm font-semibold">Qué les pasa a sus gastos:</p><p className="text-sm">No se borran.</p>{bMovs.length>0 ? (<p className="text-sm">{bHasGeneral?`Sus ${bMovs.length} ${bMovs.length===1?"gasto":"gastos"} (${money(b.spent)}) vuelven a contar en el presupuesto general de ${getCatName(b.categoryId)}, si lo hay.`:`Sus ${bMovs.length} ${bMovs.length===1?"gasto":"gastos"} (${money(b.spent)}) quedan sin presupuesto.`}</p>) : (<p className="text-sm">Este presupuesto no tiene gastos contados este mes.</p>)}{bOthers.length===0 ? (<p className="text-sm">La categoría quedará sin presupuesto este mes. Le podrá volver a salir el aviso para crear uno.</p>) : b.subcategory!=null ? (<p className="text-sm">La categoría seguirá con su presupuesto general de {getCatName(b.categoryId)}.</p>) : (<p className="text-sm">La categoría seguirá con su presupuesto de {bOthers[0]?.subcategory?`${getCatName(b.categoryId)} · ${bOthers[0].subcategory}`:getCatName(b.categoryId)}.</p>)}<div className="flex gap-2"><button type="button" aria-label={`Confirmar la eliminación del presupuesto de ${bName}`} className={btnDanger+" flex-1"} disabled={delBud.isPending} onClick={()=>delBud.mutate(b.id)}>{delBud.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label={`Cancelar la eliminación del presupuesto de ${bName}`} className={btnGhost} onClick={()=>setDeleteBudgetPreviewId(null)}>Cancelar</button></div></div>) : (<div className="flex gap-4 mt-1"><button type="button" aria-label={`Editar presupuesto de ${bName}`} className="text-xs underline" onClick={()=>openBudgetEdit(b)}>Editar</button><button type="button" aria-label={`Eliminar presupuesto de ${bName}`} className="text-xs underline text-[var(--red)]" onClick={()=>setDeleteBudgetPreviewId(b.id)}>Eliminar</button></div>)}</div>;})}
-              {data.budgets.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin presupuestos</p><p className="text-sm text-[var(--dim)] mt-1">Uno por categoría o subcategoría y mes.</p><button type="button" aria-label="+ Agregar presupuesto" className={btnPrimary+" mt-3"} onClick={()=>{setBudCreateOpen(true); window.setTimeout(()=>focusField("bud-amount"),60);}}>+ Agregar presupuesto</button></div>}
-            </div>
-          </section>
+          <Suspense fallback={PresupuestosViewFallback}><PresupuestosView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="fondos" && (<ModuleBoundary module="fondos" moduleLabel="Fondos" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Fondos</h2>
-              <p className="text-[13px] text-[var(--dim)]">Apartados en sus cuentas.</p>
-            </div>
-            {!fundCreateOpen ? (
-            <button type="button" aria-expanded={fundCreateOpen} aria-label="Crear un fondo nuevo" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setFundCreateOpen(true)}>
-              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-              <span className="font-semibold text-sm">Nuevo fondo</span>
-            </button>
-            ) : (
-            <>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">Nuevo fondo</h3>
-              <button type="button" aria-label="Cerrar el formulario de nuevo fondo" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setFundCreateOpen(false)}>−</button>
-            </div>
-            <form className="mt-2 flex flex-wrap gap-2 items-end" onSubmit={(e:FormEvent)=>{e.preventDefault(); const t=fundTarget?Number(fundTarget):null; if(t!==null && !(t>0)){ setFundCreateError("Coloque un importe mayor a 0 para poder guardar."); return; } const de=fundTargetDateError(fundDate); if(de){ setFundCreateError(de); return; } setFundCreateError(""); saveFund.mutate();}}>
-              <div className="flex-1 min-w-[180px]"><Label htmlFor="fund-name">Nombre del fondo</Label><input id="fund-name" aria-label="Nombre del fondo" required className={inputCls} value={fundName} onChange={e=>setFundName(e.target.value)} placeholder="Ej. Fondo de emergencia" /></div>
-              <div><Label htmlFor="fund-target">Meta ($, opcional)</Label><input id="fund-target" aria-label="Meta del fondo" type="number" min="0" className={inputCls} value={fundTarget} onChange={e=>{setFundTarget(e.target.value);setFundCreateError("");}} /></div>
-              <div><Label htmlFor="fund-date">Fecha límite (opcional)</Label><input id="fund-date" aria-label="Fecha límite del fondo" type="date" min={minFundTargetDate()} className={inputCls} value={fundDate} onChange={e=>{setFundDate(e.target.value);setFundCreateError("");}} /></div>
-              <div><Label htmlFor="fund-importance">Importancia (1 a 5)</Label><select id="fund-importance" aria-label="Importancia del fondo, de 1 a 5" className={inputCls} value={fundImportance} onChange={e=>setFundImportance(e.target.value)}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} — {importanceLabel(n)}</option>)}</select></div>
-              <button className={btnPrimary}>Crear fondo</button>
-            </form>
-            {fundDatePendingSql && <p className="text-sm text-[var(--red)] mt-2">La fecha límite se guardará cuando se ejecute el SQL pendiente (supabase/add-funds-target-date.sql).</p>}
-            {fundImpPendingSql && <p className="text-sm text-[var(--red)] mt-2">La importancia se guardará cuando se ejecute el SQL pendiente (supabase/add-funds-importance.sql).</p>}
-            {fundCreateError && <p className="text-sm text-[var(--red)] mt-2">{fundCreateError}</p>}
-            {saveFund.error && <p className="text-sm text-[var(--red)] mt-2">{String(saveFund.error)}</p>}
-            </>
-            )}
-            <div><Help>El dinero sigue en su cuenta; no cuenta como disponible.</Help></div>
-            <div className="grid sm:grid-cols-2 gap-4 md:gap-6">
-              {data.funds.map(f=>{ const mode=fundMode[f.id]??"contribution"; const accErr=fundAccError[f.id]||""; return <CollapsibleCard key={f.id} flat title={<h2 className="font-display font-bold text-lg">{f.name}</h2>} above={<><p className="font-display text-xl font-extrabold mt-1 whitespace-nowrap">{money2(f.balance)}</p>{f.targetAmount && <p className="text-xs text-[var(--dim)]">Meta {money(f.targetAmount)} · {Math.min(100,Math.round(f.balance/f.targetAmount*100))}%</p>}{f.targetDate && <p className="text-xs text-[var(--dim)] mt-1">Meta {fmtDate(f.targetDate)}{(()=>{const need=fundNeedPerMonth(f); return need!==null && need>0 ? ` · faltan ${money(need)}/mes` : "";})()}</p>}</>} open={fundCardOpen[f.id] ?? false} onToggle={()=>{ const wasOpen=fundCardOpen[f.id] ?? false; setFundCardOpen((o)=>({...o,[f.id]:!wasOpen})); if(wasOpen && impEditFundId===f.id) setImpEditFundId(null); }} toggleLabel={`fondo ${f.name}`}><p className="text-sm mt-2"><span className="font-semibold">★ {f.importance ?? 3} de 5</span><button type="button" aria-label={`Cambiar la importancia de ${f.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditFundId(impEditFundId===f.id?null:f.id); setImpEditFundValue(String(f.importance ?? 3));}}>Cambiar</button><button type="button" aria-label={`Editar el fondo ${f.name}`} className="text-xs underline font-bold ml-2" onClick={()=>{setFundEditId(fundEditId===f.id?null:f.id); setFundEditTarget(f.targetAmount!=null?String(f.targetAmount):""); setFundEditDate(f.targetDate ?? ""); setFundEditDatePendingSql(false); setFundEditError("");}}>Editar</button><button type="button" aria-label={`Ver el detalle del fondo ${f.name}`} className="text-xs underline font-bold ml-2" onClick={()=>setFundDetailId(f.id)}>Ver el detalle</button></p>{impEditFundId===f.id && renderFundImpEditor(f)}{fundEditId===f.id && (<form className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); const t=fundEditTarget?Number(fundEditTarget):null; if(t!==null && !(t>0)){ setFundEditError("Coloque un importe mayor a 0 para poder guardar."); return; } const de=fundTargetDateError(fundEditDate); if(de){ setFundEditError(de); return; } setFundEditError(""); updateFund.mutate({id:f.id,targetAmount:t,targetDate:fundEditDate});}}><div><Label htmlFor={`fund-edit-target-${f.id}`}>Meta ($, opcional)</Label><input id={`fund-edit-target-${f.id}`} aria-label={`Meta del fondo ${f.name}`} type="number" min="0" step="0.01" className={inputCls} value={fundEditTarget} onChange={e=>{setFundEditTarget(e.target.value);setFundEditError("");}} /></div><div><Label htmlFor={`fund-edit-date-${f.id}`}>Fecha límite (opcional)</Label><input id={`fund-edit-date-${f.id}`} aria-label={`Fecha límite del fondo ${f.name}`} type="date" min={minFundTargetDate()} className={inputCls} value={fundEditDate} onChange={e=>{setFundEditDate(e.target.value);setFundEditError("");}} /></div>{fundEditDatePendingSql && <p className="text-xs text-[var(--red)]">La fecha límite se guardará cuando se ejecute el SQL pendiente (supabase/add-funds-target-date.sql).</p>}{fundEditError && <p className="text-xs text-[var(--red)]">{fundEditError}</p>}{updateFund.error && <p className="text-xs text-[var(--red)]">{String(updateFund.error)}</p>}<div className="flex gap-2"><button type="submit" aria-label={`Guardar los cambios del fondo ${f.name}`} className={btnPrimary} disabled={updateFund.isPending}>{updateFund.isPending?"Guardando…":"Guardar"}</button><button type="button" aria-label="Cancelar la edición del fondo" className={btnGhost} onClick={()=>setFundEditId(null)}>Cancelar</button></div></form>)}{renderFundPlan(f, (amt, accId) => { setFundMode({ ...fundMode, [f.id]: "contribution" }); setFundAmt({ ...fundAmt, [f.id]: String(amt) }); setFundAcc({ ...fundAcc, [f.id]: accId != null ? String(accId) : "" }); setFundAccError((a) => ({ ...a, [f.id]: "" })); })}<div className="flex gap-2 mt-3"><button type="button" aria-label={`Aportar a ${f.name}`} aria-pressed={mode==="contribution"} className={mode==="contribution"?btnPrimary:btnGhost} onClick={()=>{setFundMode({...fundMode,[f.id]:"contribution"});setFundAccError(a=>({...a,[f.id]:""}));}}>Aportar</button><button type="button" aria-label={`Retirar de ${f.name}`} aria-pressed={mode==="withdrawal"} className={mode==="withdrawal"?btnPrimary:btnGhost} onClick={()=>{setFundMode({...fundMode,[f.id]:"withdrawal"});setFundAccError(a=>({...a,[f.id]:""}));}}>Retirar</button></div><div className="mt-2"><Label htmlFor={`fund-amt-${f.id}`}>Importe ($)</Label><input id={`fund-amt-${f.id}`} aria-label={`Monto para ${f.name}`} type="number" min="0" placeholder="$ Monto" className={inputCls} value={fundAmt[f.id]||""} onChange={e=>{setFundAmt({...fundAmt,[f.id]:e.target.value});setFundMoveWarn(w=>({...w,[f.id]:""}));}} /></div><div className="mt-2"><Label htmlFor={`fund-acc-${f.id}`}>{mode==="withdrawal"?"¿A qué cuenta vuelve?":"¿De dónde se descuenta?"}</Label><select id={`fund-acc-${f.id}`} aria-label={mode==="withdrawal"?`Cuenta a la que vuelve el dinero de ${f.name}`:`Cuenta de donde se descuenta el aporte a ${f.name}`} className={inputCls} value={fundAcc[f.id]||""} onChange={e=>{setFundAcc({...fundAcc,[f.id]:e.target.value});setFundAccError(a=>({...a,[f.id]:""}));setFundMoveWarn(w=>({...w,[f.id]:""}));}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{(()=>{ const pv = mode==="contribution" ? contributionFxPreview(fundAmt[f.id]||"", fundAcc[f.id]||"") : null; return pv ? <p className="text-xs text-[var(--dim)] mt-1">{pv}</p> : null; })()}{(()=>{ const w = mode==="contribution" ? fundTargetWarning(f, Number(fundAmt[f.id])||0) : ""; return w ? <p className="text-xs text-[var(--gold-text)] mt-1">{w}</p> : null; })()}{accErr && <p className="text-sm text-[var(--red)] mt-1">{accErr}</p>}{fundMove.error && <p className="text-sm text-[var(--red)] mt-1">{String(fundMove.error)}</p>}{fundMoveWarn[f.id] && <p className="text-sm text-[var(--gold-text)] mt-1">{fundMoveWarn[f.id]}</p>}<div className="mt-3"><button aria-label={`Guardar movimiento de ${f.name}`} className={btnPrimary} disabled={fundMove.isPending} onClick={()=>{ const amt=Number(fundAmt[f.id])||0; if(amt<=0) return; const notice=mode==="withdrawal"?requiredGoalReturnAccountNotice(fundAcc[f.id]):requiredGoalAccountNotice(fundAcc[f.id]); if(notice){ setFundAccError(a=>({...a,[f.id]:notice})); return; } const acc=data.accounts.find(a=>a.id===Number(fundAcc[f.id])); if(mode==="contribution" && acc && amt > fundAccountBalance(acc)){ setFundAccError(a=>({...a,[f.id]:"La cuenta no tiene saldo suficiente para este aporte."})); return; } if(mode==="withdrawal" && amt > f.balance){ setFundAccError(a=>({...a,[f.id]:"No puede retirar más del saldo del fondo."})); return; } if(mode==="withdrawal"){ setFundWithdrawPreviewId(f.id); } else { fundMove.mutate({fundId:f.id,type:mode,amount:amt,accountId:Number(fundAcc[f.id])}); } }}>{fundMove.isPending?"Guardando…":"Guardar"}</button></div>{fundWithdrawPreviewId===f.id && (<div className="mt-3 border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2" aria-label={`Revisión del retiro de ${f.name}`}><p className="font-display font-bold text-sm">Revise antes de retirar</p><div className="divide-y divide-[var(--border)]">{[{label:"Fondo",val:f.name,changed:false},{label:"Importe a retirar",val:money2(Number(fundAmt[f.id])||0),changed:false},{label:"Vuelve a la cuenta",val:data.accounts.find(a=>a.id===Number(fundAcc[f.id]))?.name ?? "—",changed:false},{label:"Saldo del fondo",val:`${money2(f.balance)} → ${money2(f.balance-(Number(fundAmt[f.id])||0))}`,changed:true}].map(r=>(<div key={r.label} className="py-2 flex justify-between gap-2"><span className="text-sm text-[var(--dim)]">{r.label}</span><span className={`text-sm font-bold text-right ${r.changed?"text-[var(--accent)]":""}`}>{r.val}</span></div>))}</div>{(f.balance-(Number(fundAmt[f.id])||0))<0 && <p className="text-sm text-[var(--red)]">El retiro deja el fondo en negativo.</p>}<div className="flex gap-2"><button type="button" aria-label={`Confirmar el retiro de ${f.name}`} className={btnPrimary+" flex-1"} disabled={fundMove.isPending || (Number(fundAmt[f.id])||0) > f.balance} onClick={()=>{ fundMove.mutate({fundId:f.id,type:"withdrawal",amount:Number(fundAmt[f.id])||0,accountId:Number(fundAcc[f.id])}); }}>{fundMove.isPending?"Guardando…":"Retirar"}</button><button type="button" aria-label={`Corregir el retiro de ${f.name}`} className={btnGhost} onClick={()=>setFundWithdrawPreviewId(null)}>Corregir</button></div></div>)}<button aria-label={`Eliminar fondo ${f.name}`} className="text-xs underline text-[var(--red)] mt-2" onClick={()=>setConfirmDelFundId(confirmDelFundId===f.id?null:f.id)}>Eliminar fondo</button>{confirmDelFundId===f.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este fondo?</p><p className="text-xs text-[var(--dim)] mt-1">«{f.name}» por <b className="whitespace-nowrap">{money2(f.balance)}</b>. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la eliminación del fondo ${f.name}`} className={btnPrimary} disabled={delFund.isPending} onClick={()=>delFund.mutate(f.id)}>{delFund.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label="Cancelar la eliminación del fondo" className={btnGhost} onClick={()=>setConfirmDelFundId(null)}>Cancelar</button></div></div>}</CollapsibleCard>; })}
-              {data.funds.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin fondos</p><p className="text-sm text-[var(--dim)] mt-1">Cree el fondo de emergencia.</p></div>}
-            </div>
-          </section>
+          <Suspense fallback={FondosViewFallback}><FondosView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="aportaciones" && (<ModuleBoundary module="aportaciones" moduleLabel="Aportaciones" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Aportaciones</h2>
-              <p className="text-[13px] text-[var(--dim)]">Reparto del gasto compartido.</p>
-            </div>
-            {s.contributions.length===0 ? (
-            <div>
-              <h2 className="font-display font-bold text-lg">Reparto del gasto — {s.currentMonth}</h2>
-              <p className="text-sm text-[var(--dim)] mt-1">Base del reparto: <b className="whitespace-nowrap text-[var(--text)]">{money2(s.sharedExpenseMonth)}</b> · Regla: {hh.contributionRule==="equal"?"Partes iguales":"Proporcional al ingreso"}</p>
-              <p className="text-sm text-[var(--dim)] mt-3">{s.contributionsNote}</p>
-              <Empty title="Sin adultos para repartir" body="Agregue adultos en Perfiles." />
-              <Help><b>Capacidad</b> = ingreso − compromisos.</Help>
-            </div>
-            ) : (
-            <CollapsibleCard
-              flat
-              title={<h2 className="font-display font-bold text-lg">Reparto del gasto — {s.currentMonth}</h2>}
-              above={<>
-              <p className="text-sm text-[var(--dim)] mt-1">Base del reparto: <b className="whitespace-nowrap text-[var(--text)]">{money2(s.sharedExpenseMonth)}</b> · Regla: {hh.contributionRule==="equal"?"Partes iguales":"Proporcional al ingreso"}</p>
-              <p className="text-sm text-[var(--dim)] mt-3">{s.contributionsNote}</p>
-              <p className="text-sm mt-1">Total a repartir: <b className="whitespace-nowrap">{money2(sumContributions(s.contributions).total)}</b> · {s.contributions.length} {s.contributions.length===1?"persona":"personas"}</p>
-              </>}
-              below={<Help><b>Capacidad</b> = ingreso − compromisos.</Help>}
-            >
-              <div className="divide-y divide-[var(--border)] mt-3">
-                {s.contributions.map(c=><div key={c.profileId} className="py-2 flex justify-between gap-2"><div><p className="font-semibold">{c.name}</p><p className="text-xs text-[var(--dim)]">Ingreso {money(c.income)} · Capacidad {money(c.capacity)}{hh.contributionRule==="proportional"?` · ${c.pctShare}% del ingreso conjunto`:""}</p>{c.shouldPay>c.capacity && c.capacity>=0 && <p className="text-xs text-[var(--red)]">Supera su capacidad de pago.</p>}</div><p className="font-display font-extrabold text-base whitespace-nowrap shrink-0">{money2(c.shouldPay)}</p></div>)}
-              </div>
-            </CollapsibleCard>
-            )}
-          </section>
+          <Suspense fallback={AportacionesViewFallback}><AportacionesView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="metas" && (<ModuleBoundary module="metas" moduleLabel="Metas" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Metas</h2>
-              <p className="text-[13px] text-[var(--dim)]">Ahorro con fecha.</p>
-            </div>
-            {data.goals.length>0 && <p className="text-sm text-[var(--dim)]">{data.goals.length} {data.goals.length===1?"meta":"metas"} · {money(data.goals.reduce((s,g)=>s+g.savedAmount,0))} ahorrado de {money(data.goals.reduce((s,g)=>s+g.targetAmount,0))}</p>}
-            {!goalCreateOpen ? (
-            <button type="button" aria-expanded={goalCreateOpen} aria-label="Crear una meta nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setGoalCreateOpen(true)}>
-              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-              <span className="font-semibold text-sm">Nueva meta</span>
-            </button>
-            ) : (
-            <>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">Nueva meta</h3>
-              <button type="button" aria-label="Cerrar el formulario de nueva meta" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setGoalCreateOpen(false)}>−</button>
-            </div>
-            <form className="space-y-3" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!goalName||!(Number(goalTarget)>0)) return; const months=Number(goalMonths); if(!months||months<1||months>120){ setGoalFormError("Escriba el plazo en meses (1 a 120)."); return; } const due=Number(goalDueDay); if(goalDueDay && (due<1||due>28)){ setGoalFormError("El día del mes debe ser entre 1 y 28."); return; } const saved=Number(goalSaved)||0; if(saved>0){ const notice=requiredInitialAccountNotice(goalInitialAcc); if(notice){ setGoalFormError(notice); return; } } setGoalFormError(""); saveGoalWithPlan.mutate();}}>
-              <div className="grid md:grid-cols-4 gap-2 items-end">
-              <div><Label htmlFor="goal-name">Nombre de la meta</Label><input id="goal-name" aria-label="Nombre de la meta" required className={inputCls} value={goalName} onChange={e=>setGoalName(e.target.value)} placeholder="Ej. Vacaciones" /></div>
-              <div><Label htmlFor="goal-target">Monto objetivo ($)</Label><input id="goal-target" aria-label="Monto objetivo de la meta" type="number" min="1" required className={inputCls} value={goalTarget} onChange={e=>setGoalTarget(e.target.value)} /></div>
-              <div><Label htmlFor="goal-saved">Ya ahorrado ($)</Label><input id="goal-saved" aria-label="Ya ahorrado en la meta" type="number" min="0" className={inputCls} value={goalSaved} onChange={e=>{setGoalSaved(e.target.value);setGoalFormError("");}} /></div>
-              <div><Label htmlFor="goal-date">Fecha objetivo</Label><input id="goal-date" aria-label="Fecha objetivo de la meta" type="date" className={inputCls} value={goalDate} onChange={e=>setGoalDate(e.target.value)} /></div>
-              </div>
-              <div><Label htmlFor="goal-importance">Importancia (1 a 5)</Label><select id="goal-importance" aria-label="Importancia de la meta, de 1 a 5" className={inputCls} value={goalImportance} onChange={e=>setGoalImportance(e.target.value)}>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} — {importanceLabel(n)}</option>)}</select><p className="text-xs text-[var(--dim)] mt-1">Con 5, la meta se fija arriba de Inicio.</p></div>
-              <div className="rounded-2xl bg-[var(--surface2)] p-3 space-y-2">
-                <p className="font-display font-bold text-sm">Plan de ahorro</p>
-                <p className="text-xs text-[var(--dim)]">Toda meta nace con su plan: el dinero se aparta en un fondo separado y usted recibe avisos de cada aportación.</p>
-                <div className="grid md:grid-cols-3 gap-2 items-end">
-                  <div><Label htmlFor="goal-monthly">Aporte mensual ($)</Label><input id="goal-monthly" aria-label="Aporte mensual del plan" type="number" min="1" className={inputCls} value={goalMonthly} onChange={e=>setGoalMonthly(e.target.value)} placeholder="Se calcula del plazo" /></div>
-                  <div><Label htmlFor="goal-months">Plazo (meses)</Label><input id="goal-months" aria-label="Plazo del plan en meses" type="number" min="1" max="120" required className={inputCls} value={goalMonths} onChange={e=>setGoalMonths(e.target.value)} placeholder="Ej. 12" /></div>
-                  <div><Label htmlFor="goal-dueday">Día del mes</Label><input id="goal-dueday" aria-label="Día del mes del aporte" type="number" min="1" max="28" className={inputCls} value={goalDueDay} onChange={e=>setGoalDueDay(e.target.value)} placeholder={`Día ${data.household!.cutoffDay}`} /></div>
-                </div>
-                {(Number(goalSaved)||0)>0 && <div><Label htmlFor="goal-initial-acc">¿De qué cuenta es ese dinero?</Label><select id="goal-initial-acc" aria-label="Cuenta de donde es el dinero ya ahorrado" className={inputCls} value={goalInitialAcc} onChange={e=>{setGoalInitialAcc(e.target.value);setGoalFormError("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>}
-              </div>
-              {goalFormError && <p className="text-sm text-[var(--red)]">{goalFormError}</p>}
-              <button className={btnPrimary} disabled={saveGoalWithPlan.isPending}>{saveGoalWithPlan.isPending?"Guardando…":"Crear meta con plan"}</button>
-            </form>
-            </>
-            )}
-            <button type="button" className={btnPrimary+" w-full mb-4"} onClick={()=>setPlanWizardOpen(true)}>Arma su plan financiero</button>
-            {analyzePlan.isPending && <p className="text-sm text-[var(--dim)] mt-3">Calculando el plan…</p>}
-            {planError && <p className="text-sm text-[var(--red)] mt-3">{planError}</p>}
-            {planResult && planGoalId!==null && (()=>{ const g=data.goals.find(x=>x.id===planGoalId); if(!g) return null; const r=planResult; return (
-            <CollapsibleCard flat className="mt-3" defaultOpen title={<h2 className="font-display font-bold text-lg">Plan de ahorro · {g.name}</h2>}>
-              <p className="text-sm mt-1">Aporte mensual: <b className="whitespace-nowrap">{money(r.monthlyAmount)}</b> durante <b>{r.months} meses</b> · día {r.dueDay} de cada mes.</p>
-              <p className="text-sm text-[var(--dim)] mt-1">Ingreso mensual {money(r.income)} · Compromisos fijos {money(r.fixedCommitments)} · Gasto promedio {money(r.avgMonthlyExpense)} · Sobrante {money(r.surplus)}.</p>
-              {r.feasible
-                ? <p className="text-sm mt-2 text-[var(--green)] font-semibold">Sí le alcanza. Después del aporte sobran {money(r.surplus - r.monthlyAmount)} al mes.</p>
-                : <><p className="text-sm mt-2 text-[var(--red)] font-semibold">No alcanza con {money(r.monthlyAmount)} al mes. Faltan {money(r.monthlyAmount - r.surplus)} al mes.</p>
-                  {r.cutSuggestions.length>0 && <div className="mt-2"><p className="text-sm font-semibold">De dónde puede salir:</p>{r.cutSuggestions.map(c=><p key={c.categoryId??c.name} className="text-sm text-[var(--dim)]">· {c.name}: gasta {money(c.avgMonthly)} al mes. Recortar {money(c.suggestedCut)}.</p>)}</div>}
-                  {r.extendedMonths>0 && <p className="text-sm mt-2">O alargue el plazo a {r.extendedMonths} meses, con {money(r.extendedMonthly)} al mes.</p>}</>}
-              <div className="flex flex-wrap gap-2 items-end mt-3">
-                <div><Label htmlFor="plan-months">Plazo (meses)</Label><input id="plan-months" aria-label="Plazo del plan en meses" type="number" min="1" max="120" className={inputCls} value={planMonths} onChange={e=>setPlanMonths(e.target.value)} /></div>
-                {g.savedAmount>0 && <div><Label htmlFor="plan-initial-acc">¿De qué cuenta es ese dinero?</Label><select id="plan-initial-acc" aria-label="Cuenta de donde es el dinero ya ahorrado" className={inputCls} value={planInitialAcc} onChange={e=>{setPlanInitialAcc(e.target.value);setPlanInitialAccError("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>}
-                <button type="button" className={btnGhost} onClick={()=>analyzePlan.mutate({goalId:g.id,months:Number(planMonths)||undefined})}>Recalcular</button>
-                <button type="button" className={btnPrimary} onClick={()=>{ if(g.savedAmount>0){ const notice=requiredInitialAccountNotice(planInitialAcc); if(notice){ setPlanInitialAccError(notice); return; } } acceptPlan.mutate({goalId:g.id,monthlyAmount:r.monthlyAmount,months:r.months,dueDay:r.dueDay,initialAccountId:planInitialAcc?Number(planInitialAcc):null}); }}>Aceptar plan</button>
-                {r.extendedMonths>0 && <button type="button" className={btnPrimary} onClick={()=>{ if(g.savedAmount>0){ const notice=requiredInitialAccountNotice(planInitialAcc); if(notice){ setPlanInitialAccError(notice); return; } } acceptPlan.mutate({goalId:g.id,monthlyAmount:r.extendedMonthly,months:r.extendedMonths,dueDay:r.dueDay,initialAccountId:planInitialAcc?Number(planInitialAcc):null}); }}>Aceptar con {r.extendedMonths} meses</button>}
-                <button type="button" className={btnGhost} onClick={()=>{setPlanResult(null);setPlanGoalId(null);setPlanError("");setPlanInitialAcc("");setPlanInitialAccError("");}}>Cerrar</button>
-              </div>
-              {planInitialAccError && <p className="text-sm text-[var(--red)] mt-2">{planInitialAccError}</p>}
-              <p className="text-xs text-[var(--dim)] mt-2">Al aceptar, el dinero se aparta en un fondo separado de la meta y usted recibe avisos de cada aportación.</p>
-            </CollapsibleCard>); })()}
-            {adjError && <p className="text-sm text-[var(--red)] mt-3">{adjError}</p>}
-            {adjAnalysis && adjGoalId!==null && (()=>{ const g=data.goals.find(x=>x.id===adjGoalId); if(!g) return null; const a=adjAnalysis; return (
-            <CollapsibleCard flat className="mt-3" defaultOpen title={<h2 className="font-display font-bold text-lg">Ajuste de gastos · {g.name} · {fmtMonth(a.month)}</h2>}>
-              {(()=>{ const plan=data.goalPlans.find(p=>p.goalId===g.id); if(!plan) return null; const short=planMonthShortfall(plan,data.fundMovements,s.currentMonth); return <p className="text-sm mt-1">El plan pide <b className="whitespace-nowrap">{money(plan.monthlyAmount)}</b>/mes y este mes lleva <b className="whitespace-nowrap">{money(plan.contributedThisMonth)}</b> aportado. Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(short)}</b></p>; })()}
-              {a.noBudget.length>0 && <><p className="text-sm mt-2 font-semibold">Sin presupuesto este mes:</p>{a.noBudget.map(nb=>(<div key={nb.categoryId} className="mt-1"><p className="text-sm text-[var(--dim)]">· {nb.name}: {money(nb.spent)} este mes · promedio {money(nb.avg3)}.</p>{nb.avg3>0 && nb.spent>nb.avg3 ? <p className="text-sm mt-1 font-semibold text-[var(--gold-text)]">Recomendación: bajarlo a {money(nb.avg3)} libera {money(nb.spent-nb.avg3)} para la meta. Límite sugerido para monitorearlo: {money(nb.suggested)}.</p> : <p className="text-sm mt-1 text-[var(--dim)]">Límite sugerido para monitorearlo: {money(nb.suggested)}.</p>}<button type="button" className={btnPrimary+" mt-1"} onClick={()=>openBudgetForm(nb.categoryId,a.month,nb.suggested)}>Crear presupuesto para {nb.name}</button></div>))}</>}
-              {a.totalOver>0 ? <>
-                <p className="text-sm mt-1"><b>{a.overruns[0]?.name}</b> se pasó <b className="whitespace-nowrap text-[var(--red)]">{money(a.totalOver)}</b> de su presupuesto.</p>
-                <p className="text-sm mt-2 font-semibold">De dónde se recorta:</p>
-                {a.cuts.map(c=><div key={c.budgetId} className="flex items-center gap-2 mt-1"><p className="text-sm flex-1">· {c.name}: margen {money(c.slack)}.</p><input aria-label={`Recortar de ${c.name}`} type="number" min="0" max={c.slack} className={inputCls+" w-28"} value={adjCuts[c.budgetId]??String(c.cut)} onChange={e=>setAdjCuts({...adjCuts,[c.budgetId]:e.target.value})} /><span className="text-xs text-[var(--dim)]">queda en {money(Math.max(0, c.newBudget + c.cut - (Number(adjCuts[c.budgetId]??c.cut)||0)))}</span></div>)}
-                {a.uncovered>0 && <p className="text-sm mt-1 text-[var(--red)]">Faltan {money(a.uncovered)} aun con los recortes.</p>}
-                <p className="text-sm mt-1">{a.extendedMonths>0 ? `Su aportación cambia a ${money(a.newMonthlyAmount)} al mes y el plazo se alarga a ${a.extendedMonths} meses.` : a.monthlyDelta>0 ? `Su aportación sube a ${money(a.newMonthlyAmount)} al mes.` : "Su aportación a la meta no cambia."}</p>
-                <p className="text-sm mt-1">{a.coversAll ? "Con este ajuste, sus gastos fijos, sus presupuestos y su aportación quedan cubiertos." : "Aun con este ajuste no alcanza para cubrir todo: se propone alargar el plazo de la meta."}</p>
-              </> : <p className="text-sm mt-1 text-[var(--green)] font-semibold">Este mes ninguna categoría se pasó de su presupuesto.</p>}
-              {a.totalSurplus>0 && <><p className="text-sm mt-2 font-semibold">Sobrante del mes:</p>{a.surplus.map(s=><p key={s.budgetId} className="text-sm text-[var(--dim)]">· {s.name}: sobran {money(s.slack)}.</p>)}<p className="text-sm mt-1">Puede mover {money(a.totalSurplus)} al fondo de la meta.</p></>}
-              <div className="flex flex-wrap gap-2 mt-3">
-                {a.totalOver>0 && <button type="button" className={btnPrimary} onClick={()=>proposeAdj.mutate({goalId:g.id,kind:"recorte",cuts:a.cuts.map(c=>({budgetId:c.budgetId,amount:Number(adjCuts[c.budgetId]??c.cut)||0}))})}>Proponer ajuste</button>}
-                {a.totalSurplus>0 && <button type="button" className={btnPrimary} onClick={()=>proposeAdj.mutate({goalId:g.id,kind:"sobrante",cuts:a.surplus.map(s=>({budgetId:s.budgetId,amount:s.slack}))})}>Proponer mover sobrante</button>}
-                <button type="button" className={btnGhost} onClick={()=>{setAdjAnalysis(null);setAdjGoalId(null);setAdjError("");}}>Cerrar</button>
-              </div>
-              <p className="text-xs text-[var(--dim)] mt-2">Al proponer, se envía un aviso con la campanita antes de mover nada. Nada se aplica sin que usted lo acepte.</p>
-            </CollapsibleCard>); })()}
-            <div className="grid sm:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
-              {data.goals.map(g=>{ const plan=data.goalPlans.find(p=>p.goalId===g.id); const monthsLeft=g.targetDate?Math.max(1,Math.round((new Date(g.targetDate).getTime()-Date.now())/(1000*60*60*24*30))):null; const need=monthsLeft?Math.ceil((g.targetAmount-g.savedAmount)/monthsLeft):null; const pShort=plan?planMonthShortfall(plan,data.fundMovements,s.currentMonth):0; const pPrior=plan?planPriorSurplus(plan,data.fundMovements,s.currentMonth):0; const pCum=plan?planCumulativeContributed(plan,data.fundMovements):0; return <CollapsibleCard flat key={g.id} title={<p className="font-display font-bold text-lg">{g.name}{!plan && <span className="ml-2 text-xs font-semibold text-[var(--gold-text)]">Sin plan</span>} <span className="text-xs font-normal text-[var(--dim)]">{g.visibility==="shared"?"Compartida":"Privada"}</span></p>} above={<p className="text-sm text-[var(--dim)] mt-1">{money(g.savedAmount)} de {money(g.targetAmount)} · {g.pct}%{(()=>{ const nl=need!==null && need>0 ? need : plan ? plan.monthlyAmount : null; return nl!==null ? ` · faltan ${money(nl)}/mes` : ""; })()}</p>} toggleLabel={`la meta ${g.name}`} defaultOpen={data.spendingAdjustments.some(a=>a.goalId===g.id && a.status==="propuesto")}><p className="text-sm mt-1"><span className="font-semibold">★ {g.importance ?? 3} de 5</span><button type="button" aria-label={`Cambiar la importancia de ${g.name}`} className="text-xs underline font-bold ml-1" onClick={()=>{setImpEditGoalId(impEditGoalId===g.id?null:g.id); setImpEditValue(String(g.importance ?? 3));}}>Cambiar</button></p>{impEditGoalId===g.id && renderImpEditor(g)}<div className="h-2 bg-[var(--surface2)] rounded-full mt-2"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${g.pct}%`}} /></div>{g.targetDate && <p className="text-xs text-[var(--dim)] mt-1">Meta {fmtDate(g.targetDate)}{need!==null && need>0?` · faltan ${money(need)}/mes`:""}</p>}{plan && <><div className="flex gap-2 mt-3"><input aria-label={`Abonar a ${g.name}`} type="number" placeholder="$ Abonar" className={inputCls} value={goalAdd[g.id]||""} onChange={e=>setGoalAdd({...goalAdd,[g.id]:e.target.value})} /><button aria-label={`Abonar a la meta ${g.name}`} className={btnPrimary} onClick={()=>{ const amt=Number(goalAdd[g.id])||0; if(amt<=0) return; const notice=requiredGoalAccountNotice(goalAddAcc[g.id]); if(notice){ setGoalAddAccError(a=>({...a,[g.id]:notice})); return; } addGoal.mutate({id:g.id,amount:amt,accountId:Number(goalAddAcc[g.id])}); }}>Abonar</button><button type="button" aria-label={`Retirar de la meta ${g.name}`} className={btnGhost} onClick={()=>{setWithdrawGoalId(withdrawGoalId===g.id?null:g.id);setWithdrawGoalAmt("");setWithdrawGoalAcc("");setWithdrawGoalAccError("");}}>Retirar</button></div><div className="mt-2"><Label htmlFor={`goal-add-acc-${g.id}`}>¿De dónde se descuenta?</Label><select id={`goal-add-acc-${g.id}`} aria-label={`Cuenta de donde se descuenta el abono a ${g.name}`} className={inputCls} value={goalAddAcc[g.id]||""} onChange={e=>{setGoalAddAcc({...goalAddAcc,[g.id]:e.target.value});setGoalAddAccError(a=>({...a,[g.id]:""}));}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{(()=>{ const pv = contributionFxPreview(goalAdd[g.id]||"", goalAddAcc[g.id]||""); return pv ? <p className="text-xs text-[var(--dim)] mt-1">{pv}</p> : null; })()}{goalAddAccError[g.id] && <p className="text-sm text-[var(--red)] mt-1">{goalAddAccError[g.id]}</p>}{addGoal.error && <p className="text-sm text-[var(--red)] mt-1">{String(addGoal.error)}</p>}{withdrawGoalId===g.id && goalWithdrawPreviewId!==g.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); const amt=Number(withdrawGoalAmt); if(!amt||amt<=0) return; const notice=requiredGoalReturnAccountNotice(withdrawGoalAcc); if(notice){ setWithdrawGoalAccError(notice); return; } setGoalWithdrawPreviewId(g.id);}}><p className="font-display font-bold text-sm">Retirar de {g.name}</p><div><Label htmlFor={`wg-amt-${g.id}`}>Importe ($)</Label><input id={`wg-amt-${g.id}`} autoFocus aria-label={`Importe a retirar de la meta ${g.name}`} type="number" min="0.01" step="0.01" required className={inputCls+" text-lg font-bold"} value={withdrawGoalAmt} onChange={e=>setWithdrawGoalAmt(e.target.value)} /></div><div><Label htmlFor={`wg-acc-${g.id}`}>¿A qué cuenta vuelve?</Label><select id={`wg-acc-${g.id}`} aria-label="Cuenta a la que vuelve el dinero retirado de la meta" className={inputCls} value={withdrawGoalAcc} onChange={e=>{setWithdrawGoalAcc(e.target.value);setWithdrawGoalAccError("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{withdrawGoalAccError && <p className="text-sm text-[var(--red)]">{withdrawGoalAccError}</p>}{withdrawGoal.error && <p className="text-sm text-[var(--red)]">{String(withdrawGoal.error)}</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={withdrawGoal.isPending||!withdrawGoalAmt}>{withdrawGoal.isPending?"Guardando…":"Guardar retiro"}</button><button type="button" className={btnGhost} onClick={()=>setWithdrawGoalId(null)}>Cancelar</button></div></form>)}{goalWithdrawPreviewId===g.id && (<div className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" aria-label={`Revisión del retiro de la meta ${g.name}`}><p className="font-display font-bold text-sm">Revise antes de retirar</p><div className="divide-y divide-[var(--border)]">{[{label:"Meta",val:g.name,changed:false},{label:"Importe a retirar",val:money2(Number(withdrawGoalAmt)||0),changed:false},{label:"Vuelve a la cuenta",val:data.accounts.find(a=>a.id===Number(withdrawGoalAcc))?.name ?? "—",changed:false},{label:"Ahorrado",val:`${money2(g.savedAmount)} → ${money2(g.savedAmount-(Number(withdrawGoalAmt)||0))}`,changed:true}].map(r=>(<div key={r.label} className="py-2 flex justify-between gap-2"><span className="text-sm text-[var(--dim)]">{r.label}</span><span className={`text-sm font-bold text-right ${r.changed?"text-[var(--accent)]":""}`}>{r.val}</span></div>))}</div>{(g.savedAmount-(Number(withdrawGoalAmt)||0))<0 && <p className="text-sm text-[var(--red)]">El retiro deja la meta en negativo.</p>}<div className="flex gap-2"><button type="button" aria-label={`Confirmar el retiro de la meta ${g.name}`} className={btnPrimary+" flex-1"} disabled={withdrawGoal.isPending} onClick={()=>{ withdrawGoal.mutate({id:g.id,amount:Number(withdrawGoalAmt)||0,accountId:Number(withdrawGoalAcc)}); }}>{withdrawGoal.isPending?"Guardando…":"Retirar"}</button><button type="button" aria-label={`Corregir el retiro de la meta ${g.name}`} className={btnGhost} onClick={()=>setGoalWithdrawPreviewId(null)}>Corregir</button></div></div>)}</>}{plan ? <div className="mt-3 rounded-2xl bg-[var(--surface2)] p-3"><p className="font-display font-bold text-sm">Plan de ahorro · {money(plan.monthlyAmount)}/mes · día {plan.dueDay}</p><p className="text-xs text-[var(--dim)] mt-1">Este mes: {money(plan.contributedThisMonth)} de {money(plan.monthlyAmount)} · Esperado hasta hoy: {money(plan.expectedByNow)}</p><div className="h-2 bg-[var(--surface)] rounded-full mt-2"><div className="h-full bg-[var(--gold)] rounded-full" style={{width:`${Math.min(100, plan.monthlyAmount>0? Math.round(plan.contributedThisMonth/plan.monthlyAmount*100):0)}%`}} /></div><p className="text-xs mt-1">{plan.status==="cumplido" ? "Meta cumplida." : plan.atRisk ? <span className="text-[var(--red)] font-semibold">En riesgo: con el ritmo actual se cumpliría después de la fecha.</span> : plan.onTrack ? `Al corriente. Se cumple en ${fmtMonth(plan.projectedDate)}.` : `Atrasado. Se cumple en ${fmtMonth(plan.projectedDate)}.`}</p>{plan.status!=="cumplido" && (plan.monthsByPlan ?? 0)>0 && <p className="text-xs mt-1">Llegas en {plan.monthsByPlan} {(plan.monthsByPlan ?? 0)===1?"mes":"meses"}{g.savedAmount>0 && (plan.monthsFromZero ?? 0)>0 ? ` · Desde cero: ${plan.monthsFromZero} meses` : ""}</p>}{plan.status!=="cumplido" && <p className="text-xs mt-1">Acumulado: {money(pCum)} de {money(plan.expectedByNow)} esperado hasta hoy.</p>}{plan.status!=="cumplido" && pPrior>0 && <p className="text-xs mt-1">Llevas {money(pPrior)} adelantado de meses anteriores.</p>}{plan.status!=="cumplido" && pShort>0 && <p className="text-xs mt-1">Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(pShort)}</b></p>}<button type="button" aria-label={`Revisar ajuste de gastos de ${g.name}`} className={btnGhost+" mt-2 ml-2"} onClick={()=>analyzeAdj.mutate(g.id)}>Revisar ajuste</button>
-{data.spendingAdjustments.filter(a=>a.goalId===g.id && a.status==="propuesto").map(a=>(
-<div key={a.id} className="mt-3 rounded-2xl border border-[var(--gold)] bg-[var(--surface2)] p-3">
-<p className="font-display font-bold text-sm">{a.kind==="recorte" ? "Ajuste de gastos propuesto" : "Sobrante para su meta"} · {fmtMonth(a.month)}</p>
-{a.kind==="recorte" ? <>
-<p className="text-xs mt-1"><b>{a.overCategoryName}</b> se pasó <b className="whitespace-nowrap text-[var(--red)]">{money(a.overAmount)}</b> de su presupuesto.</p>
-{a.cuts.map(c=>(
-<div key={c.budgetId??c.name} className="flex items-center gap-2 mt-1"><p className="text-xs flex-1">· {c.name}</p><input aria-label={`Recortar de ${c.name}`} type="number" min="0" className={inputCls+" w-24"} value={adjPropCuts[a.id]?.[c.budgetId??0]??String(c.amount)} onChange={e=>setAdjPropCuts({...adjPropCuts,[a.id]:{...(adjPropCuts[a.id]||{}),[c.budgetId??0]:e.target.value}})} /></div>
-))}
-<p className="text-xs mt-1">{a.newMonthlyAmount!=null && a.newMonthlyAmount!==plan.monthlyAmount ? `Su aportación cambia a ${money(a.newMonthlyAmount)} al mes.` : "Su aportación a la meta no cambia."}{a.extendedMonths>0 ? ` El plazo se alarga a ${a.extendedMonths} meses.` : ""}</p>
-<p className="text-xs mt-1">{a.coversAll ? "Con este ajuste, sus gastos fijos, sus presupuestos y su aportación quedan cubiertos." : "Aun con este ajuste no alcanza para cubrir todo: se propone alargar el plazo de la meta."}</p>
-<p className="text-xs mt-1 text-[var(--dim)]">Si no lo acepta, la meta se atrasará. {a.note}</p>
-</> : <>
-<p className="text-xs mt-1">Este mes gastó menos de lo planeado: sobran <b className="whitespace-nowrap">{money(a.overAmount)}</b> ({a.cuts.map(c=>`${c.name} ${money(c.amount)}`).join(", ")}).</p>
-<p className="text-xs mt-1">Puede mover ese sobrante al fondo de la meta para llegar antes. Nada se mueve sin que usted lo acepte.</p>
-</>}
-<div className="flex gap-2 mt-2">
-<button type="button" className={btnPrimary} onClick={()=>acceptAdj.mutate({id:a.id,cuts:a.cuts.filter(c=>c.budgetId!=null).map(c=>({budgetId:c.budgetId as number,amount:Number(adjPropCuts[a.id]?.[c.budgetId as number]??c.amount)||0}))})}>{a.kind==="recorte" ? "Aceptar ajuste" : "Mover a la meta"}</button>
-<button type="button" className={btnGhost} onClick={()=>rejectAdj.mutate(a.id)}>Rechazar</button>
-</div>
-</div>
-))}
-</div> : <button type="button" aria-label={`Armar plan de ahorro para ${g.name}`} className={btnGhost+" mt-3"} onClick={()=>analyzePlan.mutate({goalId:g.id})}>Armar plan de ahorro</button>}<button aria-label={`Eliminar meta ${g.name}`} className="text-xs underline text-[var(--red)] mt-2" onClick={()=>setConfirmDelGoalId(confirmDelGoalId===g.id?null:g.id)}>Eliminar</button>{confirmDelGoalId===g.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar esta meta?</p><p className="text-xs text-[var(--dim)] mt-1">«{g.name}» por <b className="whitespace-nowrap">{money2(g.targetAmount)}</b>. Esta acción no se puede deshacer.</p>{(()=>{ const refund=goalRefundPreview(g.id,data.goalPlans,data.fundMovements,data.accounts); if(refund.lines.length>0) return <p className="text-xs mt-1">Se regresan {refund.lines.map(l=>`${money2(l.amount)} a ${l.accountName}`).join(", ")}.{refund.unassigned>0 ? ` Quedan ${money2(refund.unassigned)} sin cuenta asignada en el fondo, que se puede retirar en Fondos.` : ""}</p>; if(refund.unassigned>0) return <p className="text-xs mt-1">Quedan {money2(refund.unassigned)} sin cuenta asignada en el fondo, que se puede retirar en Fondos.</p>; return <p className="text-xs mt-1">No tiene dinero ahorrado que devolver.</p>; })()}<div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la eliminación de la meta ${g.name}`} className={btnPrimary} disabled={delGoal.isPending} onClick={()=>delGoal.mutate(g.id)}>{delGoal.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label="Cancelar la eliminación de la meta" className={btnGhost} onClick={()=>setConfirmDelGoalId(null)}>Cancelar</button></div></div>}</CollapsibleCard>; })}
-              {data.goals.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin metas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su primera meta.</p><button type="button" aria-label="+ Agregar meta" className={btnPrimary+" mt-3"} onClick={()=>{setGoalCreateOpen(true); window.setTimeout(()=>focusField("goal-target"),60);}}>+ Agregar meta</button></div>}
-            </div>
-          </section>
+          <Suspense fallback={MetasViewFallback}><MetasView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="acuerdos" && (<ModuleBoundary module="acuerdos" moduleLabel="Acuerdos" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Acuerdos</h2>
-              <p className="text-[13px] text-[var(--dim)]">Votos de gastos mayores.</p>
-            </div>
-            <div className="grid md:grid-cols-[320px_1fr] gap-4 md:gap-6 items-start">
-            <div className="space-y-6">
-              <div>
-              {!agFormOpen ? (
-              <button type="button" aria-expanded={agFormOpen} aria-label="Crear una propuesta nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setAgFormOpen(true)}>
-                <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-                <span className="font-semibold text-sm">Nueva propuesta</span>
-              </button>
-              ) : (
-              <>
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="font-display font-bold text-lg">Nueva propuesta</h3>
-                <button type="button" aria-label="Cerrar el formulario de nueva propuesta" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setAgFormOpen(false)}>−</button>
-              </div>
-              <form className="mt-2 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();setShowAgPreview(true);}}>
-                <div><Label htmlFor="ag-title">Título del acuerdo</Label><input id="ag-title" aria-label="Título del acuerdo" required className={inputCls} value={agTitle} onChange={e=>setAgTitle(e.target.value)} placeholder="Ej. Toda deuda nueva requiere aviso previo" /></div>
-                <div><Label htmlFor="ag-desc">Descripción</Label><textarea id="ag-desc" aria-label="Descripción del acuerdo" className={inputCls} rows={3} value={agDesc} onChange={e=>setAgDesc(e.target.value)} /></div>
-                {!showAgPreview && <button className={btnPrimary+" w-full"}>Proponer acuerdo</button>}
-                {showAgPreview && <div aria-label="Revisión de la propuesta del acuerdo" className="mt-3 border border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="font-bold text-sm">Revise antes de proponer</p><div className="mt-2 space-y-1 text-sm"><p className="flex justify-between gap-2"><span>Título</span><b>{agTitle}</b></p>{agDesc && <p className="text-xs text-[var(--dim)]">{agDesc}</p>}<p className="flex justify-between gap-2"><span>Regla del hogar</span><b>{(data.household?.approvalRule||"unanimous")==="unanimous"?"Unánime":"Mayoría"}</b></p></div><p className="font-bold text-sm mt-3">Qué pasa al proponer:</p><p className="text-sm mt-1">El acuerdo queda como Propuesta, pendiente de votación.</p>{(data.household?.approvalRule||"unanimous")==="unanimous"?<p className="text-sm mt-1">Se aprueba solo si todos los adultos votan Sí; un solo No lo rechaza.</p>:<p className="text-sm mt-1">Se aprueba con {Math.floor(data.profiles.filter(p=>p.kind==="adult").length/2)+1} votos Sí de {data.profiles.filter(p=>p.kind==="adult").length} adultos; con {Math.floor(data.profiles.filter(p=>p.kind==="adult").length/2)+1} votos No se rechaza.</p>}<p className="text-sm mt-1">Cada integrante adulto puede votar Sí o No.</p><div className="flex gap-2 mt-3"><button type="button" aria-label="Confirmar la propuesta del acuerdo" className={btnPrimary} disabled={saveAg.isPending} onClick={()=>saveAg.mutate()}>{saveAg.isPending?"Proponiendo…":"Proponer acuerdo"}</button><button type="button" aria-label="Corregir la propuesta del acuerdo" className={btnGhost} onClick={()=>setShowAgPreview(false)}>Corregir</button></div></div>}
-              </form>
-              </>
-              )}
-              </div>
-              <div>
-                <p className="text-sm">Vota como <b>{(()=>{ const ownAdult=data.profiles.find(pp=>pp.id===(data.myProfileId ?? null) && pp.kind==="adult") ?? (me && me.kind==="adult" ? me : null); return ownAdult ? fullName(ownAdult) : "—"; })()}</b>.</p>
-                <p className="text-xs text-[var(--dim)] mt-2">Regla del hogar: <b>{hh.approvalRule==="unanimous"?"Unánime":"Mayoría"}</b>. Cada quien vota con su propio perfil adulto.</p>
-              </div>
-              <div className="flex text-center text-sm divide-x divide-[var(--border)]">
-                <div className="flex-1 py-2"><b className="font-display block text-lg">{data.agreements.filter(a=>a.status==="proposal").length}</b>Propuestas</div>
-                <div className="flex-1 py-2"><b className="font-display block text-lg">{data.agreements.filter(a=>a.status==="approved").length}</b>Aprobados</div>
-                <div className="flex-1 py-2"><b className="font-display block text-lg">{data.agreements.filter(a=>a.status==="rejected").length}</b>Rechazados</div>
-              </div>
-            </div>
-            <div className="divide-y divide-[var(--border)]">
-              {data.agreements.map(a=>{
-                const adults=data.profiles.filter(p=>p.kind==="adult");
-                const myAdultId=(data.profiles.find(pp=>pp.id===(data.myProfileId ?? null) && pp.kind==="adult") ?? (me && me.kind==="adult" ? me : null))?.id ?? null;
-                const myVote=myAdultId==null?undefined:a.votes.find(v=>v.profileId===myAdultId)?.vote;
-                const myName=myAdultId==null?"Usted":data.profiles.find(p=>p.id===myAdultId)?.name||"Usted";
-                const approves=a.votes.filter(v=>v.vote==="approve"&&v.profileId!==myAdultId).length;
-                const rejects=a.votes.filter(v=>v.vote==="reject"&&v.profileId!==myAdultId).length;
-                const rule=data.household?.approvalRule||"unanimous";
-                const need=Math.floor(adults.length/2)+1;
-                const newRejects=rejects+1;
-                const willReject=rule==="unanimous"?newRejects>0:newRejects>=need;
-                const totalSi=approves+(myVote==="approve"?1:0);
-                const totalNo=rejects+(myVote==="reject"?1:0);
-                const votesLine=a.votes.length===0?"sin votos":a.votes.map(v=>`${data.profiles.find(p=>p.id===v.profileId)?.name||"Perfil"}: ${v.vote==="approve"?"Sí":"No"}`).join(" · ");
-                const otherVotes=a.votes.filter(v=>v.profileId!==myAdultId).map(v=>`${data.profiles.find(p=>p.id===v.profileId)?.name||"Perfil"}: ${v.vote==="approve"?"Sí":"No"}`).join(" · ");
-                const voterLine=myVote?`${myName} ya votó ${myVote==="approve"?"Sí":"No"}.`:`${myName} aún no vota.`;
-                const agOpen=openAgs[a.id] ?? false;
-                const shortVotes=totalSi+totalNo===0?"sin votos":`${totalSi} Sí · ${totalNo} No`;
-                return <div key={a.id} className="border-b border-[var(--border)] last:border-0">
-                  <button type="button" aria-expanded={agOpen} aria-label={`Ver el acuerdo ${a.title}`} className="flex w-full items-center gap-2 py-1.5 text-left [touch-action:manipulation]" onClick={()=>setOpenAgs(o=>({...o,[a.id]:!agOpen}))}>
-                    <span className="min-w-0 flex-1"><span className="font-display font-bold block">{a.title}</span><span className="text-xs text-[var(--dim)] block">{shortVotes}</span></span>
-                    <span className={`text-xs rounded-full px-2.5 py-1 font-bold shrink-0 ${a.status==="approved"?"bg-green-100 text-green-800":a.status==="rejected"?"bg-red-100 text-red-800":"bg-[var(--surface2)]"}`}>{a.status==="approved"?"Aprobado":a.status==="rejected"?"Rechazado":"Propuesta"}</span>
-                    <span aria-hidden="true" className={`text-lg leading-none transition-transform shrink-0 ${agOpen ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}>›</span>
-                  </button>
-                  {agOpen && (<div className="pb-2.5">
-                    {a.description && <p className="text-sm text-[var(--dim)] mt-1">{a.description}</p>}
-                    <p className="text-xs text-[var(--dim)] mt-2">Votos: {votesLine}</p>
-                    <div className="flex gap-2 mt-3"><button aria-label={`Aprobar acuerdo ${a.title}`} className={btnPrimary} disabled={myAdultId==null} onClick={()=>voteAg.mutate({agreementId:a.id,vote:"approve"})}>Votar Sí</button><button aria-label={`Rechazar acuerdo ${a.title}`} className={btnGhost} disabled={myAdultId==null} onClick={()=>setRejectAgreementPreviewId(a.id)}>Votar No</button>{deleteAgreementPreviewId!==a.id && <button aria-label={`Eliminar acuerdo ${a.title}`} className="text-xs underline text-[var(--red)] ml-auto" onClick={()=>setDeleteAgreementPreviewId(a.id)}>Eliminar</button>}</div>
-                    {myAdultId==null && <p className="text-xs text-[var(--dim)] mt-1">Sin perfil adulto no se puede votar.</p>}
-                    {rejectAgreementPreviewId===a.id && <div aria-label={`Revisión del voto No al acuerdo ${a.title}`} className="mt-3 border border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="font-bold text-sm">Revise antes de votar No</p><div className="mt-2 space-y-1 text-sm"><p className="flex justify-between gap-2"><span>Acuerdo</span><b>{a.title}</b></p>{a.description && <p className="text-xs text-[var(--dim)]">{a.description}</p>}<p className="flex justify-between gap-2"><span>Vota como</span><b>{myName}</b></p><p className="flex justify-between gap-2"><span>Votos hasta ahora</span><b>{totalSi+totalNo===0?"sin votos":`${totalSi} Sí · ${totalNo} No`}</b></p><p className="text-xs text-[var(--dim)]">{otherVotes?`${otherVotes}. ${voterLine}`:voterLine}</p><p className="flex justify-between gap-2"><span>Regla del hogar</span><b>{rule==="unanimous"?"Unánime":"Mayoría"}</b></p></div><p className="font-bold text-sm mt-3">Qué pasa si vota No:</p>{willReject?(<><p className="text-sm mt-1">Su voto No rechaza el acuerdo de inmediato.</p><p className="text-sm mt-1">El acuerdo queda como Rechazado, no se borra.</p></>):(<><p className="text-sm mt-1">Con su voto son {newRejects} de {need} votos No para rechazarlo.</p><p className="text-sm mt-1">El acuerdo sigue como Propuesta.</p></>)}{myVote==="approve" && <p className="text-sm mt-1">Su voto cambia de Sí a No.</p>}<p className="text-sm mt-1">Su voto se puede cambiar después; el estado se recalcula.</p><div className="flex gap-2 mt-3"><button aria-label={`Confirmar el voto No al acuerdo ${a.title}`} className={btnDanger} disabled={voteAg.isPending} onClick={()=>voteAg.mutate({agreementId:a.id,vote:"reject"})}>{voteAg.isPending?"Votando…":"Votar No"}</button><button aria-label={`Cancelar el voto No al acuerdo ${a.title}`} className={btnGhost} onClick={()=>setRejectAgreementPreviewId(null)}>Cancelar</button></div></div>}
-                    {deleteAgreementPreviewId===a.id && <div aria-label={`Revisión de la eliminación del acuerdo ${a.title}`} className="mt-3 border border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="font-bold text-sm">Revise antes de eliminar</p><div className="mt-2 space-y-1 text-sm"><p className="flex justify-between gap-2"><span>Acuerdo</span><b>{a.title}</b></p>{a.description && <p className="text-xs text-[var(--dim)]">{a.description}</p>}<p className="flex justify-between gap-2"><span>Estado</span><b>{a.status==="approved"?"Aprobado":a.status==="rejected"?"Rechazado":"Propuesta"}</b></p><p className="flex justify-between gap-2"><span>Votos</span><b>{totalSi+totalNo===0?"sin votos":`${totalSi} Sí · ${totalNo} No`}</b></p></div><p className="font-bold text-sm mt-3">Qué pasa al eliminar:</p><p className="text-sm mt-1">El acuerdo se elimina y no se puede recuperar.</p><p className="text-sm mt-1">Sus votos se borran con él.</p><p className="text-sm mt-1">Si lo vuelve a necesitar, hay que proponerlo de nuevo.</p><div className="flex gap-2 mt-3"><button aria-label={`Confirmar la eliminación del acuerdo ${a.title}`} className={btnDanger} disabled={delAg.isPending} onClick={()=>delAg.mutate(a.id)}>{delAg.isPending?"Eliminando…":"Eliminar"}</button><button aria-label={`Cancelar la eliminación del acuerdo ${a.title}`} className={btnGhost} onClick={()=>setDeleteAgreementPreviewId(null)}>Cancelar</button></div></div>}
-                  </div>)}
-                </div>;})}
-              {data.agreements.length===0 && <Empty title="Sin acuerdos registrados" body="Proponga la primera regla del hogar." />}
-            </div>
-            </div>
-          </section>
+          <Suspense fallback={AcuerdosViewFallback}><AcuerdosView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="patrimonio" && (<ModuleBoundary module="patrimonio" moduleLabel="Patrimonio" onGoHome={() => goTab("inicio")} render={() => (
-          <section>
-            <div className="bg-[var(--accent)] text-[var(--accent-text)] rounded-2xl p-4 sm:p-5 flex flex-wrap gap-6">
-              <div><p className="text-sm opacity-80">Patrimonio neto</p><p className="font-display text-2xl font-extrabold whitespace-nowrap">{money2(s.netWorth)}</p></div>
-              <div><p className="text-sm opacity-80">Activos ({data.patrimony.filter(p=>p.kind==="asset").length})</p><p className="font-display text-xl font-bold whitespace-nowrap">{money2(s.totalAssets)}</p></div>
-              <div><p className="text-sm opacity-80">Pasivos ({data.patrimony.filter(p=>p.kind==="liability").length})</p><p className="font-display text-xl font-bold whitespace-nowrap">{money2(s.totalLiabilities)}</p></div>
-                          </div>
-            <form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 grid md:grid-cols-6 gap-2 items-end mt-3" onSubmit={(e:FormEvent)=>{e.preventDefault();submitPatForm();}}>
-              <div><Label htmlFor="pat-name">Nombre</Label><input id="pat-name" aria-label="Nombre de la partida de patrimonio" required className={inputCls} value={patName} onChange={e=>setPatName(e.target.value)} placeholder="Ej. Casa, Auto, Hipoteca" /></div>
-              <div><Label htmlFor="pat-kind">Tipo</Label><select id="pat-kind" aria-label="Tipo de partida" className={inputCls} value={patKind} onChange={e=>setPatKind(e.target.value as "asset"|"liability")}><option value="asset">Activo</option><option value="liability">Pasivo</option></select></div>
-              <div><Label htmlFor="pat-cat">Categoría</Label><input id="pat-cat" aria-label="Categoría de la partida" className={inputCls} value={patCat} onChange={e=>setPatCat(e.target.value)} placeholder="Inmueble, Vehículo…" /></div>
-              <div><Label htmlFor="pat-value">Valor ($)</Label><input id="pat-value" aria-label="Valor de la partida" type="number" min="0" required className={inputCls} value={patValue} onChange={e=>setPatValue(e.target.value)} /></div>
-              <div><Label htmlFor="pat-owner">Propietario</Label><input id="pat-owner" aria-label="Propietario de la partida" className={inputCls} value={patOwner} onChange={e=>setPatOwner(e.target.value)} placeholder="Compartido / nombre" /></div>
-              {editingPatId!=null ? (<><button className={btnPrimary}>Guardar cambios</button><button type="button" className={btnGhost} onClick={()=>clearPatForm()}>Cancelar</button></>) : (<button className={btnPrimary}>Agregar</button>)}
-            </form>
-            {dupPat && <div className="mt-3 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]" aria-label={`Aviso de partida duplicada ${dupPat.name}`}><p className="text-xs">Ya existe un bien así. Si se agrega, duplicará el activo.</p><p className="text-xs text-[var(--dim)] mt-1">«{dupPat.name}» · {dupPat.category || "Sin categoría"} por <b className="whitespace-nowrap">{money2(dupPat.value)}</b> ya existe en el hogar.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Agregar de todos modos ${dupPat.name}`} className={btnDanger} disabled={savePat.isPending || updatePatModule.isPending} onClick={()=>{ setDupPat(null); savePatNow(); }}>Agregar de todos modos</button><button type="button" aria-label={`Cancelar el agregado de ${dupPat.name}`} className={btnGhost} onClick={()=>setDupPat(null)}>Cancelar</button></div></div>}
-            <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
-              {(["asset","liability"] as const).map(k=>(
-                data.patrimony.filter(p=>p.kind===k).length===0 ? (
-                <div key={k} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5"><h3 className="font-display font-bold text-lg">{k==="asset"?"Activos":"Pasivos"}</h3>
-                  <p className="text-sm text-[var(--dim)] mt-2">Sin {k==="asset"?"activos":"pasivos"} registrados.</p><button type="button" aria-label="Agregar patrimonio" className={btnPrimary+" mt-2"} onClick={()=>focusField("pat-value")}>+ Agregar patrimonio</button>
-                  <p className="font-display font-bold mt-2 text-right">Total: <span className="whitespace-nowrap">{money2(k==="asset"?s.totalAssets:s.totalLiabilities)}</span></p>
-                </div>
-                ) : (
-                <CollapsibleCard key={k} title={<h3 className="font-display font-bold text-lg">{k==="asset"?"Activos":"Pasivos"}</h3>} below={<p className="font-display font-bold mt-2 text-right">{data.patrimony.filter(p=>p.kind===k).length} {data.patrimony.filter(p=>p.kind===k).length===1?"partida":"partidas"} · Total: <span className="whitespace-nowrap">{money2(k==="asset"?s.totalAssets:s.totalLiabilities)}</span></p>}>
-                  {data.patrimony.filter(p=>p.kind===k).map(p=>{ const canDeletePat=isAdmin || p.createdByProfileId===undefined || (p.createdByProfileId!=null && p.createdByProfileId===data.myProfileId); return <div key={p.id} className="py-2 border-b border-[var(--border)] last:border-0 text-sm"><div className="flex justify-between gap-2"><span>{p.name}<span className="block text-xs text-[var(--dim)]">{p.category}{p.owner?` · ${p.owner}`:""}</span></span><span className="text-right"><b className="whitespace-nowrap">{money2(p.value)}</b><br/><button aria-label={`Editar ${p.name}`} className="text-xs underline" onClick={()=>{ setEditingPatId(p.id); setPatName(p.name); setPatKind(p.kind as "asset"|"liability"); setPatCat(p.category); setPatValue(String(p.value)); setPatOwner(p.owner ?? ""); setDupPat(null); setConfirmDelPatId(null); focusField("pat-name"); }}>Editar</button>{canDeletePat && <><span> · </span><button aria-label={`Eliminar ${p.name}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDelPatId(confirmDelPatId===p.id?null:p.id)}>Eliminar</button></>}</span></div>{confirmDelPatId===p.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de borrar «{p.name}» ({money2(p.value)})?</p><p className="text-xs text-[var(--dim)] mt-1">Esta acción no se puede deshacer.</p>{delPat.error && <p className="text-xs text-[var(--red)]">{String(delPat.error)}</p>}<div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar el borrado de ${p.name}`} className={btnDanger} disabled={delPat.isPending} onClick={()=>delPat.mutate(p.id)}>Borrar</button><button type="button" aria-label={`Cancelar el borrado de ${p.name}`} className={btnGhost} onClick={()=>setConfirmDelPatId(null)}>Cancelar</button></div></div>}</div>; })}
-                </CollapsibleCard>
-                )
-              ))}
-            </div>
-          </section>
+          <Suspense fallback={PatrimonioViewFallback}><PatrimonioView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="categorias" && (<ModuleBoundary module="categorias" moduleLabel="Categorías" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Categorías</h2>
-              <p className="text-[13px] text-[var(--dim)]">Categorías y subcategorías.</p>
-            </div>
-            <div>
-              {!catFormOpen ? (
-              <button type="button" aria-expanded={catFormOpen} aria-label="Crear una categoría nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setCatFormOpen(true)}>
-                <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-                <span className="font-semibold text-sm">Nueva categoría</span>
-              </button>
-              ) : (
-              <>
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="font-display font-bold text-lg">Nueva categoría</h3>
-                <button type="button" aria-label="Cerrar el formulario de nueva categoría" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setCatFormOpen(false)}>−</button>
-              </div>
-              <form className="mt-2 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveCat.mutate();}}>
-                <div><Label htmlFor="cat-name">Nueva categoría</Label><input id="cat-name" aria-label="Nombre de la nueva categoría" required className={inputCls} value={catFormName} onChange={e=>setCatFormName(e.target.value)} /></div>
-                <div><Label htmlFor="cat-kind">Tipo</Label><select id="cat-kind" aria-label="Tipo de categoría" className={inputCls} value={catKind} onChange={e=>setCatKind(e.target.value as "income"|"expense")}><option value="expense">Gasto</option><option value="income">Ingreso</option></select></div>
-                <div><Label htmlFor="cat-subs">Subcategorías (coma)</Label><input id="cat-subs" aria-label="Subcategorías separadas por coma" className={inputCls} value={catSubs} onChange={e=>setCatSubs(e.target.value)} placeholder="Súper, Mercado, Tienda" /></div>
-                <button className={btnPrimary+" w-full"}>Crear categoría</button>
-              </form>
-              </>
-              )}
-            </div>
-            <div><Help>La × quita una subcategoría agregada. Las iniciales no se pueden borrar.</Help></div>
-            <div className="divide-y divide-[var(--border)]">
-              {(["income","expense"] as const).map(k=>(
-                data.categories.filter(c=>c.kind===k).length===0 ? (
-                <div key={k} className="py-2.5"><h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${data.categories.filter(c=>c.kind==="income").length})`:`Gastos (${data.categories.filter(c=>c.kind==="expense").length})`}</h3>
-                </div>
-                ) : (
-                <CollapsibleCard key={k} flat title={<h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${data.categories.filter(c=>c.kind==="income").length})`:`Gastos (${data.categories.filter(c=>c.kind==="expense").length})`}</h3>} above={<p className="text-sm text-[var(--dim)] mt-1">{categoryCounts(data.categories,k).subCount} subcategorías</p>}>
-                  {data.categories.filter(c=>c.kind===k).map(c=>{ const catOpen=openCats[c.id] ?? false; return (
-                  <div key={c.id} className="border-b border-[var(--border)] last:border-0">
-                    <button type="button" aria-expanded={catOpen} aria-label={`Ver subcategorías de ${c.name}`} className="flex w-full items-center gap-2 py-1.5 text-left [touch-action:manipulation]" onClick={()=>setOpenCats(o=>({...o,[c.id]:!catOpen}))}>
-                      <span className="min-w-0 flex-1 text-sm font-semibold">{c.name} {c.isSystem===1 && <span className="text-xs text-[var(--dim)] font-normal">· del sistema</span>}</span>
-                      <span className="text-xs text-[var(--dim)] shrink-0">{c.subcategories.length} {c.subcategories.length===1?"subcategoría":"subcategorías"}</span>
-                      <span aria-hidden="true" className={`text-lg leading-none transition-transform shrink-0 ${catOpen ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}>›</span>
-                    </button>
-                    {catOpen && (<div className="pb-2.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      {c.subcategories.map(sb=>{ const isSeed=(c.seedSubcategories||[]).some(s=>s.toLowerCase()===sb.toLowerCase()); return <span key={sb} className="inline-flex items-center gap-1 bg-[var(--surface2)] rounded-full pl-2.5 pr-1 py-1 text-xs font-semibold">{sb}{!isSeed && <button type="button" aria-label={`Eliminar subcategoría ${sb} de ${c.name}`} className="w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)] leading-none" onClick={()=>removeSub.mutate({categoryId:c.id,name:sb})}>×</button>}</span>; })}
-                      {c.subcategories.length===0 && <span className="text-xs text-[var(--dim)]">Sin subcategorías</span>}
-                    </div>
-                    <div className="flex gap-2 mt-2"><input aria-label={`Nueva subcategoría para ${c.name}`} placeholder="Nueva subcategoría…" className={inputCls} value={newSubByCat[c.id]||""} onChange={e=>setNewSubByCat({...newSubByCat,[c.id]:e.target.value})} /><button type="button" aria-label={`Agregar subcategoría a ${c.name}`} className={btnGhost} disabled={!(newSubByCat[c.id]||"").trim() || addSub.isPending} onClick={()=>addSub.mutate({categoryId:c.id,name:(newSubByCat[c.id]||"").trim()},{onSuccess:()=>setNewSubByCat(p=>({...p,[c.id]:""}))})}>Agregar</button></div>
-                    </div>)}
-                  </div>); })}
-                </CollapsibleCard>
-                )
-              ))}
-            </div>
-            {(addSub.error || removeSub.error) && <p className="text-sm text-[var(--red)]">{String(addSub.error || removeSub.error)}</p>}
-            {rulesQuery.isPending ? (
-            <div className="border-t border-[var(--border)] pt-4">
-              <h3 className="font-display font-bold text-lg">Reglas de auto-categorización</h3>
-              <p className="text-sm text-[var(--dim)] mt-1">Si el concepto contiene una palabra, la app pone sola esa categoría. Ejemplo: «OXXO» → Alimentación.</p>
-              <p className="text-sm text-[var(--dim)] mt-2">Cargando reglas…</p>
-            </div>
-            ) : rulesQuery.error ? (
-            <div className="border-t border-[var(--border)] pt-4">
-              <h3 className="font-display font-bold text-lg">Reglas de auto-categorización</h3>
-              <p className="text-sm text-[var(--dim)] mt-1">Si el concepto contiene una palabra, la app pone sola esa categoría. Ejemplo: «OXXO» → Alimentación.</p>
-              <p className="text-sm text-[var(--red)] mt-2">No se pudieron cargar las reglas. Si es la primera vez, ejecute supabase/category-rules.sql en Supabase.</p>
-            </div>
-            ) : rules.length===0 ? (
-            <div className="border-t border-[var(--border)] pt-4">
-              <h3 className="font-display font-bold text-lg">Reglas de auto-categorización</h3>
-              <p className="text-sm text-[var(--dim)] mt-1">Si el concepto contiene una palabra, la app pone sola esa categoría. Ejemplo: «OXXO» → Alimentación.</p>
-                <form className="grid md:grid-cols-[1fr_1fr_auto] gap-2 items-end mt-3" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!ruleKeyword.trim()||!ruleCat) return; saveRule.mutate({keyword:ruleKeyword.trim(),categoryId:Number(ruleCat)},{onSuccess:()=>{setRuleKeyword("");setRuleCat("");}});}}>
-                  <div><Label htmlFor="rule-keyword">Palabra o frase</Label><input id="rule-keyword" aria-label="Palabra o frase de la regla" className={inputCls} value={ruleKeyword} onChange={e=>setRuleKeyword(e.target.value)} placeholder="Ej. OXXO" /></div>
-                  <div><Label htmlFor="rule-cat">Categoría</Label><select id="rule-cat" aria-label="Categoría de la regla" className={inputCls} value={ruleCat} onChange={e=>setRuleCat(e.target.value)}><option value="">Seleccione…</option>{data.categories.filter(c=>c.kind==="expense"&&c.isActive===1).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-                  <button className={btnPrimary} disabled={saveRule.isPending || !ruleKeyword.trim() || !ruleCat}>Agregar regla</button>
-                </form>
-                {saveRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(saveRule.error)}</p>}
-              <p className="text-sm text-[var(--dim)] mt-3">Sin reglas todavía.</p>
-                {delRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(delRule.error)}</p>}
-            </div>
-            ) : (
-            <CollapsibleCard
-              flat
-              className="border-t border-[var(--border)] pt-4"
-              title={<h3 className="font-display font-bold text-lg">Reglas de auto-categorización</h3>}
-              above={<>
-              <p className="text-sm text-[var(--dim)] mt-1">Si el concepto contiene una palabra, la app pone sola esa categoría. Ejemplo: «OXXO» → Alimentación.</p>
-                <form className="grid md:grid-cols-[1fr_1fr_auto] gap-2 items-end mt-3" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!ruleKeyword.trim()||!ruleCat) return; saveRule.mutate({keyword:ruleKeyword.trim(),categoryId:Number(ruleCat)},{onSuccess:()=>{setRuleKeyword("");setRuleCat("");}});}}>
-                  <div><Label htmlFor="rule-keyword">Palabra o frase</Label><input id="rule-keyword" aria-label="Palabra o frase de la regla" className={inputCls} value={ruleKeyword} onChange={e=>setRuleKeyword(e.target.value)} placeholder="Ej. OXXO" /></div>
-                  <div><Label htmlFor="rule-cat">Categoría</Label><select id="rule-cat" aria-label="Categoría de la regla" className={inputCls} value={ruleCat} onChange={e=>setRuleCat(e.target.value)}><option value="">Seleccione…</option>{data.categories.filter(c=>c.kind==="expense"&&c.isActive===1).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-                  <button className={btnPrimary} disabled={saveRule.isPending || !ruleKeyword.trim() || !ruleCat}>Agregar regla</button>
-                </form>
-                {saveRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(saveRule.error)}</p>}
-                <p className="text-sm text-[var(--dim)] mt-1">{rules.length} {rules.length===1?"regla":"reglas"}</p>
-              </>}
-            >
-              <div className="divide-y divide-[var(--border)] mt-2">{rules.map(r=>{ const canDeleteRule=isAdmin || r.createdByProfileId===undefined || (r.createdByProfileId!=null && r.createdByProfileId===data.myProfileId); return (<div key={r.id} className="py-2 flex justify-between gap-2 text-sm"><span>Si el concepto contiene «<b>{r.keyword}</b>» → <b>{r.categoryName}</b></span>{canDeleteRule && <button type="button" aria-label={`Eliminar la regla ${r.keyword}`} className="text-xs underline text-[var(--red)] shrink-0" disabled={delRule.isPending} onClick={()=>delRule.mutate(r.id)}>Eliminar</button>}</div>); })}</div>
-                {delRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(delRule.error)}</p>}
-            </CollapsibleCard>
-            )}
-          </section>
+          <Suspense fallback={CategoriasViewFallback}><CategoriasView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="analisis" && data?.household && (<ModuleBoundary module="analisis" moduleLabel="Análisis" onGoHome={() => goTab("inicio")} render={() => (
@@ -4217,348 +4078,20 @@ export function App(){
         )} />)}
 
         {effTab==="recurrentes" && (<ModuleBoundary module="recurrentes" moduleLabel="Gastos recurrentes" onGoHome={() => goTab("inicio")} render={() => (
-          <section>
-            {recRulesQuery.isPending ? (
-              <p className="text-sm text-[var(--dim)]">Cargando gastos recurrentes…</p>
-            ) : recRulesQuery.error ? (
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
-                <h3 className="font-display font-bold text-lg">Gastos recurrentes</h3>
-                <p className="text-sm text-[var(--red)] mt-1">No se pudieron cargar las reglas. Si es la primera vez, ejecute supabase/recurring-rules.sql en Supabase.</p>
-              </div>
-            ) : (<>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5">
-              <h3 className="font-display font-bold text-lg">Pendientes de confirmar</h3>
-              <p className="text-sm text-[var(--dim)] mt-1">Cuando vence una fecha, llega un aviso a la campana. Confirme para registrar el gasto u omita solo esa fecha.</p>
-              {recPending.length===0 ? (
-                <p className="text-sm text-[var(--dim)] mt-3">Sin avisos pendientes.</p>
-              ) : (
-                <div className="divide-y divide-[var(--border)] mt-2">{recPending.map(pp=>(<div key={pp.id} className="py-3">
-                  <div className="flex justify-between gap-2"><p className="font-semibold text-sm">{pp.concept}</p><p className="font-semibold text-sm whitespace-nowrap">{money(pp.amount)}</p></div>
-                  <p className="text-xs text-[var(--dim)] mt-0.5">{pp.dueDate===todayISO()?`Vence hoy`:`Venció el ${fmtDate(pp.dueDate)}`} · {pp.accountName ?? "Sin cuenta"}{pp.categoryName?` · ${pp.categoryName}`:""}</p>
-                  <div className="flex gap-2 mt-2">
-                    <button type="button" aria-label={`Confirmar ${pp.concept} de ${money(pp.amount)}`} className={btnPrimary} disabled={confirmRecOcc.isPending} onClick={()=>confirmRecOcc.mutate(pp.id)}>Confirmar</button>
-                    <button type="button" aria-label={`Omitir ${pp.concept} de ${money(pp.amount)}`} className={btnGhost} disabled={skipRecOcc.isPending} onClick={()=>skipRecOcc.mutate(pp.id)}>Omitir</button>
-                  </div>
-                </div>))}</div>
-              )}
-              {(confirmRecOcc.error || skipRecOcc.error) && <p className="text-sm text-[var(--red)] mt-2">{String(confirmRecOcc.error || skipRecOcc.error)}</p>}
-            </div>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-3">
-              <div className="flex justify-between items-start gap-2">
-                <div><h3 className="font-display font-bold text-lg">Reglas</h3><p className="text-sm text-[var(--dim)] mt-1">Un gasto que se repite. La app nunca registra sola: avisa y usted confirma.</p></div>
-                <button type="button" aria-label="Nueva regla de gasto recurrente" className={btnPrimary} onClick={()=>openRecForm()}>+ Nueva regla</button>
-              </div>
-              {recRules.length===0 ? (
-                <p className="text-sm text-[var(--dim)] mt-3">Sin reglas todavía.</p>
-              ) : (
-                <div className="divide-y divide-[var(--border)] mt-2">{recRules.map(r=>(<div key={r.id} className="py-3">
-                  <div className="flex justify-between gap-2"><p className="font-semibold text-sm">{r.concept}</p><p className="font-semibold text-sm whitespace-nowrap">{money(r.amount)}</p></div>
-                  <p className="text-xs text-[var(--dim)] mt-0.5">{r.accountName ?? "Sin cuenta"}{r.categoryName?` · ${r.categoryName}`:""} · {recWhenText(r)}</p>
-                  <p className="text-xs text-[var(--dim)] mt-0.5">{r.nextDueDate?`Próxima: ${fmtDate(r.nextDueDate)}`:"Sin próximas fechas"} · {r.isActive===1?"Activa":"Pausada"}{r.needsReview?" · Revisar":""}</p>
-                  {r.needsReview && <p className="text-xs text-[var(--red)] mt-1">La cuenta o la categoría de esta regla ya no existe. Corríjala para volver a recibir avisos.</p>}
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    <button type="button" aria-label={r.isActive===1?`Pausar la regla ${r.concept}`:`Reanudar la regla ${r.concept}`} className={btnGhost} disabled={setRecActive.isPending} onClick={()=>setRecActive.mutate({id:r.id,isActive:r.isActive===1?0:1})}>{r.isActive===1?"Pausar":"Reanudar"}</button>
-                    <button type="button" aria-label={`Editar la regla ${r.concept}`} className={btnGhost} onClick={()=>openRecForm(r)}>Editar</button>
-                    {recDelId===r.id ? (<><button type="button" aria-label={`Confirmar eliminar la regla ${r.concept}`} className={btnDanger} disabled={delRecRule.isPending} onClick={()=>delRecRule.mutate(r.id)}>Sí, eliminar</button><button type="button" className={btnGhost} onClick={()=>setRecDelId(null)}>Cancelar</button></>) : (<button type="button" aria-label={`Eliminar la regla ${r.concept}`} className={btnGhost} onClick={()=>setRecDelId(r.id)}>Eliminar</button>)}
-                  </div>
-                </div>))}</div>
-              )}
-              {(delRecRule.error || setRecActive.error) && <p className="text-sm text-[var(--red)] mt-2">{String(delRecRule.error || setRecActive.error)}</p>}
-            </div>
-            {recFormOpen && (<form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-3 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!recConcept.trim()||!recAmount||!recAccount) return; saveRecRule.mutate({id:recEditId??undefined,concept:recConcept.trim(),amount:Number(recAmount),accountId:Number(recAccount),categoryId:recCat?Number(recCat):null,frequency:recFreq,dayOfMonth:recFreq==="monthly"?Number(recDay):null,weekday:recFreq==="weekly"?Number(recWeekday):null,startDate:recStart,endDate:recEnd||null,visibility:recVis},{onSuccess:()=>{setRecFormOpen(false);setRecEditId(null);}});}}>
-              <h3 className="font-display font-bold text-lg">{recEditId?"Editar regla":"Nueva regla"}</h3>
-              <div><Label htmlFor="rec-concept">Concepto</Label><input id="rec-concept" aria-label="Concepto del gasto recurrente" required className={inputCls} value={recConcept} onChange={e=>setRecConcept(e.target.value)} placeholder="Ej. Renta" /></div>
-              <div><Label htmlFor="rec-amount">Importe</Label><input id="rec-amount" aria-label="Importe del gasto recurrente" required type="number" min="0.01" step="0.01" inputMode="decimal" className={inputCls} value={recAmount} onChange={e=>setRecAmount(e.target.value)} placeholder="0.00" /></div>
-              <div><Label htmlFor="rec-account">Cuenta</Label><select id="rec-account" aria-label="Cuenta del gasto recurrente" className={inputCls} value={recAccount} onChange={e=>setRecAccount(e.target.value)}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
-              <div><Label htmlFor="rec-cat">Categoría</Label><select id="rec-cat" aria-label="Categoría del gasto recurrente" className={inputCls} value={recCat} onChange={e=>setRecCat(e.target.value)}><option value="">Sin categoría</option>{data.categories.filter(c=>c.kind==="expense"&&c.isActive===1).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-              <div>
-                <span className="text-xs font-semibold tracking-wide text-[var(--dim)] block mb-1">Frecuencia</span>
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Frecuencia del gasto recurrente">
-                  {(["weekly","biweekly","monthly"] as const).map(f=>(<button key={f} type="button" aria-label={`Repetir cada ${f==="weekly"?"semana":f==="biweekly"?"quincena":"mes"}`} onClick={()=>setRecFreq(f)} className={`rounded-full py-2.5 text-[13px] font-bold ${recFreq===f?"bg-[var(--accent)] text-[var(--accent-text)]":"border border-[var(--border)]"}`}>{recFreqLabel(f)}</button>))}
-                </div>
-              </div>
-              {recFreq==="monthly" && <div><Label htmlFor="rec-day">Día del mes</Label><input id="rec-day" aria-label="Día del mes del gasto recurrente" type="number" min={1} max={31} className={inputCls} value={recDay} onChange={e=>setRecDay(e.target.value)} /><p className="text-xs text-[var(--dim)] mt-1">Si el mes no tiene ese día, se ajusta al último día del mes.</p></div>}
-              {recFreq==="weekly" && <div><Label htmlFor="rec-weekday">Día de la semana</Label><select id="rec-weekday" aria-label="Día de la semana del gasto recurrente" className={inputCls} value={recWeekday} onChange={e=>setRecWeekday(e.target.value)}>{["domingo","lunes","martes","miércoles","jueves","viernes","sábado"].map((w,i)=>(<option key={w} value={i}>{w}</option>))}</select></div>}
-              {recFreq==="biweekly" && <p className="text-sm text-[var(--dim)]">Cada 14 días a partir de la fecha de inicio.</p>}
-              <div className="grid grid-cols-2 gap-2">
-                <div><Label htmlFor="rec-start">Fecha de inicio</Label><input id="rec-start" aria-label="Fecha de inicio del gasto recurrente" type="date" required className={inputCls} value={recStart} onChange={e=>setRecStart(e.target.value)} /></div>
-                <div><Label htmlFor="rec-end">Fecha de término (opcional)</Label><input id="rec-end" aria-label="Fecha de término del gasto recurrente" type="date" className={inputCls} value={recEnd} onChange={e=>setRecEnd(e.target.value)} /></div>
-              </div>
-              <div>
-                <span className="text-xs font-semibold tracking-wide text-[var(--dim)] block mb-1">Visibilidad</span>
-                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Visibilidad del gasto recurrente">
-                  <button type="button" aria-label="Gasto recurrente compartido" onClick={()=>setRecVis("shared")} className={`rounded-full py-2.5 text-[13px] font-bold ${recVis==="shared"?"bg-[var(--green)] text-[var(--bg)]":"border border-[var(--border)]"}`}>Compartido</button>
-                  <button type="button" aria-label="Gasto recurrente privado" onClick={()=>setRecVis("private")} className={`rounded-full py-2.5 text-[13px] font-bold ${recVis==="private"?"bg-[var(--accent)] text-[var(--accent-text)]":"border border-[var(--border)]"}`}>Privado</button>
-                </div>
-              </div>
-              {saveRecRule.error && <p className="text-sm text-[var(--red)]">{String(saveRecRule.error)}</p>}
-              <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setRecFormOpen(false);setRecEditId(null);}}>Cancelar</button><button className={btnPrimary+" flex-1"} disabled={saveRecRule.isPending || !recConcept.trim() || !recAmount || !recAccount}>{saveRecRule.isPending?"Guardando…":recEditId?"Guardar cambios":"Crear regla"}</button></div>
-            </form>)}
-            </>)}
-          </section>
+          <Suspense fallback={RecurrentesViewFallback}><RecurrentesView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="perfiles" && (<ModuleBoundary module="perfiles" moduleLabel="Perfiles" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Perfiles</h2>
-              <p className="text-[13px] text-[var(--dim)]">Personas del hogar.</p>
-            </div>
-            <div className="grid md:grid-cols-[320px_1fr] gap-4 md:gap-6 items-start">
-            <div style={{gridColumn:"1 / -1"}} className="bg-[var(--accent)] text-[var(--accent-text)] rounded-2xl p-4 sm:p-5 flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-[200px]"><p className="font-display font-bold text-lg">Perfil en uso</p><p className="text-xs opacity-80">Lo que ve en este dispositivo.</p></div>
-              <select aria-label="Perfil actual en este dispositivo" className="rounded-xl bg-[var(--surface)] text-[var(--text)] px-3 py-2.5 font-semibold" value={me?me.id:""} onChange={e=>pickProfile(Number(e.target.value))}>
-                {data.profiles.map(x=><option key={x.id} value={x.id}>{fullName(x)} — {x.role==="admin"?"Administrador":"Integrante"}</option>)}
-              </select>
-              <span className="text-sm font-bold">{isAdmin?"Ve todo lo compartido.":"Ve lo compartido y sus privados."}</span>
-            </div>
-            {!profCreateOpen ? (
-            <button type="button" aria-expanded={profCreateOpen} aria-label="Agregar una persona nueva" className="flex items-center gap-2 py-1 text-left [touch-action:manipulation]" onClick={()=>setProfCreateOpen(true)}>
-              <span aria-hidden="true" className="text-xl leading-none font-bold text-[var(--accent)]">+</span>
-              <span className="font-semibold text-sm">Nueva persona</span>
-            </button>
-            ) : (
-            <>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">Agregar persona</h3>
-              <button type="button" aria-label="Cerrar el formulario de nueva persona" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>setProfCreateOpen(false)}>−</button>
-            </div>
-            <form className="space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveProf.mutate();}}>
-              <div className="grid grid-cols-2 gap-2"><div><Label htmlFor="prof-name">Nombre</Label><input id="prof-name" aria-label="Nombre de la persona" required className={inputCls} value={profName} onChange={e=>setProfName(e.target.value)} /></div><div><Label htmlFor="prof-last">Apellido</Label><input id="prof-last" aria-label="Apellido de la persona" className={inputCls} value={profLast} onChange={e=>setProfLast(e.target.value)} /></div></div>
-              <p className="text-xs text-[var(--dim)]">El nombre no se toma del correo.</p>
-              <div><Label htmlFor="prof-kind">Tipo de perfil</Label><select id="prof-kind" aria-label="Tipo de perfil" className={inputCls} value={profKind} onChange={e=>setProfKind(e.target.value as "adult"|"dependent")}><option value="adult">Adulto</option><option value="dependent">Dependiente</option></select></div>
-              {profKind==="dependent" && <div><Label htmlFor="prof-type">Relación</Label><select id="prof-type" aria-label="Relación del dependiente" className={inputCls} value={profType} onChange={e=>setProfType(e.target.value)}><option>Hijo/a menor</option><option>Hijo/a adulto</option><option>Padre/Madre</option><option>Otro dependiente</option></select></div>}
-              {profKind==="adult" && <>
-                <div><Label htmlFor="prof-email">Correo (para invitar)</Label><input id="prof-email" aria-label="Correo de la persona" type="email" className={inputCls} value={profEmail} onChange={e=>setProfEmail(e.target.value)} placeholder="pareja@correo.com" /></div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div><Label htmlFor="prof-income">Ingreso neto mensual ($)</Label><input id="prof-income" aria-label="Ingreso neto mensual" type="number" min="0" className={inputCls} value={profIncome} onChange={e=>setProfIncome(e.target.value)} /></div>
-                  <div><Label htmlFor="prof-fixed">Compromisos fijos ($)</Label><input id="prof-fixed" aria-label="Compromisos fijos mensuales" type="number" min="0" className={inputCls} value={profFixed} onChange={e=>setProfFixed(e.target.value)} /></div>
-                </div>
-                <Help><b>Capacidad</b> = ingreso − compromisos.</Help>
-              </>}
-              <button className={btnPrimary+" w-full"}>Agregar persona</button>
-            </form>
-            </>
-            )}
-            <div className="space-y-6">
-              <div className="divide-y divide-[var(--border)]">
-              {data.profiles.map(p=>(
-                <div key={p.id} className="py-3">
-                  <p className="font-display font-bold text-lg">{fullName(p)} <span className="text-xs font-normal bg-[var(--surface2)] rounded-full px-2 py-0.5">{p.kind==="adult"?"Adulto":`Dependiente · ${p.dependentType||""}`}</span> <span className={`text-xs font-bold rounded-full px-2 py-0.5 ${p.role==="admin"?"bg-[var(--gold)] text-[#13262E]":"bg-[var(--surface2)]"}`}>{p.role==="admin"?"Administrador del hogar":"Integrante"}</span></p>
-                  {p.kind==="adult" ? <p className="text-sm text-[var(--dim)]">Ingreso {money(p.monthlyIncome)} · Compromisos {money(p.fixedCommitments)} · <b className="text-[var(--text)] whitespace-nowrap">Capacidad {money(p.capacity)}</b>{p.email?` · ${p.email}`:""}</p> : <p className="text-sm text-[var(--dim)]">No aporta ni vota.</p>}
-                  <div className="flex gap-3 mt-1">
-                    <button aria-label={`Editar nombre de ${fullName(p)}`} className="text-xs underline" onClick={()=>{setEditProfId(p.id);setEditProfName(p.name);setEditProfLast(p.lastName||"");}}>Editar nombre</button>
-                    {isAdmin && <button aria-label={`Eliminar perfil de ${fullName(p)}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteProfId(confirmDeleteProfId===p.id?null:p.id)}>Eliminar</button>}
-                  </div>
-                  {editProfId===p.id && <span className="flex gap-1 mt-2"><input aria-label="Editar nombre" className={inputCls+" w-28"} value={editProfName} onChange={e=>setEditProfName(e.target.value)} /><input aria-label="Editar apellido" className={inputCls+" w-28"} value={editProfLast} onChange={e=>setEditProfLast(e.target.value)} /><button aria-label="Guardar nombre editado" className={btnPrimary} onClick={()=>saveProfEdit.mutate()}>Guardar</button></span>}
-                  {isAdmin && confirmDeleteProfId===p.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este perfil?</p><p className="text-xs text-[var(--dim)] mt-1">«{fullName(p)}». Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la eliminación del perfil ${fullName(p)}`} className={btnPrimary} disabled={delProf.isPending} onClick={()=>delProf.mutate(p.id)}>{delProf.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label="Cancelar la eliminación del perfil" className={btnGhost} onClick={()=>setConfirmDeleteProfId(null)}>Cancelar</button></div></div>}
-                </div>
-              ))}
-              </div>
-              {data.profiles.length===0 && <div className="text-center"><p className="font-display font-bold text-lg">Sin perfiles</p><p className="text-sm text-[var(--dim)] mt-1">Agregue a los adultos del hogar.</p></div>}
-              {data.invitations.length===0 ? (
-              <div>
-                <h3 className="font-display font-bold text-lg">Invitaciones al hogar</h3>
-                <p className="text-sm text-[var(--dim)] mt-1">Enlace directo, un solo uso, 7 días.</p>
-                {isAdmin ? <div className="flex flex-wrap gap-2 mt-3"><input aria-label="Correo del invitado" type="email" placeholder="correo@ejemplo.com" className={inputCls+" flex-1 min-w-[180px]"} value={invEmail2} onChange={e=>setInvEmail2(e.target.value)} /><input aria-label="Nombre del invitado opcional" placeholder="Nombre (opcional, lo confirma él/ella)" className={inputCls+" flex-1 min-w-[160px]"} value={invName2} onChange={e=>setInvName2(e.target.value)} /><button aria-label="Enviar invitación al hogar" className={btnPrimary} onClick={()=>createInv.mutate()} disabled={!invEmail2 || createInv.isPending}>Invitar</button></div> : <p className="text-sm mt-2">Solo el administrador envía invitaciones.</p>}
-                {createInv.isSuccess && <p className="text-sm text-[var(--green)] mt-2">{(createInv.data as {reused?:boolean})?.reused?"Se reutilizó la invitación pendiente.":"Invitación pendiente."}</p>}
-                {hhInvResult && (
-                  <div className="text-sm space-y-2 mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)]">
-                    <p className="font-bold">Enlace de invitación listo{hhInvResult.emailSent?" · también se envió el correo.":""}</p>
-                    <p className="break-all bg-[var(--surface)] border border-[var(--border)] rounded-xl p-2 text-xs">{hhInvResult.inviteUrl}</p>
-                    <div className="flex gap-2 flex-wrap">
-                      <button type="button" className={btnPrimary+" flex-1"} onClick={()=>copyLink(inviteMessage(hhInvResult.inviteUrl))}>{copiedLink===inviteMessage(hhInvResult.inviteUrl)?"Invitación copiada":"Copiar invitación"}</button>
-                      <a className={btnGhost+" flex-1 flex items-center justify-center text-center"} href={`https://wa.me/?text=${encodeURIComponent(inviteMessage(hhInvResult.inviteUrl))}`} target="_blank" rel="noreferrer">Compartir por WhatsApp</a>
-                    </div>
-                    {!hhInvResult.emailConfigured && <p className="text-xs text-[var(--dim)]">El correo no está configurado; comparta el enlace por WhatsApp.</p>}
-                  </div>
-                )}
-                {createInv.error && <p className="text-sm text-[var(--red)] mt-2">{String(createInv.error)}</p>}
-                <GenericHouseholdInvite householdId={hh.id} householdName={hh.name} isAdmin={isAdmin} api={api} copyLink={copyLink} copiedLink={copiedLink} />
-                <HouseholdCode householdId={hh.id} householdName={hh.name} isAdmin={isAdmin} api={api} copyLink={copyLink} copiedLink={copiedLink} />
-                <div className="divide-y divide-[var(--border)] mt-2">
-                  <p className="text-sm text-[var(--dim)] py-2">Sin invitaciones registradas.</p>
-                </div>
-              </div>
-              ) : (
-              <CollapsibleCard
-                flat
-                title={<h3 className="font-display font-bold text-lg">Invitaciones al hogar</h3>}
-                above={<>
-                <p className="text-sm text-[var(--dim)] mt-1">Enlace directo, un solo uso, 7 días.</p>
-                {isAdmin ? <div className="flex flex-wrap gap-2 mt-3"><input aria-label="Correo del invitado" type="email" placeholder="correo@ejemplo.com" className={inputCls+" flex-1 min-w-[180px]"} value={invEmail2} onChange={e=>setInvEmail2(e.target.value)} /><input aria-label="Nombre del invitado opcional" placeholder="Nombre (opcional, lo confirma él/ella)" className={inputCls+" flex-1 min-w-[160px]"} value={invName2} onChange={e=>setInvName2(e.target.value)} /><button aria-label="Enviar invitación al hogar" className={btnPrimary} onClick={()=>createInv.mutate()} disabled={!invEmail2 || createInv.isPending}>Invitar</button></div> : <p className="text-sm mt-2">Solo el administrador envía invitaciones.</p>}
-                {createInv.isSuccess && <p className="text-sm text-[var(--green)] mt-2">{(createInv.data as {reused?:boolean})?.reused?"Se reutilizó la invitación pendiente.":"Invitación pendiente."}</p>}
-                {hhInvResult && (
-                  <div className="text-sm space-y-2 mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)]">
-                    <p className="font-bold">Enlace de invitación listo{hhInvResult.emailSent?" · también se envió el correo.":""}</p>
-                    <p className="break-all bg-[var(--surface)] border border-[var(--border)] rounded-xl p-2 text-xs">{hhInvResult.inviteUrl}</p>
-                    <div className="flex gap-2 flex-wrap">
-                      <button type="button" className={btnPrimary+" flex-1"} onClick={()=>copyLink(inviteMessage(hhInvResult.inviteUrl))}>{copiedLink===inviteMessage(hhInvResult.inviteUrl)?"Invitación copiada":"Copiar invitación"}</button>
-                      <a className={btnGhost+" flex-1 flex items-center justify-center text-center"} href={`https://wa.me/?text=${encodeURIComponent(inviteMessage(hhInvResult.inviteUrl))}`} target="_blank" rel="noreferrer">Compartir por WhatsApp</a>
-                    </div>
-                    {!hhInvResult.emailConfigured && <p className="text-xs text-[var(--dim)]">El correo no está configurado; comparta el enlace por WhatsApp.</p>}
-                  </div>
-                )}
-                {createInv.error && <p className="text-sm text-[var(--red)] mt-2">{String(createInv.error)}</p>}
-                <GenericHouseholdInvite householdId={hh.id} householdName={hh.name} isAdmin={isAdmin} api={api} copyLink={copyLink} copiedLink={copiedLink} />
-                <HouseholdCode householdId={hh.id} householdName={hh.name} isAdmin={isAdmin} api={api} copyLink={copyLink} copiedLink={copiedLink} />
-                <p className="text-sm text-[var(--dim)] mt-1">{data.invitations.length} {data.invitations.length===1?"invitación":"invitaciones"} · {invitationCounts(data.invitations).pending} pendientes{data.invitations.filter(i=>i.requested&&i.status==="pending").length>0 && <> · {data.invitations.filter(i=>i.requested&&i.status==="pending").length} solicitudes</>}</p>
-                </>}
-              >
-                <div className="divide-y divide-[var(--border)] mt-2">
-                  {data.invitations.map(iv=>(
-                    iv.requested ? (
-                      <JoinRequestRow key={iv.id} inv={iv} isAdmin={isAdmin} busy={respondJoinReq.isPending} householdName={hh.name} onRespond={(id,accept)=>respondJoinReq.mutate({id,accept})} onDelete={(id)=>delInv.mutate(id)} />
-                    ) : (
-                    <div key={iv.id} className="py-2.5 text-sm">
-                      <div className="flex justify-between gap-2 flex-wrap"><span><b>{iv.email}</b>{iv.invitedName?` · ${iv.invitedName}`:""}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 ${iv.status==="accepted"?"bg-green-100 text-green-800":iv.status==="rejected"?"bg-red-100 text-red-800":"bg-[var(--surface2)]"}`}>{iv.status==="accepted"?"Aceptada":iv.status==="rejected"?"Rechazada":"Pendiente"}</span></div>
-                      {iv.status==="pending" && <div className="mt-2 space-y-2">{(()=>{ const isInvitee = myEmail.trim().toLowerCase() !== "" && iv.email.trim().toLowerCase() === myEmail.trim().toLowerCase(); return isInvitee ? (<><div className="grid grid-cols-2 gap-2"><input aria-label={`Nombre de quien acepta ${iv.email}`} placeholder="Su nombre" className={inputCls} value={acceptFirst[iv.id]||iv.invitedName||""} onChange={e=>setAcceptFirst({...acceptFirst,[iv.id]:e.target.value})} /><input aria-label={`Apellido de quien acepta ${iv.email}`} placeholder="Su apellido" className={inputCls} value={acceptLast[iv.id]||""} onChange={e=>setAcceptLast({...acceptLast,[iv.id]:e.target.value})} /></div><div className="flex gap-2 flex-wrap"><button aria-label={`Aceptar invitación de ${iv.email}`} className={btnPrimary} onClick={()=>respondInv2.mutate({id:iv.id,accept:true})}>Aceptar y entrar</button><button aria-label={`Rechazar invitación de ${iv.email}`} className={btnGhost} onClick={()=>respondInv2.mutate({id:iv.id,accept:false})}>Rechazar</button>{isAdmin && <><button aria-label={`Reenviar invitación a ${iv.email}`} className="text-xs underline font-bold" onClick={()=>resendInv.mutate({kind:"household",invitationId:iv.id})} disabled={resendInv.isPending}>{resendInv.isPending?"Reenviando…":"Reenviar invitación"}</button><button aria-label={`Borrar invitación de ${iv.email}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDelInvId(confirmDelInvId===iv.id?null:iv.id)}>Borrar</button></>}</div></>) : (<><p className="text-sm">Invitación enviada a {iv.invitedName?`${iv.invitedName} (${iv.email})`:iv.email} — pendiente de aceptar.</p>{isAdmin && <div className="flex gap-2 flex-wrap"><button aria-label={`Reenviar invitación a ${iv.email}`} className="text-xs underline font-bold" onClick={()=>resendInv.mutate({kind:"household",invitationId:iv.id})} disabled={resendInv.isPending}>{resendInv.isPending?"Reenviando…":"Reenviar invitación"}</button><button aria-label={`Borrar invitación de ${iv.email}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDelInvId(confirmDelInvId===iv.id?null:iv.id)}>Borrar</button></div>}</>); })()}{confirmDelInvId===iv.id && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar esta invitación?</p><p className="text-xs text-[var(--dim)] mt-1">El enlace dejará de funcionar. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la eliminación de la invitación de ${iv.email}`} className={btnPrimary} disabled={delInv.isPending} onClick={()=>delInv.mutate(iv.id)}>{delInv.isPending?"Eliminando…":"Eliminar"}</button><button type="button" aria-label="Cancelar la eliminación de la invitación" className={btnGhost} onClick={()=>setConfirmDelInvId(null)}>Cancelar</button></div></div>}</div>}
-                    </div>
-                    )
-                  ))}
-                </div>
-              </CollapsibleCard>
-              )}
-              <JoinHouseholdByCode api={api} defaultFirstName={meEarly?.name ?? ""} defaultLastName={meEarly?.lastName ?? ""} />
-              <div><h3 className="font-display font-bold text-lg">Fecha de corte del hogar: día {hh.cutoffDay}</h3><p className="text-sm text-[var(--dim)] mt-1">El mes se consulta por calendario; la fecha de corte está en Hogar.</p></div>
-            </div>
-            </div>
-          </section>
+          <Suspense fallback={PerfilesViewFallback}><PerfilesView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         
         {effTab==="personal" && (<ModuleBoundary module="personal" moduleLabel="Personal" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Personal</h2>
-              <p className="text-[13px] text-[var(--dim)]">Su sueldo y sus gastos del día.</p>
-            </div>
-            {/* Héroe plano: cifra grande sin cáscara ni franja de acento. */}
-            <div>
-              <p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Restante de su sueldo · {fmtMonth(s.currentMonth).toUpperCase()}</p>
-              <p className="font-display text-4xl font-extrabold leading-tight mt-1 whitespace-nowrap">{money2(data.personal.remaining)}</p>
-              <p className="text-sm text-[var(--dim)] mt-1">Sueldo {money2(data.personal.salary)} − gastado {money2(data.personal.monthSpent)}.</p>
-              {activeGoalPlans.length>0 && <p className="text-sm mt-2">Te queda del mes: <b className="whitespace-nowrap">{money(Math.round((data.personal.remaining - monthSetAside)*100)/100)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</p>}
-              <div className="grid grid-cols-3 mt-3 text-center divide-x divide-[var(--border)]">
-                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Sueldo mensual</p><p className="font-display font-bold whitespace-nowrap text-[var(--green)]">{money(data.personal.salary)}</p></div>
-                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Total gastado</p><p className="font-display font-bold whitespace-nowrap text-[var(--red)]">{money(data.personal.monthSpent)}</p></div>
-                <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Gastos de hoy</p><p className="font-display font-bold whitespace-nowrap">{money(data.personal.todaySpent)}</p></div>
-              </div>
-            </div>
-            <div className="grid md:grid-cols-2 gap-4 md:gap-6 items-start">
-              <div className="space-y-3">
-                <form className="space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault();saveSalary.mutate();}}>
-                  <h2 className="font-display font-bold text-lg">Su sueldo mensual</h2>
-                  <div><Label htmlFor="salary">Sueldo mensual ($)</Label><input id="salary" aria-label="Sueldo mensual personal" type="number" min="0" className={inputCls} placeholder={String(data.personal.salary||"")} value={salaryInput} onChange={e=>setSalaryInput(e.target.value)} /></div>
-                  <button className={btnPrimary+" w-full"} disabled={saveSalary.isPending || !salaryInput}>Guardar sueldo</button>
-                  {data.personal.salary===0 && <Help>Registre su sueldo para ver su saldo restante.</Help>}
-                </form>
-                <form id="pers-exp-form" className="space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(persStep<3){ if(persStep===1 && !persAmt) return; setPersStep(persStep+1); scrollFormTop("pers-exp-form"); } else { const notice=requiredAccountNotice("expense",persAccount); if(notice){ setPersAccountError(notice); return; } savePersExp.mutate(); }}}>
-                  <h2 className="font-display font-bold text-lg">Gasto del día</h2>
-                  <p className="text-xs text-[var(--dim)]">Paso {persStep} de 3</p>
-                  <div className="h-1.5 bg-[var(--surface2)] rounded-full overflow-hidden" aria-hidden="true"><div className="h-full bg-[var(--gold)] rounded-full" style={{width:`${persStep*33.33}%`}} /></div>
-                  {ocrNoticePers && <p className="text-xs text-[var(--green)]">{ocrNoticePers}</p>}
-                  {persStep===1 && <>
-                  <div className="border border-dashed border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
-                    <p className="text-sm font-bold">¿Tiene el comprobante?</p>
-                    <p className="text-xs text-[var(--dim)]">Suba la foto y la app lee el importe, el concepto y la categoría. Puede revisar y corregir todo antes de guardar.</p>
-                    <label className={btnPrimary+" w-full mt-2 text-center cursor-pointer"} aria-label="Subir foto del comprobante al empezar">Subir foto del comprobante<input type="file" accept="image/*" className="hidden" aria-label="Archivo del comprobante" onChange={e=>{ const f=e.target.files?.[0]; void pickAndReadReceipt(f,"pers"); e.target.value=""; }} /></label>
-                    {persReceipt && <div className="flex items-center gap-2 mt-2"><img src={persReceipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setPersReceipt(null);setOcrDetailPers(null);setOcrLabelPers("");setOcrNoticePers("");setOcrErrorPers("");setOcrErrDetailPers("");}}>Quitar foto</button></div>}
-                    {persReceipt && <div className="mt-2">
-                      <button type="button" aria-label="Leer el comprobante de nuevo y llenar el gasto del día" className={btnGhost+" w-full"} disabled={ocrBusyPers} onClick={()=>void runOcr("pers")}>{ocrBusyPers?"Leyendo el comprobante…":"Leer el comprobante de nuevo"}</button>
-                      {ocrProgressPers && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressPers}</p>}
-                      {ocrErrorPers && <p className="text-xs text-[var(--red)] mt-1">{ocrErrorPers}</p>}
-                      {ocrErrDetailPers && <p className="text-xs text-[var(--dim)] mt-1">Detalle: {ocrErrDetailPers}</p>}
-                      <p className="text-xs text-[var(--dim)] mt-1">La lectura se hace en su dispositivo, sin costo.</p>
-                    </div>}
-                  </div>
-                  <div><Label htmlFor="pers-amt">Importe ($)</Label><input id="pers-amt" aria-label="Importe del gasto del día" type="number" min="0.01" step="0.01" required className={inputCls+" text-xl font-bold py-2"} value={persAmt} onChange={e=>setPersAmt(e.target.value)} /></div>
-                  <button type="button" className={btnPrimary+" w-full"} disabled={!persAmt} onClick={()=>{setPersStep(2); scrollFormTop("pers-exp-form");}}>Siguiente</button>
-                  </>}
-                  {persStep===2 && <>
-                  <div><Label htmlFor="pers-cat">Tipo de gasto</Label><select id="pers-cat" aria-label="Tipo de gasto del día" className={inputCls} value={persCat} onChange={e=>{setPersCat(e.target.value);setAppliedRulePers(null);}}><option value="">Sin categoría</option>{data.categories.filter(c=>c.kind==="expense"&&c.isActive===1).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="__new__">+ Nueva categoría…</option></select></div>
-                  {persCat==="__new__" && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
-                    <p className="text-sm">Escriba el nombre de la categoría nueva.</p>
-                    <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" placeholder="Ej. Barbería" maxLength={40} className={inputCls} value={newCatName} onChange={e=>setNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría y usarla" className={btnPrimary} disabled={!newCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"pers",name:newCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
-                    <button type="button" className="text-xs underline mt-2" onClick={()=>{setPersCat("");setNewCatName("");}}>Cancelar</button>
-                    {createCat.error && <p className="text-xs text-[var(--red)] mt-1">{String(createCat.error)}</p>}
-                  </div>}
-                  {ocrLabelPers && persCat==="" && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
-                    <p className="text-sm">La categoría sugerida «{ocrLabelPers}» no está en su hogar. Puede crearla ya ajustada a este ticket.</p>
-                    <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" className={inputCls} value={ocrNewCatName} onChange={e=>setOcrNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría sugerida y usarla" className={btnPrimary} disabled={!ocrNewCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"pers",name:ocrNewCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
-                    <button type="button" className="text-xs underline mt-2" onClick={()=>setOcrLabelPers("")}>Omitir, elegiré otra</button>
-                    {createCat.error && <p className="text-xs text-[var(--red)] mt-1">{String(createCat.error)}</p>}
-                  </div>}
-                  <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setPersStep(1); scrollFormTop("pers-exp-form");}}>Atrás</button><button type="button" className={btnPrimary+" flex-1"} disabled={persCat==="__new__"} onClick={()=>{setPersStep(3); scrollFormTop("pers-exp-form");}}>Siguiente</button></div>
-                  </>}
-                  {persStep===3 && <>
-                  <div><Label htmlFor="pers-concept">Concepto del gasto</Label><div className="flex gap-2"><input id="pers-concept" aria-label="Concepto del gasto del día" className={inputCls+" flex-1"} value={persConcept} onChange={e=>{setPersConcept(e.target.value);applyRuleTo(e.target.value,"pers");}} placeholder="Ej. Alimentos, transporte, café…" /><button type="button" aria-label={voiceBusyPers?"Escuchando…":"Dictar el gasto por voz"} title="Dictar por voz" className="shrink-0 w-11 rounded-xl border border-[var(--border)] bg-[var(--surface2)] flex items-center justify-center" disabled={voiceBusyPers} onClick={()=>startVoice("pers")}>{micIcon}</button></div>
-                  {voiceBusyPers && <p className="text-xs text-[var(--dim)] mt-1">Escuchando… Diga, por ejemplo, «gasté 320 en el súper».</p>}
-                  {voiceErrorPers && <p className="text-xs text-[var(--red)] mt-1">{voiceErrorPers}</p>}
-                  {voiceNoticePers && <p className="text-xs text-[var(--green)] mt-1">{voiceNoticePers}</p>}
-                  {appliedRulePers && <p className="text-xs text-[var(--dim)] mt-1">Regla aplicada: «{appliedRulePers.keyword}» → {appliedRulePers.categoryName}. Puede cambiarla en el paso 2.</p>}</div>
-                  <div><Label htmlFor="pers-account">¿De dónde se descuenta?</Label><select id="pers-account" aria-label="Cuenta del gasto del día" className={inputCls} value={persAccount} onChange={e=>{setPersAccount(e.target.value); setPersAccountError("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
-                  {persAccountError && <p className="text-sm text-[var(--red)]">{persAccountError}</p>}
-                  <div>
-                    <button type="button" aria-expanded={persMore} aria-label={persMore?"Ocultar más opciones del gasto del día":"Mostrar más opciones del gasto del día"} onClick={()=>setPersMore(o=>!o)} className="w-full text-left text-sm font-bold text-[var(--dim)] border border-[var(--border)] rounded-xl px-3 py-2.5">{persMore?"▾ Ocultar más opciones":"▸ Más opciones: comprobante"}</button>
-                    {persMore && (<div className="space-y-2 mt-3">
-                  <div><Label htmlFor="pers-receipt">Foto del comprobante (opcional)</Label><input id="pers-receipt" aria-label="Adjuntar foto del comprobante del gasto del día" type="file" accept="image/*" className="w-full text-sm" onChange={e=>{ void pickReceipt(e.target.files?.[0], setPersReceipt); }} />{persReceipt && <img src={persReceipt.preview} alt="Vista previa del comprobante del gasto del día" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)] mt-2" />}<p className="text-xs text-[var(--dim)] mt-1">Se guarda como comprobante.</p>
-                  {persReceipt && <div className="mt-2">
-                    <button type="button" aria-label="Leer el comprobante y llenar el gasto del día" className={btnPrimary+" w-full"} disabled={ocrBusyPers} onClick={()=>void runOcr("pers")}>{ocrBusyPers?"Leyendo el comprobante…":"Leer el comprobante"}</button>
-                    {ocrProgressPers && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressPers}</p>}
-                    {ocrErrorPers && <p className="text-xs text-[var(--red)] mt-1">{ocrErrorPers}</p>}
-                    {ocrErrDetailPers && <p className="text-xs text-[var(--dim)] mt-1">Detalle: {ocrErrDetailPers}</p>}
-                    {ocrNoticePers && <p className="text-xs text-[var(--green)] mt-1">{ocrNoticePers}</p>}
-                    {ocrDetailPers && <OcrDetail detail={ocrDetailPers} />}
-                    <p className="text-xs text-[var(--dim)] mt-1">La lectura se hace en su dispositivo, sin costo.</p>
-                  </div>}</div>
-                    </div>)}
-                  </div>
-                  {persReview.length>0 && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
-                    <p className="text-sm font-bold">Revisión de Mike</p>
-                    {persReview.map((w,i)=><p key={i} className="text-sm mt-1">{w}</p>)}
-                    <p className="text-xs text-[var(--dim)] mt-1">Es solo un aviso: puede guardar de todos modos.</p>
-                  </div>}
-                  <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setPersStep(2); scrollFormTop("pers-exp-form");}}>Atrás</button><button className={btnPrimary+" flex-1"} disabled={savePersExp.isPending || !persAmt}>Finalizar</button></div>
-                  <p className="text-xs text-[var(--dim)]">Se guarda hoy, en privado.</p>
-                  </>}
-                </form>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <h2 className="font-display font-bold text-lg">Gasto por categoría · <span className="whitespace-nowrap"><svg className="inline-block align-[-2px] text-[var(--dim)]" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> {fmtMonthShort(s.currentMonth)}</span></h2>
-                                    <Suspense fallback={DonutFallback}><CategoryChart data={data.personal.byCategory} detailOpen={catDetail!==null} palette={DONUT_PALETTE_INICIO} large reserveLine minIconPct={5} onSelect={(d)=>setCatDetail({categoryId:d.categoryId,name:d.name,total:d.total,month:s.currentMonth,pct:d.pct})} /></Suspense>
-                  <p className="text-sm mt-3 border-t border-[var(--border)] pt-2">Gastado en el mes: <b className="whitespace-nowrap">{money2(data.personal.monthSpent)}</b> · Restante: <b className="whitespace-nowrap">{money2(data.personal.remaining)}</b></p>
-                </div>
-                <div>
-                  <h2 className="font-display font-bold text-lg">Ingresos vs gastos · 3 meses atrás</h2>
-                  <Suspense fallback={BarsFallback}><MonthlyChart series={s.monthlySeries} currentMonth={s.currentMonth} todayMonth={todayISO().slice(0,7)} inicio onSelect={(kind,month,label)=>setIncExpDetail({kind,month,label})} /></Suspense>
-                </div>
-                <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
-                {data.personal.todayMovements.length===0 ? (
-                <div>
-                  <h2 className="font-display font-bold text-lg">Gastos del día ({data.personal.todayCount})</h2>
-                  <p className="text-sm text-[var(--dim)] mt-2">Hoy no se han registrado gastos.</p>
-                  <p className="text-sm mt-2">Total de hoy: <b className="whitespace-nowrap">{money2(data.personal.todaySpent)}</b></p>
-                </div>
-                ) : (
-                <CollapsibleCard
-                  flat
-                  title={<h2 className="font-display font-bold text-lg">Gastos del día ({data.personal.todayCount})</h2>}
-                  below={<>                  <p className="text-sm mt-2">Total de hoy: <b className="whitespace-nowrap">{money2(data.personal.todaySpent)}</b></p></>}
-                >
-                  {data.personal.todayMovements.map(m=>{ const full=data.movements.find(x=>x.id===m.id); return (
-                    <div key={m.id} className="flex justify-between gap-2 py-2 border-b border-[var(--border)] last:border-0 text-sm"><span className="min-w-0">{m.concept}<span className="block text-xs text-[var(--dim)]">{getCatName(m.categoryId)}{full?` · ${getAccName(full.accountId)}`:""}</span>{full?.receiptUrl && <button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>setReceiptView(full.receiptUrl)}>Ver comprobante</button>}<button aria-label={`Reversar el gasto ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>{setConfirmReverseId(m.id);setMvFilters(DEFAULT_MOVEMENTS_FILTER);goTab("movimientos");}}>Reversar</button></span><span className="flex items-center gap-2">{full?.receiptUrl && <img loading="lazy" decoding="async" src={full.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-8 h-8 object-cover rounded-lg border border-[var(--border)]" />}<b className="whitespace-nowrap shrink-0">−{fxLabel(full?.originalAmount, full?.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</b></span></div>
-                  ); })}
-                </CollapsibleCard>
-                )}
-              </div>
-            </div>
-          </section>
+          <Suspense fallback={PersonalViewFallback}><PersonalView ctx={moduleCtx} /></Suspense>
         )} />)}
 
         {effTab==="tandas" && (<ModuleBoundary module="tandas" moduleLabel="Tandas" onGoHome={() => goTab("inicio")} render={() => (
-          <TandasModule
+          <Suspense fallback={TandasViewFallback}><TandasModuleLazy
             tandas={allTandas}
             detailId={tandaDetailId}
             onDetailChange={setTandaDetailId}
@@ -4570,434 +4103,24 @@ export function App(){
             adultProfiles={data.profiles.filter(p=>p.kind==="adult").map(p=>({id:p.id,name:fullName(p)}))}
             detailDeps={tandaDetailDeps}
             permsFor={tandaPerms}
-          />
+          /></Suspense>
         )} />)}
 
         {effTab==="guia" && (<ModuleBoundary module="guia" moduleLabel="Guía de uso" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Guía de uso</h2>
-              <p className="text-[13px] text-[var(--dim)]">Instalación y guías.</p>
-            </div>
-            <div className="divide-y divide-[var(--border)]">
-              <div className="py-2.5 flex items-center gap-2">
-                <h2 className="font-display font-bold text-lg flex-1 min-w-0">Instalación en el celular</h2>
-                <button type="button" className={btnPrimary+" shrink-0"} onClick={handleInstallClick}>Cómo instalar</button>
-              </div>
-              <div className="py-2.5 flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <h2 className="font-display font-bold text-lg">Enviar comentarios</h2>
-                  <p className="text-sm text-[var(--dim)] mt-0.5">Dudas, errores o mejoras. El dueño de la app los revisa antes de hacer cambios.</p>
-                </div>
-                <button type="button" className={btnPrimary+" shrink-0"} aria-label="Enviar comentarios sobre la app" onClick={()=>setFeedbackOpen(true)}>Enviar comentarios</button>
-              </div>
-              <div className="py-2.5 flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <h2 className="font-display font-bold text-lg">Datos de demostración</h2>
-                  <p className="text-sm text-[var(--dim)] mt-0.5">Cargue datos de ejemplo para probar la app. Solo funciona sin movimientos.</p>
-                  {demo.error && <p className="text-xs text-[var(--red)] mt-1">{String(demo.error)}</p>}
-                  {demo.isSuccess && <p className="text-xs text-[var(--green)] mt-1">Demo cargada: datos con “(demo)”.</p>}
-                </div>
-                <button type="button" className={btnPrimary+" shrink-0"} aria-label="Cargar datos de demostración" onClick={()=>setShowDemoPreview(true)} disabled={demo.isPending || data.totalMovements>0} title={data.totalMovements>0?"La demo solo se carga sin movimientos":"Carga datos de ejemplo"}>{demo.isPending?"Cargando…":"Cargar demo"}</button>
-              </div>
-            </div>
-            {showDemoPreview && <div aria-label="Revise antes de cargar la demo" className="bg-[var(--surface)] border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5">
-              <p className="font-bold text-sm">Revise antes de cargar</p>
-              <p className="text-sm mt-1">Esto es lo que se va a cargar en su hogar. Revíselo antes de confirmar.</p>
-              <p className="font-bold text-sm mt-3">Se va a crear:</p>
-              <ul className="text-sm mt-1 space-y-1 list-disc pl-5">
-                <li>2 cuentas: Cuenta conjunta (demo) {money2(18500)} y Efectivo (demo) {money2(1200)}.</li>
-                <li>6 movimientos: Nómina (demo) {money2(35000)}, Nómina pareja (demo) {money2(28000)}, Renta (demo) {money2(8500)}, Súper (demo) {money2(4200)}, Luz + internet (demo) {money2(950)} y Gasolina (demo) {money2(600)}.</li>
-                <li>2 presupuestos de este mes: Alimentación {money2(6000)} y Vivienda {money2(9000)}.</li>
-                <li>Fondo de emergencia (demo): meta {money2(50000)}, con un aporte inicial de {money2(8000)}.</li>
-                <li>Meta Vacaciones (demo): {money2(30000)}, con {money2(7500)} de inicio y plan de {money2(3000)} al mes durante 8 meses, día 15 (fecha límite 15 de junio de {new Date().getFullYear()+1}).</li>
-                <li>3 partidas de patrimonio: Departamento (demo) {money2(850000)}, Auto (demo) {money2(180000)} e Hipoteca (demo) {money2(420000)}.</li>
-                <li>1 acuerdo en propuesta: “Gastos mayores a $1,500 se aprueban entre los dos (demo)”.</li>
-              </ul>
-              {(()=>{ const adults=data.profiles.filter(p=>p.kind==="adult"); const p0=data.profiles[0]; if(adults.length<2 && p0) return <><p className="font-bold text-sm mt-3">Se va a sobrescribir:</p><p className="text-sm mt-1">El perfil {fullName(p0)} pasará de ingreso {money2(p0.monthlyIncome)} a {money2(35000)} y de compromisos fijos {money2(p0.fixedCommitments)} a {money2(8000)}. Además se creará el perfil “Pareja (demo)” con ingreso {money2(28000)} y compromisos {money2(6000)}.</p></>; return <p className="text-sm mt-3">No se sobrescribe ningún perfil: su hogar ya tiene 2 adultos, así que no se crea “Pareja (demo)” ni se cambia ningún ingreso.</p>; })()}
-              <div className="flex gap-2 mt-3"><button type="button" aria-label="Confirmar la carga de la demo" className={btnPrimary} disabled={demo.isPending} onClick={()=>demo.mutate(undefined,{onSuccess:()=>{inv();setShowDemoPreview(false);}})}>{demo.isPending?"Cargando…":"Cargar demo"}</button><button type="button" aria-label="Cancelar la carga de la demo" className={btnGhost} onClick={()=>setShowDemoPreview(false)}>Cancelar</button></div>
-            </div>}
-            <div className="divide-y divide-[var(--border)]">
-              <div className="py-2.5"><p className="font-display font-bold text-lg">Gastos del día con comprobante</p><p className="text-sm text-[var(--dim)] mt-1">Suba la foto al empezar el gasto: la app lee el total en su dispositivo y llena el gasto.</p><button type="button" aria-label="Ir a Personal para probar la lectura del comprobante" className={btnGhost+" mt-2"} onClick={()=>{setPersStep(1); goTab("personal");}}>Probar en Personal</button></div>
-              <div className="py-2.5"><p className="font-display font-bold text-lg">Gráficas ingresos vs gastos</p><p className="text-sm text-[var(--dim)] mt-1">Por mes y por categoría.</p><button type="button" aria-label="Ir a Inicio para ver las gráficas" className={btnGhost+" mt-2"} onClick={()=>goTab("inicio")}>Ver gráficas</button></div>
-              <div className="py-2.5"><p className="font-display font-bold text-lg">Tandas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su tanda e invite por correo.</p><button type="button" aria-label="Ir a Tandas desde la guía" className={btnGhost+" mt-2"} onClick={()=>goTab("tandas")}>Ir a Tandas</button></div>
-            </div>
-            <CollapsibleCard
-              flat
-              title={<h2 className="font-display font-bold text-lg">Guías por segmento</h2>}
-              above={<>
-              <p className="text-sm text-[var(--dim)] mt-1">Una guía por segmento · {guideCounts(MODULE_GROUPS, GUIDE_PDF_BY_GROUP).guides} guías en {guideCounts(MODULE_GROUPS, GUIDE_PDF_BY_GROUP).segments} segmentos</p>
-              </>}
-            >
-              <div className="divide-y divide-[var(--border)] mt-3">
-                {MODULE_GROUPS.map(g=>{ const segOpen=openGuideSegments[g.title] ?? false; return (
-                  <div key={g.title} className="py-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <button type="button" aria-expanded={segOpen} aria-label={`Ver los módulos del segmento ${g.title}`} className="min-w-0 flex-1 text-left [touch-action:manipulation]" onClick={()=>setOpenGuideSegments(o=>({...o,[g.title]:!segOpen}))}>
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold tracking-wide text-[var(--dim)]">{g.title.toUpperCase()}</span>
-                          <span aria-hidden="true" className={`text-lg leading-none transition-transform shrink-0 ${segOpen ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}>›</span>
-                        </span>
-                        <span className="block text-[13px] text-[var(--dim)] mt-0.5">{g.tabs.length} {g.tabs.length===1?"módulo":"módulos"}</span>
-                      </button>
-                      <button type="button" aria-label={`Leer la guía en PDF del segmento ${g.title}`} className={btnGhost+" shrink-0 self-end"} onClick={()=>setGuidePdf({title:g.title,src:GUIDE_PDF_BY_GROUP[g.title]||""})}>Guía en PDF</button>
-                    </div>
-                    {segOpen && (
-                    <div className="divide-y divide-[var(--border)]">
-                      {g.tabs.map(tid=>{ const t=TABS.find(x=>x.id===tid)!; const desc: Partial<Record<Tab,string>> = { inicio:"Disponible, gráficas y movimientos.", personal:"Su sueldo y sus gastos del día.", movimientos:"Registro con filtros y comprobantes.", analisis:"Análisis financiero con IVA por mes y categoría.", cuentas:"Cuentas con saldo automático y arqueo de cuentas.", presupuestos:"Límites mensuales por categoría.", fondos:"Apartados en sus cuentas.", aportaciones:"Reparto del gasto compartido.", metas:"Ahorro con fecha.", acuerdos:"Votos de gastos mayores.", patrimonio:"Activos, pasivos y neto.", tandas:"Reunión, pase de lista y saldos.", categorias:"Categorías y subcategorías.", recurrentes:"Gastos que se repiten cada semana, quincena o mes.", perfiles:"Personas del hogar.", hogar:"Nombre, modo y reglas.", seguridad:"Seguridad de su información y bloqueo con PIN.", guia:"Instalación y guías.", legales:"Aviso de privacidad, términos, reembolsos y versión de prueba." }; return <div key={tid} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{t.label}</p><p className="text-[13px] text-[var(--dim)]">{desc[tid]||""}</p></div><button type="button" aria-label={`Abrir el módulo ${t.label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goTab(tid)}>Abrir</button></div>; })}
-                    </div>
-                    )}
-                  </div>
-                );})}
-                {/* Finanzas (pista #7): las filas del grupo, con su
-                    descripción; no es un módulo de MODULE_GROUPS (no
-                    toca la guía en PDF ni los segmentos). Recorte del
-                    paquete contable (§4.5): Finanzas queda con una sola
-                    fila («Análisis financiero»); lo contable vive en la
-                    sección nueva «IMPUESTOS», con el mismo filtro del
-                    cajón (DIOT y Biblioteca solo con premium). */}
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">FINANZAS</p>
-                  </div>
-                  <div className="divide-y divide-[var(--border)]">
-                    {([
-                      ["Análisis financiero", "Análisis financiero con IVA por mes y categoría.", "analisis-financiero"],
-                    ] as [string, string, FinanzasRowId][]).map(([label, desc, row]) => (
-                      <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">IMPUESTOS</p>
-                  </div>
-                  <div className="divide-y divide-[var(--border)]">
-                    {([
-                      ["Declaración de IVA", "IVA a pagar del mes, facturas y fecha límite de la declaración.", "declaracion-iva"],
-                      ["ISR", "Estimación de ISR por régimen, solo con el plan Familiar.", "isr"],
-                      ...((hh.isPremium ?? false) ? [
-                        ["DIOT", "Archivo DIOT del mes por proveedor, para subirlo al portal del SAT.", "diot"],
-                        ["Biblioteca", "Cálculos y bases legales de las funciones contables.", "biblioteca"],
-                      ] : []),
-                    ] as [string, string, FinanzasRowId][]).map(([label, desc, row]) => (
-                      <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </CollapsibleCard>
-          </section>
+          <Suspense fallback={GuiaViewFallback}><GuiaView ctx={moduleCtx} /></Suspense>
         )} />)}
 
 {effTab==="hogar" && (<ModuleBoundary module="hogar" moduleLabel="Hogar" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Hogar</h2>
-              <p className="text-[13px] text-[var(--dim)]">Nombre, modo y reglas.</p>
-            </div>
-            <div className="divide-y divide-[var(--border)]">
-            <form className="space-y-3" onSubmit={(e:FormEvent)=>{e.preventDefault();saveHh.mutate();}}>
-              <h2 className="font-display font-bold text-lg">Hogar y ajustes</h2>
-              <p className="text-sm text-[var(--dim)]">Cambie las reglas cuando quiera.</p>
-              <div><Label htmlFor="edit-name">Nombre del hogar</Label><input id="edit-name" aria-label="Nombre del hogar editable" className={inputCls} defaultValue={hh.name} value={editName||undefined} placeholder={hh.name} onChange={e=>setEditName(e.target.value)} /></div>
-              <div className="grid grid-cols-2 gap-2">
-                <div><Label htmlFor="edit-cutoff">Día de corte</Label><input id="edit-cutoff" aria-label="Día de corte editable" type="number" min="1" max="28" className={inputCls} defaultValue={hh.cutoffDay} onChange={e=>{setEditCutoff(e.target.value);}} /></div>
-                <div><Label htmlFor="edit-threshold">Umbral de aprobación ($)</Label><input id="edit-threshold" aria-label="Umbral de aprobación editable" type="number" min="0" className={inputCls} defaultValue={hh.approvalThreshold} onChange={e=>setEditThreshold(e.target.value)} /></div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div><Label htmlFor="edit-mode">Modo del espacio</Label><select id="edit-mode" aria-label="Modo Personal o Familiar editable" className={inputCls} defaultValue={hh.mode} onChange={e=>setEditMode(e.target.value as "personal"|"familiar")}><option value="familiar">Familiar</option><option value="personal">Personal</option></select></div>
-                <div><Label htmlFor="edit-contrib">Regla de aportación</Label><select id="edit-contrib" aria-label="Regla de aportación editable" className={inputCls} defaultValue={hh.contributionRule} onChange={e=>setEditContrib(e.target.value as "equal"|"proportional")}><option value="equal">Partes iguales</option><option value="proportional">Proporcional al ingreso</option></select></div>
-                <div><Label htmlFor="edit-approval">Regla de aprobación</Label><select id="edit-approval" aria-label="Regla de aprobación editable" className={inputCls} defaultValue={hh.approvalRule} onChange={e=>setEditApproval(e.target.value as "unanimous"|"majority")}><option value="unanimous">Unánime</option><option value="majority">Mayoría</option></select></div>
-              </div>
-              <div><Label htmlFor="moneda-hogar">Moneda del hogar</Label><CurrencyPicker value={editCurrency||(hh.currency as HouseholdCurrency)||"MXN"} onChange={setEditCurrency} disabled={!isAdmin} /><p className="text-xs text-[var(--dim)] mt-1">Todo el hogar queda en esta moneda.</p><p className="text-xs text-[var(--dim)]">Si el hogar ya tiene movimientos, cambiar la moneda solo cambia el símbolo. Los importes guardados no se convierten.</p></div>
-              {!isAdmin && <p className="text-sm text-[var(--red)]">Solo el administrador cambia las reglas.</p>}
-              <button className={btnPrimary} disabled={saveHh.isPending || !isAdmin} onClick={()=>{ if(!editName) setEditName(hh.name); }}>{saveHh.isPending?"Guardando…":"Guardar reglas"}</button>
-              {saveHh.isSuccess && <p className="text-sm text-[var(--green)]">Reglas guardadas.</p>}
-            </form>
-            <CollapsibleCard flat
-              toggleLabel="los miembros del hogar"
-              title={<h3 className="font-display font-bold text-lg">Miembros del hogar ({data.profiles.length})</h3>}
-            >
-              {data.profiles.map(p=><p key={p.id} className="text-sm py-1.5 border-b border-[var(--border)] last:border-0">{fullName(p)} · {p.role==="admin"?"Administrador del hogar":"Integrante"} · {p.kind==="adult"?"Adulto":"Dependiente"}{p.email?` · ${p.email}`:""}</p>)}
-              <p className="text-xs text-[var(--dim)] mt-2">Invite en Perfiles → Invitaciones.</p>
-            </CollapsibleCard>
-
-            <CollapsibleCard flat
-              open={activityOpen}
-              onToggle={()=>setActivityOpen(v=>!v)}
-              toggleLabel="el registro de actividad reciente"
-              title={<span><span className="font-display font-bold text-lg">Registro de actividad reciente</span><span className="block text-xs text-[var(--dim)] mt-0.5">Últimas 30 · {data.activity.length} registrada{data.activity.length===1?"":"s"}</span></span>}
-            >
-              {data.activity.length===0 ? <p className="text-sm text-[var(--dim)] mt-2">Aún no hay operaciones registradas.</p> : <div className="divide-y divide-[var(--border)] mt-2">
-                {data.activity.map(a=><div key={a.id} className="py-2 text-sm"><p><b>{a.action}</b>{a.detail?` — ${a.detail}`:""}</p><p className="text-xs text-[var(--dim)]">{new Date(a.createdAt).toLocaleString("es-MX",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})}</p></div>)}
-              </div>}
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              open={quickGuideOpen}
-              onToggle={()=>setQuickGuideOpen(v=>!v)}
-              toggleLabel="la guía rápida"
-              title={<span className="font-display font-bold text-lg">Guía rápida</span>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">5 pasos</p>}
-            >
-              <ol className="list-decimal ml-5 text-sm space-y-1.5 mt-2 text-[var(--dim)]">
-                <li>Cree sus cuentas en <b>Cuentas</b>, con el saldo actual.</li>
-                <li>Agregue a su pareja en <b>Perfiles</b>.</li>
-                <li>Registre ingresos y gastos en <b>Movimientos</b>.</li>
-                <li>Cree los <b>Presupuestos</b> del mes.</li>
-                <li>Aparte en <b>Fondos</b>, defina una <b>Meta</b> y registre su <b>Patrimonio</b>.</li>
-              </ol>
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              open={updatesOpen}
-              onToggle={()=>setUpdatesOpen(v=>!v)}
-              toggleLabel="las actualizaciones de la aplicación"
-              title={<span><span className="font-display font-bold text-lg">Actualizaciones de la aplicación</span><span className="block text-xs text-[var(--dim)] mt-0.5">Versión: {APP_VERSION}</span></span>}
-            >
-              <p className="text-sm text-[var(--dim)] mt-2">Al actualizar no se cierra su sesión ni se borran sus datos.</p>
-              <button type="button" className={btnGhost+" mt-2"} disabled={updateChecking} onClick={()=>{ void checkUpdatesManually(); }}>{updateChecking?"Revisando…":"Buscar actualizaciones"}</button>
-              {updateCheckMsg && <p className="text-sm mt-2" role="status">{updateCheckMsg}</p>}
-            </CollapsibleCard>
-            <div className="pt-1">
-              <button type="button" aria-label="Reiniciar la aplicación y borrar todos los datos" onClick={()=>{ setResetStep(1); setResetWord(""); }} className="text-xs text-[var(--dim)] underline">Reiniciar la aplicación</button>
-              {resetStep>0 && (
-                <div className="mt-2 bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-3" role="dialog" aria-label="Confirmación para reiniciar la aplicación">
-                  <p className="text-xs font-bold text-[var(--dim)]">Pregunta {resetStep} de 3</p>
-                  {resetStep===1 && (
-                    <>
-                      <p className="text-sm">Se borrará todo de forma permanente: movimientos, cuentas, presupuestos, fondos, metas, acuerdos, patrimonio, tandas, invitaciones, perfiles, categorías y fotos, incluido su hogar. ¿Desea continuar?</p>
-                      <div className="flex gap-2">
-                        <button type="button" className={btnPrimary} onClick={()=>setResetStep(2)}>Sí, entiendo</button>
-                        <button type="button" className={btnGhost} onClick={()=>setResetStep(0)}>Cancelar</button>
-                      </div>
-                    </>
-                  )}
-                  {resetStep===2 && (
-                    <>
-                      <p className="text-sm">Su hogar tiene {data.tandas.length} tanda(s) y {data.profiles.length} persona(s). Al reiniciar también se borrarán y no se podrán recuperar. ¿Está seguro?</p>
-                      <div className="flex gap-2">
-                        <button type="button" className={btnPrimary} onClick={()=>setResetStep(3)}>Sí, estoy seguro</button>
-                        <button type="button" className={btnGhost} onClick={()=>setResetStep(0)}>Cancelar</button>
-                      </div>
-                    </>
-                  )}
-                  {resetStep===3 && (
-                    <>
-                      <p className="text-sm">Última confirmación. Para borrar todo, escriba REINICIAR.</p>
-                      <div>
-                        <Label htmlFor="reset-word">Escriba REINICIAR</Label>
-                        <input id="reset-word" aria-label="Escriba REINICIAR para confirmar el reinicio" className={inputCls} value={resetWord} onChange={e=>setResetWord(e.target.value)} placeholder="REINICIAR" autoComplete="off" />
-                      </div>
-                      {resetAll.error && <p className="text-sm text-[var(--red)]">{String(resetAll.error)}</p>}
-                      <div className="flex gap-2 flex-wrap">
-                        <button type="button" aria-label="Confirmar: sí, borrar todo y reiniciar la aplicación" className="rounded-full border border-[var(--border)] px-5 py-2.5 text-sm font-bold disabled:opacity-50" disabled={resetWord.trim().toUpperCase()!=="REINICIAR" || resetAll.isPending} onClick={()=>resetAll.mutate()}>{resetAll.isPending?"Reiniciando…":"Sí, borrar todo"}</button>
-                        <button type="button" aria-label="Cancelar el reinicio de la aplicación" className={btnGhost} onClick={()=>{ setResetStep(0); setResetWord(""); }}>Cancelar</button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-            </div>
-          </section>
-        )} />)}
+  <Suspense fallback={HogarViewFallback}><HogarView ctx={moduleCtx} /></Suspense>
+)} />)}
         {effTab==="seguridad" && (<ModuleBoundary module="seguridad" moduleLabel="Seguridad" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Seguridad</h2>
-              <p className="text-[13px] text-[var(--dim)]">Su información y el bloqueo con PIN en este dispositivo.</p>
-            </div>
-            <div className="divide-y divide-[var(--border)]">
-            <CollapsibleCard flat
-              toggleLabel="la seguridad de su información"
-              title={<h3 className="font-display font-bold text-lg">Seguridad de su información</h3>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">8 puntos</p>}
-              below={<button type="button" aria-label="Cerrar sesión en este dispositivo" className="rounded-full border px-3 py-2 text-sm font-bold mt-3" onClick={()=>{ void signOut().then(()=>window.location.reload()); }}>Cerrar sesión en este dispositivo</button>}
-            >
-              <ul className="list-disc ml-5 text-sm space-y-1.5 mt-2 text-[var(--dim)]">
-                <li>Contraseña de 12 caracteres; bloqueo 15 min tras 5 intentos.</li>
-                <li>Cada registro se valida en el servidor.</li>
-                <li>Lo privado no se comparte con otros miembros; solo lo ven su autor y el administrador.</li>
-                <li>Límite de peticiones por minuto.</li>
-                <li>Sin claves en el código.</li>
-                <li>Bloqueo con PIN en este dispositivo (opcional).</li>
-                <li>Acceso con Face ID o huella en este dispositivo (opcional).</li>
-                <li>Cierre de sesión en este dispositivo.</li>
-              </ul>
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              toggleLabel="el bloqueo con PIN"
-              title={<h3 className="font-display font-bold text-lg">Bloqueo con PIN en este dispositivo</h3>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{pinSetState ? "PIN activo" : "Sin PIN"}</p>}
-            >
-              <p className="text-sm text-[var(--dim)] mt-1">Pide un PIN de 4 dígitos al reabrir la app en este dispositivo. Es un bloqueo local: no cifra sus datos y no impide entrar desde otro dispositivo con su cuenta.</p>
-              {pinSetState ? (
-                <div className="mt-3 space-y-2">
-                  <p className="text-sm"><b>PIN activo</b> en este dispositivo.</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div><Label htmlFor="pin-current">PIN actual</Label><input id="pin-current" aria-label="PIN actual" type="password" inputMode="numeric" maxLength={4} autoComplete="off" className={inputCls} value={pinCurrent} onChange={e=>setPinCurrent(e.target.value.replace(/\D/g,""))} /></div>
-                    <div><Label htmlFor="pin-new">PIN nuevo</Label><input id="pin-new" aria-label="PIN nuevo de 4 dígitos" type="password" inputMode="numeric" maxLength={4} autoComplete="off" className={inputCls} value={pinNew1} onChange={e=>setPinNew1(e.target.value.replace(/\D/g,""))} /></div>
-                    <div><Label htmlFor="pin-new2">Repita el PIN nuevo</Label><input id="pin-new2" aria-label="Repita el PIN nuevo" type="password" inputMode="numeric" maxLength={4} autoComplete="off" className={inputCls} value={pinNew2} onChange={e=>setPinNew2(e.target.value.replace(/\D/g,""))} /></div>
-                  </div>
-                  <div className="flex gap-2 flex-wrap">
-                    <button type="button" className={btnPrimary} onClick={()=>void changePin()}>Cambiar PIN</button>
-                    <button type="button" className={btnGhost} onClick={()=>void removePin()}>Quitar PIN</button>
-                    <button type="button" className={btnGhost} onClick={()=>{ pinLock(); setPinLocked(true); }}>Bloquear ahora</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div><Label htmlFor="pin-new1">PIN de 4 dígitos</Label><input id="pin-new1" aria-label="PIN nuevo de 4 dígitos" type="password" inputMode="numeric" maxLength={4} autoComplete="off" className={inputCls} value={pinNew1} onChange={e=>setPinNew1(e.target.value.replace(/\D/g,""))} /></div>
-                    <div><Label htmlFor="pin-new2b">Repita el PIN</Label><input id="pin-new2b" aria-label="Repita el PIN nuevo" type="password" inputMode="numeric" maxLength={4} autoComplete="off" className={inputCls} value={pinNew2} onChange={e=>setPinNew2(e.target.value.replace(/\D/g,""))} /></div>
-                  </div>
-                  <button type="button" className={btnPrimary} onClick={()=>void createPin()}>Activar PIN</button>
-                </div>
-              )}
-              {pinMsg && <p className="text-sm text-[var(--green)] mt-2">{pinMsg}</p>}
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              toggleLabel="el acceso con Face ID / huella"
-              title={<h3 className="font-display font-bold text-lg">Acceso con Face ID / huella</h3>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{passkeysQuery.data ? `${passkeysQuery.data.passkeys.length} ${passkeysQuery.data.passkeys.length===1?"llave":"llaves"}` : "Sin llaves"}</p>}
-            >
-              <PasskeySettings
-                passkeys={passkeysQuery.data?.passkeys ?? []}
-                loading={passkeysQuery.isPending}
-                loadError={passkeysQuery.isError}
-                tableMissing={passkeysQuery.data?.tableMissing ?? false}
-                revokingId={revokePasskeyId}
-                onRevoke={(id)=>{ setRevokePasskeyId(id); revokePasskeyMut.mutate(id); }}
-                onAdded={()=>qc.invalidateQueries({queryKey:["passkeys"]})}
-              />
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              toggleLabel="el borrado de su cuenta"
-              title={<h3 className="font-display font-bold text-lg text-[var(--red)]">Eliminar mi cuenta</h3>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">Borra su cuenta y sus datos de forma permanente</p>}
-            >
-              <p className="text-sm text-[var(--dim)] mt-1">Se borra su cuenta de acceso y todos sus datos personales: si es la única persona de su hogar, se borra el hogar completo; si hay más personas, usted sale del hogar y se borran sus datos privados (lo compartido se queda). También se borran sus aceptaciones legales y sus llaves de Face ID o huella. No se puede recuperar.</p>
-              <p className="text-sm text-[var(--dim)] mt-2">Esto no es lo mismo que «Reiniciar la aplicación»: al reiniciar se borran los datos del hogar pero su cuenta sigue existiendo; al eliminar su cuenta, usted ya no podrá entrar con ese correo.</p>
-              {!delAccountOpen ? (
-                <button type="button" aria-label="Eliminar mi cuenta" className="rounded-full border border-[var(--red)] text-[var(--red)] px-3 py-2 text-sm font-bold mt-3" onClick={()=>{ setDelAccountOpen(true); setDelAccountPassword(""); }}>Eliminar mi cuenta</button>
-              ) : (
-                <div className="mt-3 bg-[var(--surface)] border border-[var(--red)] rounded-2xl p-4 sm:p-5 space-y-3" role="dialog" aria-label="Confirmación para eliminar su cuenta">
-                  <p className="text-sm">Se borrará su cuenta de acceso y todos sus datos personales, de forma permanente y sin vuelta atrás. Para confirmar, escriba su contraseña actual.</p>
-                  <div>
-                    <Label htmlFor="delete-account-password">Contraseña actual</Label>
-                    <input id="delete-account-password" aria-label="Contraseña actual para eliminar su cuenta" type="password" autoComplete="current-password" className={inputCls} value={delAccountPassword} onChange={e=>setDelAccountPassword(e.target.value)} />
-                  </div>
-                  {deleteMyAccount.error && <p className="text-sm text-[var(--red)]" role="alert">{String(deleteMyAccount.error)}</p>}
-                  <div className="flex gap-2 flex-wrap">
-                    <button type="button" aria-label="Confirmar: sí, eliminar mi cuenta" className="rounded-full border border-[var(--red)] text-[var(--red)] px-5 py-2.5 text-sm font-bold disabled:opacity-50" disabled={!delAccountPassword || deleteMyAccount.isPending} onClick={()=>deleteMyAccount.mutate(delAccountPassword)}>{deleteMyAccount.isPending?"Eliminando…":"Sí, eliminar mi cuenta"}</button>
-                    <button type="button" aria-label="Cancelar la eliminación de su cuenta" className={btnGhost} onClick={()=>{ setDelAccountOpen(false); setDelAccountPassword(""); }}>Cancelar</button>
-                  </div>
-                </div>
-              )}
-            </CollapsibleCard>
-            </div>
-          </section>
+          <Suspense fallback={SeguridadViewFallback}><SeguridadView ctx={moduleCtx} /></Suspense>
         )} />)}
         {effTab==="desarrollador" && isAppOwner && (<ModuleBoundary module="desarrollador" moduleLabel="Desarrollador" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Desarrollador</h2>
-              <p className="text-[13px] text-[var(--dim)]">Herramientas del dueño de la app: opiniones de los testers y registro de usuarios.</p>
-            </div>
-            <div className="divide-y divide-[var(--border)]">
-            <CollapsibleCard flat
-              open={devFeedbackOpen}
-              onToggle={()=>setDevFeedbackOpen(v=>!v)}
-              toggleLabel="las opiniones de los testers"
-              title={<span><span className="font-display font-bold text-lg">Opiniones de testers</span><span className="block text-xs text-[var(--dim)] mt-0.5">{fbQuery.data ? `${fbQuery.data.feedback.length} opinion${fbQuery.data.feedback.length===1?"":"es"}` : "Opiniones enviadas desde el formulario público."}</span></span>}
-            >
-                <p className="text-xs text-[var(--dim)] mt-2">Solo las ve el dueño de la app.</p>
-                {fbQuery.isPending ? <p className="text-sm text-[var(--dim)] mt-2">Cargando opiniones…</p>
-                : fbQuery.error ? <p className="text-sm text-[var(--red)] mt-2">No se pudieron cargar las opiniones.</p>
-                : !fbQuery.data || fbQuery.data.feedback.length===0 ? <p className="text-sm text-[var(--dim)] mt-2">Sin opiniones todavía. Cuando un tester envíe la suya, aparecerá aquí.</p>
-                : <FeedbackReviewList items={fbQuery.data.feedback} busy={setFbStatus.isPending} onSave={(v)=>{ setFbSaveError(null); setFbStatus.mutate({ ...v, householdId: data!.household!.id }); }} saveError={fbSaveError} onOpen={()=>markOpinionNotifRead.mutate()} />}
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              open={devUsersOpen}
-              onToggle={()=>setDevUsersOpen(v=>!v)}
-              toggleLabel="los usuarios de la app"
-              title={<span><span className="font-display font-bold text-lg">Usuarios de la app</span><span className="block text-xs text-[var(--dim)] mt-0.5">{appUsersQuery.data ? `${appUsersQuery.data.total} usuario${appUsersQuery.data.total===1?"":"s"} han entrado` : "Quiénes han entrado a la app."}</span></span>}
-            >
-                <p className="text-xs text-[var(--dim)] mt-2">Solo lo ve el dueño de la app.</p>
-                {appUsersQuery.isPending ? <p className="text-sm text-[var(--dim)] mt-2">Cargando usuarios…</p>
-                : appUsersQuery.error ? <p className="text-sm text-[var(--red)] mt-2">No se pudieron cargar los usuarios.</p>
-                : !appUsersQuery.data || appUsersQuery.data.total===0 ? <p className="text-sm text-[var(--dim)] mt-2">Sin usuarios todavía.</p>
-                : <>
-                  <p className="text-sm mt-2"><b>{appUsersQuery.data.total}</b> {appUsersQuery.data.total===1?"usuario ha entrado":"usuarios han entrado"} a la app.</p>
-                  <div className="divide-y divide-[var(--border)] mt-2">
-                    {appUsersQuery.data.users.map(u=>(
-                      <div key={u.id} className="py-2.5 text-sm">
-                        <div className="flex justify-between gap-2"><b>{u.name || u.email || "Usuario"}</b><span className="text-xs text-[var(--dim)] shrink-0">{u.lastSignInAt?`Último acceso: ${fmtDate(u.lastSignInAt.slice(0,10))}`:"Sin accesos registrados"}</span></div>
-                        {u.email && <p className="text-xs text-[var(--dim)]">{u.email}</p>}
-                        <p className="text-xs text-[var(--dim)]">Registro: {fmtDate(u.createdAt.slice(0,10))}</p>
-                      </div>
-                    ))}
-                  </div>
-                </>}
-            </CollapsibleCard>
-            <CollapsibleCard flat
-              open={devUsageOpen}
-              onToggle={()=>setDevUsageOpen(v=>!v)}
-              toggleLabel="la analítica de uso"
-              title={<span><span className="font-display font-bold text-lg">Analítica de uso</span><span className="block text-xs text-[var(--dim)] mt-0.5">Qué módulos y botones usan los testers durante la prueba.</span></span>}
-            >
-                <p className="text-xs text-[var(--dim)] mt-2">Solo la ve el dueño de la app. Solo se registran el módulo y el botón; no se guardan importes, conceptos, cuentas ni comprobantes.</p>
-                {usageQuery.isPending ? <p className="text-sm text-[var(--dim)] mt-2">Cargando analítica…</p>
-                : usageQuery.error ? <p className="text-sm text-[var(--red)] mt-2">No se pudo cargar la analítica.</p>
-                : !usageQuery.data || usageQuery.data.tableMissing ? <p className="text-sm text-[var(--dim)] mt-2">Aún sin datos: falta correr supabase/add-usage-events.sql en casa. La app sigue funcionando igual.</p>
-                : usageQuery.data.totals.length===0 ? <p className="text-sm text-[var(--dim)] mt-2">Sin eventos todavía. Cuando un tester entre a un módulo o guarde algo, aparecerá aquí.</p>
-                : <>
-                  <p className="text-sm font-bold mt-3">Botones más usados (todos)</p>
-                  <div className="mt-1">
-                    {usageQuery.data.totals.filter(t=>t.action!=="ver_modulo").map(t=>(
-                      <div key={t.action} className="flex items-center gap-2 py-1 text-sm">
-                        <span className="min-w-0 flex-1">{usageActionLabel(t.action)}</span>
-                        <span className="shrink-0 h-2 rounded-full" style={{width: Math.max(8, Math.round(120*t.count/usageQuery.data!.totals.filter(x=>x.action!=="ver_modulo").reduce((m,x)=>Math.max(m,x.count),1))), backgroundColor:"#00C2B5"}} />
-                        <b className="shrink-0" style={{color:"#00C2B5"}}>{t.count}</b>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-sm font-bold mt-4">Por usuario</p>
-                  <div className="divide-y divide-[var(--border)] mt-1">
-                    {usageQuery.data.users.map(u=>{
-                      const au=appUsersQuery.data?.users.find(x=>x.id===u.userId);
-                      const open=!!usageDetailUser[u.userId];
-                      const evs=usageQuery.data!.events.filter(e=>e.userId===u.userId).slice(0,20);
-                      return (
-                      <div key={u.userId} className="py-2.5 text-sm">
-                        <div className="flex justify-between gap-2"><b>{au?.name || au?.email || "Usuario"}</b><span className="text-xs text-[var(--dim)] shrink-0">{u.total} evento{u.total===1?"":"s"}</span></div>
-                        {au?.email && <p className="text-xs text-[var(--dim)]">{au.email}</p>}
-                        <p className="text-xs text-[var(--dim)]">Módulos: {u.modules.map(m=>`${usageModuleLabel(m.module)} ${m.count}`).join(" · ") || "—"}</p>
-                        <p className="text-xs text-[var(--dim)]">Botones: {u.actions.filter(a=>a.action!=="ver_modulo").map(a=>`${usageActionLabel(a.action)} ${a.count}`).join(" · ") || "—"}</p>
-                        <button type="button" className="text-xs font-bold mt-1" style={{color:"#00C2B5"}} aria-label={open?`Cerrar el detalle de ${au?.name || "este usuario"}`:`Ver el detalle de ${au?.name || "este usuario"}`} onClick={()=>setUsageDetailUser(prev=>({...prev,[u.userId]:!prev[u.userId]}))}>{open?"Cerrar detalle":"Ver detalle"}</button>
-                        {open && <div className="mt-1">
-                          {evs.length===0 ? <p className="text-xs text-[var(--dim)]">Sin eventos.</p> : evs.map((e,i)=>(
-                            <p key={i} className="text-xs py-0.5"><span className="text-[var(--dim)]">{fmtDate(e.createdAt.slice(0,10))} {e.createdAt.slice(11,16)}</span> · {usageModuleLabel(e.module)} · {usageActionLabel(e.action)}</p>
-                          ))}
-                        </div>}
-                      </div>);
-                    })}
-                  </div>
-                  <p className="text-xs text-[var(--dim)] mt-3">Se borra al terminar el piloto.</p>
-                </>}
-            </CollapsibleCard>
-            </div>
-          </section>
+          <Suspense fallback={DesarrolladorViewFallback}><DesarrolladorView ctx={moduleCtx} /></Suspense>
         )} />)}
         {effTab==="legales" && (<ModuleBoundary module="legales" moduleLabel="Documentos legales" onGoHome={() => goTab("inicio")} render={() => (
-          <section className="max-w-2xl space-y-6">
-            <div>
-              <h2 className="font-display font-bold text-[21px]">Documentos legales</h2>
-              <p className="text-[13px] text-[var(--dim)]">Aviso de privacidad, términos y condiciones, política de reembolsos y versión de prueba. Son borradores pendientes de revisión de un abogado.</p>
-            </div>
-            <LegalDocumentsView acceptedAt={legalQuery.data?.acceptedAt ?? null} versions={legalQuery.data?.versions ?? null} openId={openLegalDoc} onOpenChange={setOpenLegalDoc} />
-            <AboutSection onReadDoc={scrollToLegalDoc} />
-          </section>
+          <Suspense fallback={LegalesViewFallback}><LegalesView ctx={moduleCtx} /></Suspense>
         )} />)}
       </main>
       <InstallStepsDialog open={installStepsOpen} onClose={()=>setInstallStepsOpen(false)} />
