@@ -1362,7 +1362,10 @@ export function App(){
     const wasRepeat=mvRepeat && editingMv==null && mvType==="expense";const repData=wasRepeat?{concept:mvConceptToSave,amount:Number(mvAmount),accountId:mvAccount?Number(mvAccount):null,categoryId:mvCat&&mvCat!=="__new__"?Number(mvCat):null,date:mvDate,visibility:mvVis,freq:mvRepeatFreq,day:mvRepeatFreq==="monthly"?Number(mvRepeatDay||mvDate.slice(8,10)):null,weekday:mvRepeatFreq==="weekly"?Number(mvRepeatWeekday):null}:null;const previous=editingMv!=null?data?.movements.find(m=>m.id===editingMv)??null:null;const saved=savedMovementFromForm(r?.id ?? editingMv ?? 0);projectMovementChange(previous?{kind:"edit",movement:saved,previous}:{kind:"create",movement:saved});refreshAfterMovementSave();resetMvForm();setMvAssignPendingSql(r?.savedBudgetAssignment===false);setMvConversionPendingSql(r?.savedConversion===false);if(inicioMvOpenRef.current){inicioMvOpenRef.current=false;setInicioMvOpen(false);}logUsageEvent(data!.household!.id,"movimientos","guardar_movimiento");if(repData && repData.accountId){ void api.saveRecurringRule({householdId:data!.household!.id,concept:repData.concept,amount:repData.amount,accountId:repData.accountId,categoryId:repData.categoryId,frequency:repData.freq,dayOfMonth:repData.day,weekday:repData.weekday,startDate:repData.date,visibility:repData.visibility,lastPromptedDate:repData.date}).then(()=>{ qc.invalidateQueries({queryKey:["recurringRules"]}); }).catch((e)=>{ setMvRepeatError(`El gasto se guardó, pero no se pudo crear la regla: ${String(e)}`); }); }
   }});
   const [confirmDeleteMvId,setConfirmDeleteMvId]=useState<number|null>(null);
-  const [expandedSplit,setExpandedSplit]=useState<Set<string>>(new Set());
+  // Grupos por categoría (rediseño minimalista, etapa 17): nacen cerrados
+  // y abren independientes. `expandedSplit` sobra: las partes de un gasto
+  // dividido ya no se pliegan en su fila, viven bajo sus categorías.
+  const [expandedMvCats,setExpandedMvCats]=useState<Set<string>>(new Set());
   const [confirmDeleteProfId,setConfirmDeleteProfId]=useState<number|null>(null);
   const [confirmDelInvId,setConfirmDelInvId]=useState<number|null>(null);
   const delMv=useMutation({mutationFn:async(id:number)=>await api.deleteMovement({id}),onSuccess:(_r,id)=>{const previous=data?.movements.find(m=>m.id===id)??null;if(previous){ projectMovementChange({kind:"delete",previous}); if(previous.splitGroupId){ for(const part of (data?.movements ?? []).filter(m=>m.splitGroupId===previous.splitGroupId && m.id!==id)) projectMovementChange({kind:"delete",previous:part}); } }refreshAfterMovementSave();setConfirmDeleteMvId(null);}});
@@ -2186,6 +2189,62 @@ export function App(){
   // original también entre las filas cargadas y sus enlazadas (el
   // original puede estar en otro mes).
   const mvTotals = mvQuery.data?.pages[0] ? { total: mvQuery.data.pages[0].total, incomeTotal: mvQuery.data.pages[0].incomeTotal, expenseTotal: mvQuery.data.pages[0].expenseTotal } : { total: 0, incomeTotal: 0, expenseTotal: 0 };
+  // Agrupación por categoría (rediseño minimalista, etapa 17): la lista
+  // deja de ser plana y cronológica y pasa a grupos por categoría con su
+  // subtotal y su %; los grupos abren independientes (decisión de Heriberto
+  // 2026-12-07). Las partes de un gasto dividido cuentan bajo sus
+  // categorías; el conteo de la tarjeta (mvTotals.total) sigue contando
+  // filas del servidor, no grupos. Los traspasos y los movimientos
+  // reversados/reversiones se muestran pero no suman al subtotal, como en
+  // los totales de la tarjeta.
+  type MvCatRow = { kind: "m"; m: (typeof filteredMovs)[number] } | { kind: "part"; g: Extract<(typeof groupedMovs)[number], { groupId: string }>; p: (typeof filteredMovs)[number]; first: (typeof filteredMovs)[number] };
+  type MvCatSub = { key: string; name: string; total: number; rows: MvCatRow[] };
+  type MvCatGroup = { key: string; name: string; kind: "income" | "expense"; total: number; count: number; pct: number; subs: MvCatSub[]; direct: MvCatRow[] };
+  const catGroups: MvCatGroup[] = useMemo(() => {
+    const signed = (m: (typeof filteredMovs)[number]): number => {
+      if (m.isReversed || m.reversalOfId != null) return 0;
+      if (m.type === "income") return m.amount;
+      if (m.type === "expense" || m.type === "debt_payment") return -m.amount;
+      return 0;
+    };
+    const groups = new Map<string, MvCatGroup>();
+    const addRow = (catId: number | null, sub: string | null, row: MvCatRow, amount: number) => {
+      const key = catId != null ? `cat-${catId}` : "sin-categoria";
+      const cat = catId != null ? data?.categories.find((c) => c.id === catId) ?? null : null;
+      let g = groups.get(key);
+      if (!g) {
+        g = { key, name: cat ? cat.name : "Sin categoría", kind: cat ? (cat.kind === "income" ? "income" : "expense") : "expense", total: 0, count: 0, pct: 0, subs: [], direct: [] };
+        groups.set(key, g);
+      }
+      g.count += 1;
+      g.total += amount;
+      const subName = (sub ?? "").trim();
+      if (!subName) { g.direct.push(row); return; }
+      const subKey = `${key}|${subName}`;
+      let s = g.subs.find((x) => x.key === subKey);
+      if (!s) { s = { key: subKey, name: subName, total: 0, rows: [] }; g.subs.push(s); }
+      s.total += amount;
+      s.rows.push(row);
+    };
+    for (const entry of groupedMovs) {
+      if (isSplitGroup(entry)) {
+        const g = entry;
+        const first = g.parts[0]!;
+        for (const p of g.parts) addRow(p.categoryId ?? null, p.subcategory ?? null, { kind: "part", g, p, first }, signed(p));
+      } else {
+        const m = entry;
+        addRow(m.categoryId ?? null, m.subcategory ?? null, { kind: "m", m }, signed(m));
+      }
+    }
+    const out = [...groups.values()];
+    for (const g of out) {
+      if (g.key === "sin-categoria") g.kind = g.total < 0 ? "expense" : "income";
+      const base = g.kind === "income" ? mvTotals.incomeTotal : mvTotals.expenseTotal;
+      g.pct = base > 0 ? Math.round((Math.abs(g.total) / base) * 100) : 0;
+    }
+    out.sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+    return out;
+  }, [groupedMovs, mvTotals.incomeTotal, mvTotals.expenseTotal, data]);
   const reversalConceptById = useMemo(()=>{ const map = new Map<number,string>(); if(data) for(const m of data.movements) map.set(m.id, m.concept); for(const p of mvQuery.data?.pages ?? []) for(const m of [...p.rows, ...p.linked]) map.set(m.id, m.concept); return map; },[data, mvQuery.data]);
 
   // Los hooks van antes de los retornos de carga/error: si van después,
@@ -2933,8 +2992,10 @@ export function App(){
   // pop-up de registro rápido desde Inicio: la misma forma, sin duplicar
   // el JSX, y solo una instancia montada a la vez (el módulo y el pop-up
   // nunca se muestran juntos).
-  const renderMvForm=()=>(
-<form id="mv-form" className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(mvStep<3){ if(mvStep===1 && !mvAmount) return; setMvStep(mvStep+1); scrollFormTop("mv-form"); } else { if(ocrDateCheckMv){ setOcrDateErrorMv(`Confirme la fecha de origen del gasto: la fecha leída es ${fmtDate(ocrDateCheckMv.readDate)}. Use esa fecha, use la de hoy o corrija la fecha.`); setMvMore(true); scrollFormTop("mv-form"); return; } const notice=requiredAccountNotice(mvType,mvAccount); if(notice){ setMvAccountError(notice); return; } saveMv.mutate(); }}}>
+  // `flat`: sin cáscara (rediseño minimalista, etapa 17). El módulo llama
+  // con flat; el pop-up de registro rápido desde Inicio la conserva.
+  const renderMvForm=(flat=false)=>(
+<form id="mv-form" className={flat ? "space-y-2 scroll-mt-28" : "bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-2 scroll-mt-28"} onSubmit={(e:FormEvent)=>{e.preventDefault(); if(mvStep<3){ if(mvStep===1 && !mvAmount) return; setMvStep(mvStep+1); scrollFormTop("mv-form"); } else { if(ocrDateCheckMv){ setOcrDateErrorMv(`Confirme la fecha de origen del gasto: la fecha leída es ${fmtDate(ocrDateCheckMv.readDate)}. Use esa fecha, use la de hoy o corrija la fecha.`); setMvMore(true); scrollFormTop("mv-form"); return; } const notice=requiredAccountNotice(mvType,mvAccount); if(notice){ setMvAccountError(notice); return; } saveMv.mutate(); }}}>
   <h2 className="font-display font-bold text-lg">{editingMv?"Editar movimiento":"Registrar movimiento"}</h2>
   <p className="text-xs text-[var(--dim)]">Paso {mvStep} de 3</p>
   {mvAssignPendingSql && <p className="text-sm text-[var(--red)]">La asignación al presupuesto se guardará cuando se ejecute el SQL pendiente (supabase/add-movement-budget-assignment.sql). Por ahora, el gasto se cuenta según las reglas del presupuesto.</p>}
@@ -3137,6 +3198,34 @@ export function App(){
   </>}
 </form>
   );
+  // Fila de un movimiento plano, reutilizada verbatim dentro de cada grupo
+  // por categoría (rediseño minimalista, etapa 17).
+  const renderMvRow = (m: (typeof filteredMovs)[number]) => {
+    const annulled = m.isReversed || !!m.reversalOfId; return <div key={m.id} className={`py-2 ${annulled?"opacity-70":""}`}><div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm">{movTitle(m)}</p><p className="text-xs text-[var(--dim)]">{fmtDate(m.date)} · {TYPE_LABEL[m.type]||m.type} · {getCatName(m.categoryId)}{m.subcategory?` / ${m.subcategory}`:""} · {getAccName(m.accountId)} · {m.visibility==="shared"?"Compartido":"Privado"} · por {m.profileId?(fullName(data.profiles.find(x=>x.id===m.profileId)||{name:"Integrante"})):"el hogar"}</p>
+      {(() => { const n = movementRateNotice(m.originalCurrency ?? "", hhCur, m.exchangeRate, m.exchangeRateDate); return n ? <p className="text-[11px] text-[var(--dim)]">{n}</p> : null; })()}
+      {m.isReversed && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}
+      {!!m.reversalOfId && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-[var(--surface2)]">REVERSIÓN</span> <span className="text-xs text-[var(--dim)]">Anula «{reversalConceptById.get(m.reversalOfId)||""}».</span></p>}
+      </div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${m.type==="income"?"text-[var(--green)]":""} ${annulled?"line-through":""}`}>{m.type==="income"?"+":"−"}{fxLabel(m.originalAmount, m.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</p>{(m.type==="expense"||m.type==="income") && m.taxAmount != null && <p className="text-xs text-[var(--dim)]">{m.type==="income"?"IVA cobrado":"IVA"} {money2(m.taxAmount)}{m.taxRate != null ? ` (${m.taxRate}%)` : ""}</p>}{m.type==="expense" && m.isDeductible === true && <p className="text-xs text-[var(--accent)] font-bold">Deducible</p>}{m.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={m.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(m.receiptUrl)}>Ver comprobante</button></span>}
+      {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate((m.type==="expense"||m.type==="income")?(m.taxRate ?? null):null);setMvTaxAmount((m.type==="expense"||m.type==="income")&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);setMvDeductible(m.type==="expense" ? (m.isDeductible ?? false) : false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button><button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
+      </div></div>
+      {confirmReverseId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>? Ambos quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${m.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(m.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}
+      {confirmDeleteMvId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este movimiento?</p><p className="text-xs text-[var(--dim)] mt-1">«{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${m.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(m.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}
+      </div>;
+  };
+  // Fila de una parte de un gasto dividido. La parte vive bajo su propia
+  // categoría; el título lleva el concepto y la subcategoría, y las acciones
+  // (Editar/Reversar/Eliminar) actúan sobre el gasto dividido entero a
+  // través de su primera parte, como en la lista plana. La foto del
+  // comprobante solo se muestra en la fila de la primera parte. La caja de
+  // confirmación se abre bajo la parte que se tocó (clave: part.id).
+  const renderMvPartRow = (g: Extract<(typeof groupedMovs)[number], { groupId: string }>, part: (typeof filteredMovs)[number], first: (typeof filteredMovs)[number]) => {
+    const pAnnulled = !!part.isReversed;
+    const partsAsc = [...g.parts].reverse();
+    const gOrigCur = g.parts[0]?.originalCurrency ?? null;
+    const gOrigTotal = g.parts.reduce((s,p)=>s+(p.originalAmount ?? 0),0);
+    const gFx = g.parts.length>0 && gOrigCur!=null && g.parts.every(p=>p.originalCurrency===gOrigCur) ? fxLabel(gOrigTotal, gOrigCur, g.total, hhCur) : null;
+    return <div key={part.id} className={`py-2 ${pAnnulled?"opacity-70":""}`}><div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm">{movTitle(first)}{part.subcategory ? ` · ${part.subcategory}` : ""}</p><p className="text-xs text-[var(--dim)]">{fmtDate(part.date)} · Gasto · {getAccName(part.accountId)} · {part.visibility==="shared"?"Compartido":"Privado"} · por {part.profileId?(fullName(data.profiles.find(x=>x.id===part.profileId)||{name:"Integrante"})):"el hogar"}</p>{pAnnulled && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}</div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${pAnnulled?"line-through":""}`}>−{fxLabel(part.originalAmount, part.originalCurrency, part.amount, hhCur) ?? money2(part.amount)}</p>{part.id===first.id && g.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={g.receiptUrl} alt={`Foto del comprobante de ${g.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br /><button aria-label={`Ver foto del comprobante de ${g.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(g.receiptUrl)}>Ver comprobante</button></span>}{!pAnnulled && <><button aria-label={`Editar ${g.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(first.id);setEditingSplitGroup(g.groupId);setMvType("expense");setMvAmount(String(gFx ? gOrigTotal : g.total));setMvCurrency(gOrigCur ?? "");setMvConcept(g.concept);setMvAccount(g.accountId?String(g.accountId):"");setMvToAccount("");setMvCat("");setMvSub("");setMvBudget(null);setMvDate(g.date);setMvVis(g.visibility as "private"|"shared");setMvSplit(true);setMvSplitLines(partsAsc.map(p=>({ key: splitKeyRef.current++, categoryId: p.categoryId?String(p.categoryId):"", amount: String(p.originalAmount ?? p.amount), budgetId: p.budgetId ?? null })));setMvTaxRate(null);setMvTaxAmount(null);setMvTaxFromReceipt(false);setMvDeductible(false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${g.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===part.id?null:part.id)}>Reversar</button><button aria-label={`Eliminar ${g.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===part.id?null:part.id)}>Eliminar</button></>}</div></div>{confirmReverseId===part.id && !pAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b>? Se reversan las {g.parts.length} partes; todas quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${g.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(first.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}{confirmDeleteMvId===part.id && !pAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este gasto dividido?</p><p className="text-xs text-[var(--dim)] mt-1">«{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b> · {g.parts.length} partes. Se eliminan todas las partes. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${g.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(first.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}</div>;
+  };
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -3448,9 +3537,15 @@ export function App(){
         )}
 
         {effTab==="movimientos" && (
-          <section className="grid md:grid-cols-[340px_1fr] gap-4 md:gap-6 items-start">
-            {renderMvForm()}
+          <section className="space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Movimientos</h2>
+              <p className="text-[13px] text-[var(--dim)]">Registro con filtros y comprobantes.</p>
+            </div>
+            <div className="grid md:grid-cols-[340px_1fr] gap-4 md:gap-6 items-start">
+            {renderMvForm(true)}
             <CollapsibleCard
+              flat
               toggleLabel="movimientos"
               title={<h2 className="font-display font-bold text-lg">Movimientos</h2>}
               above={<p className="text-xs text-[var(--dim)] mt-1">{mvQuery.isPending ? "Cargando movimientos…" : `${mvTotals.total} movimientos · Entradas ${money(mvTotals.incomeTotal)} · Salidas ${money(mvTotals.expenseTotal)}`}</p>}
@@ -3509,30 +3604,42 @@ export function App(){
               {revMv.error && <p className="text-sm text-[var(--red)] mt-2">{String(revMv.error)}</p>}
               {revMv.isSuccess && <p className="text-sm text-[var(--green)] mt-2">Movimiento reversado.</p>}
               <div className="divide-y divide-[var(--border)] mt-2">
-                {groupedMovs.map((entry)=>{ if (isSplitGroup(entry)) { const g = entry; const first = g.parts[0]!; const gAnnulled = g.allReversed; const gOpen = expandedSplit.has(g.key); const partsAsc = [...g.parts].reverse(); const gOrigCur = g.parts[0]?.originalCurrency ?? null; const gOrigTotal = g.parts.reduce((s,p)=>s+(p.originalAmount ?? 0),0); const gFx = g.parts.length>0 && gOrigCur!=null && g.parts.every(p=>p.originalCurrency===gOrigCur) ? fxLabel(gOrigTotal, gOrigCur, g.total, hhCur) : null; return <div key={g.key} className={`py-2 ${gAnnulled?"opacity-70":""}`}><div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm">{movTitle(first)}</p><p className="text-xs text-[var(--dim)]">{fmtDate(g.date)} · Gasto · {getAccName(g.accountId)} · {g.visibility==="shared"?"Compartido":"Privado"} · por {g.profileId?(fullName(data.profiles.find(x=>x.id===g.profileId)||{name:"Integrante"})):"el hogar"}</p>
-                {gAnnulled && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}
-                </div><div className="text-right shrink-0"><p className={`font-display font-bold ${gFx?"text-sm":"whitespace-nowrap"} ${gAnnulled?"line-through":""}`}>−{gFx ?? money2(g.total)}</p>{g.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={g.receiptUrl} alt={`Foto del comprobante de ${g.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${g.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(g.receiptUrl)}>Ver comprobante</button></span>}
-                {!gAnnulled && <><button aria-label={`Editar ${g.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(first.id);setEditingSplitGroup(g.groupId);setMvType("expense");setMvAmount(String(gFx ? gOrigTotal : g.total));setMvCurrency(gOrigCur ?? "");setMvConcept(g.concept);setMvAccount(g.accountId?String(g.accountId):"");setMvToAccount("");setMvCat("");setMvSub("");setMvBudget(null);setMvDate(g.date);setMvVis(g.visibility as "private"|"shared");setMvSplit(true);setMvSplitLines(partsAsc.map(p=>({ key: splitKeyRef.current++, categoryId: p.categoryId?String(p.categoryId):"", amount: String(p.originalAmount ?? p.amount), budgetId: p.budgetId ?? null })));setMvTaxRate(null);setMvTaxAmount(null);setMvTaxFromReceipt(false);setMvDeductible(false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${g.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===first.id?null:first.id)}>Reversar</button><button aria-label={`Eliminar ${g.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===first.id?null:first.id)}>Eliminar</button></>}
-                </div></div>
-                <button type="button" aria-expanded={gOpen} aria-label={`${gOpen?"Ocultar":"Ver"} las ${g.parts.length} categorías de ${g.concept}`} onClick={()=>setExpandedSplit(prev=>{ const next=new Set(prev); if(next.has(g.key)) next.delete(g.key); else next.add(g.key); return next; })} className="text-xs font-bold text-[var(--dim)] mt-1">{gOpen?"▾":"▸"} {g.parts.length} categorías · {money2(g.total)}</button>
-                {gOpen && <div className="mt-1 pl-3 border-l-2 border-[var(--border)]">{partsAsc.map(p=>(<div key={p.id} className="flex justify-between gap-2 py-1 text-[13px]"><span>{getCatName(p.categoryId)}{p.budgetId!=null && p.budgetId>0 ? " · aplica al presupuesto" : ""}</span><b className="whitespace-nowrap">{fxLabel(p.originalAmount, p.originalCurrency, p.amount, hhCur) ?? money2(p.amount)}</b></div>))}</div>}
-                {confirmReverseId===first.id && !gAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b>? Se reversan las {g.parts.length} partes; todas quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${g.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(first.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}
-                {confirmDeleteMvId===first.id && !gAnnulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este gasto dividido?</p><p className="text-xs text-[var(--dim)] mt-1">«{g.concept}» por <b className="whitespace-nowrap">{money2(g.total)}</b> · {g.parts.length} partes. Se eliminan todas las partes. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${g.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(first.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}
-                </div>; } const m = entry; const annulled = m.isReversed || !!m.reversalOfId; return <div key={m.id} className={`py-2 ${annulled?"opacity-70":""}`}><div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm">{movTitle(m)}</p><p className="text-xs text-[var(--dim)]">{fmtDate(m.date)} · {TYPE_LABEL[m.type]||m.type} · {getCatName(m.categoryId)}{m.subcategory?` / ${m.subcategory}`:""} · {getAccName(m.accountId)} · {m.visibility==="shared"?"Compartido":"Privado"} · por {m.profileId?(fullName(data.profiles.find(x=>x.id===m.profileId)||{name:"Integrante"})):"el hogar"}</p>
-                {(() => { const n = movementRateNotice(m.originalCurrency ?? "", hhCur, m.exchangeRate, m.exchangeRateDate); return n ? <p className="text-[11px] text-[var(--dim)]">{n}</p> : null; })()}
-                {m.isReversed && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}
-                {!!m.reversalOfId && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-[var(--surface2)]">REVERSIÓN</span> <span className="text-xs text-[var(--dim)]">Anula «{reversalConceptById.get(m.reversalOfId)||""}».</span></p>}
-                </div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${m.type==="income"?"text-[var(--green)]":""} ${annulled?"line-through":""}`}>{m.type==="income"?"+":"−"}{fxLabel(m.originalAmount, m.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</p>{(m.type==="expense"||m.type==="income") && m.taxAmount != null && <p className="text-xs text-[var(--dim)]">{m.type==="income"?"IVA cobrado":"IVA"} {money2(m.taxAmount)}{m.taxRate != null ? ` (${m.taxRate}%)` : ""}</p>}{m.type==="expense" && m.isDeductible === true && <p className="text-xs text-[var(--accent)] font-bold">Deducible</p>}{m.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={m.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(m.receiptUrl)}>Ver comprobante</button></span>}
-                {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate((m.type==="expense"||m.type==="income")?(m.taxRate ?? null):null);setMvTaxAmount((m.type==="expense"||m.type==="income")&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);setMvDeductible(m.type==="expense" ? (m.isDeductible ?? false) : false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button><button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
-                </div></div>
-                {confirmReverseId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>? Ambos quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${m.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(m.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}
-                {confirmDeleteMvId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este movimiento?</p><p className="text-xs text-[var(--dim)] mt-1">«{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${m.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(m.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}
-                </div>; })}
+                <div className="divide-y divide-[var(--border)] mt-2">
+                  {catGroups.map((cg)=>{
+                    const cgOpen = expandedMvCats.has(cg.key);
+                    return (
+                    <div key={cg.key} className="py-2">
+                      <button type="button" aria-expanded={cgOpen} aria-label={`${cgOpen?"Ocultar":"Ver"} los movimientos de ${cg.name}`} onClick={()=>setExpandedMvCats(prev=>{ const next=new Set(prev); if(next.has(cg.key)) next.delete(cg.key); else next.add(cg.key); return next; })} className="w-full flex items-start justify-between gap-2 text-left">
+                        <span className="min-w-0">
+                          <span className="font-semibold text-sm block">{cgOpen?"▾":"▸"} {cg.name}</span>
+                          <span className="text-xs text-[var(--dim)] block">{cg.kind==="income"?"Ingreso":"Gasto"} · {cg.count} {cg.count===1?"movimiento":"movimientos"}</span>
+                        </span>
+                        <span className="text-right shrink-0">
+                          <span className="font-display font-bold block whitespace-nowrap">{cg.total<0?"−":cg.total>0?"+":""}{money2(Math.abs(cg.total))}</span>
+                          <span className="text-xs text-[var(--dim)]">{cg.pct}%</span>
+                        </span>
+                      </button>
+                      {cgOpen && (
+                      <div className="mt-1 divide-y divide-[var(--border)]">
+                        {cg.subs.map((sub)=>(
+                        <div key={sub.key} className="divide-y divide-[var(--border)]">
+                          <div className="flex justify-between gap-2 py-1 text-[13px]"><span className="font-semibold">{sub.name}</span><b className="whitespace-nowrap">{money2(Math.abs(sub.total))}</b></div>
+                          {sub.rows.map((row)=>row.kind==="m"?renderMvRow(row.m):renderMvPartRow(row.g,row.p,row.first))}
+                        </div>
+                        ))}
+                        {cg.direct.map((row)=>row.kind==="m"?renderMvRow(row.m):renderMvPartRow(row.g,row.p,row.first))}
+                      </div>
+                      )}
+                    </div>
+                    );
+                  })}
+                </div>
               </div>
               {mvQuery.hasNextPage && <div className="mt-3 text-center"><button type="button" className={btnGhost} disabled={mvQuery.isFetchingNextPage} onClick={()=>mvQuery.fetchNextPage()}>{mvQuery.isFetchingNextPage?"Cargando más…":"Cargar más"}</button></div>}
               {mvQuery.isPending && <p className="text-sm text-[var(--dim)] mt-2">Cargando movimientos…</p>}
-              {!mvQuery.isPending && filteredMovs.length===0 && <Empty title="Sin movimientos con ese filtro" body="Cambie el filtro o registre el primero." />}
+              {!mvQuery.isPending && filteredMovs.length===0 && <p className="text-sm text-[var(--dim)] mt-2">Sin movimientos con ese filtro. Cambie el filtro o registre el primero.</p>}
             </CollapsibleCard>
+            </div>
           </section>
         )}
 
