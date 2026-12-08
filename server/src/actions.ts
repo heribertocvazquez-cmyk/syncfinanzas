@@ -6451,7 +6451,51 @@ export const Actions = {
       return { ok: true, id: goalId, fundId };
     },
   }),
-  deleteGoal: defineAction({ description: "Deletes a goal.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; try { await db.delete(schema.goalPlans).where(eq(schema.goalPlans.goalId,args.id)); } catch { /* tabla aún no creada: no había plan */ } try { await db.delete(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.goalId,args.id)); } catch { /* tabla aún no creada: no había ajustes */ } await db.delete(schema.goals).where(eq(schema.goals.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
+  deleteGoal: defineAction({ description: "Deletes a goal. Returns the saved money to the account(s) it came from: the goal plan fund balance is refunded with a withdrawal fund movement per source account before the goal, its plan and its adjustments are deleted; the fund itself is kept (at $0 when fully assigned) so the refund stays recorded in «Movimientos del fondo» and the empty fund can still be deleted from Fondos.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db;
+    // La meta ya no existe o no tenía plan: se borra lo que haya, como
+    // antes, sin devolver nada. El despachador ya verificó la membresía
+    // sobre el hogar de la meta (ID_LOOKUPS goals).
+    const goalRows = await db.select().from(schema.goals).where(eq(schema.goals.id,args.id)).limit(1);
+    const goal = goalRows[0];
+    if (goal) {
+      let plans: (typeof schema.goalPlans.$inferSelect)[] = [];
+      try { plans = await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.goalId,args.id)); } catch { /* tabla aún no creada: no había plan */ }
+      const fundIds = [...new Set(plans.map(p=>p.fundId).filter((x): x is number => x != null))];
+      const now = new Date(); const today = `${ymOf(now)}-${String(now.getDate()).padStart(2, "0")}`;
+      const refundLines: { accountName: string; amount: number }[] = [];
+      for (const fundId of fundIds) {
+        const fundRows = await db.select({ id: schema.funds.id, householdId: schema.funds.householdId }).from(schema.funds).where(eq(schema.funds.id, fundId)).limit(1);
+        if (!fundRows[0] || fundRows[0].householdId !== goal.householdId) continue;
+        const movs = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.fundId, fundId));
+        // Neto por cuenta: aportes − retiros. Lo apartado sin cuenta
+        // (movimientos con accountId nulo) no se puede devolver a una
+        // cuenta: queda en el fondo, visible y retirable en Fondos.
+        const netByAccount = new Map<number, number>();
+        for (const m of movs) {
+          const accId = (m as unknown as { accountId?: number | null }).accountId;
+          if (accId == null) continue;
+          netByAccount.set(accId, round2((netByAccount.get(accId) ?? 0) + (m.type === "contribution" ? m.amount : -m.amount)));
+        }
+        for (const [accountId, net] of netByAccount) {
+          if (net <= 0) continue;
+          const ar = await db.select().from(schema.accounts).where(eq(schema.accounts.id, accountId)).limit(1);
+          if (!ar[0] || ar[0].householdId !== goal.householdId) continue;
+          // El retiro es en moneda del hogar (como el saldo del fondo);
+          // el original en la moneda de la cuenta, igual que un retiro
+          // normal (addFundMovement).
+          const original = await convertHouseholdAmountToAccount(db, goal.householdId, accountId, net);
+          const [fm] = await db.insert(schema.fundMovements).values({ householdId: goal.householdId, fundId, type: "withdrawal", amount: net, date: today, note: `Devolución al eliminar la meta «${goal.name}»`, accountId } as never).returning({ id: schema.fundMovements.id });
+          if (fm?.id && original != null) await writeFundMovementFx(db, fm.id, original);
+          refundLines.push({ accountName: ar[0].name, amount: net });
+        }
+      }
+      if (refundLines.length > 0) {
+        await logActivity(ctx, goal.householdId, "Meta eliminada", `«${goal.name}» · se regresaron ${refundLines.map(l=>`${moneyShort(l.amount)} a ${l.accountName}`).join(", ")}`);
+      } else {
+        await logActivity(ctx, goal.householdId, "Meta eliminada", `«${goal.name}»`);
+      }
+    }
+    try { await db.delete(schema.goalPlans).where(eq(schema.goalPlans.goalId,args.id)); } catch { /* tabla aún no creada: no había plan */ } try { await db.delete(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.goalId,args.id)); } catch { /* tabla aún no creada: no había ajustes */ } await db.delete(schema.goals).where(eq(schema.goals.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
   addGoalSaving: defineAction({ description: "Adds savings to a goal (positive) or withdraws from it (negative). Todo aporte o retiro del usuario exige cuenta y meta con plan: sin plan no hay fondo donde dejar rastro del dinero.", request: z.object({ id: z.number(), amount: z.number(), accountId: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const rows=await db.select().from(schema.goals).where(eq(schema.goals.id,args.id)); const g=rows[0]; if(!g) throw new Error("Meta no encontrada");
     // El esquema zod ya exige accountId, pero el handler directo (sin
     // despachador) no pasa por zod: el rechazo vive también aquí.

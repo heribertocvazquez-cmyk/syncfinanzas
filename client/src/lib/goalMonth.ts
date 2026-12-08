@@ -9,6 +9,7 @@ export type FundMovementLike = {
   amount: number;
   date: string;
   note: string | null;
+  accountId?: number | null;
 };
 
 export type GoalPlanLike = {
@@ -137,6 +138,63 @@ export function planCumulativeContributed(
   return netOf(
     movs.filter((f) => f.fundId === plan.fundId && !isInitialBalance(f)),
   );
+}
+
+// ---- Devolución al eliminar una meta (2026-12-07) ----
+// Al borrar una meta, el dinero ahorrado vuelve a la cuenta de donde
+// salió: el servidor devuelve el neto del fondo ligado al plan, por
+// cuenta (aportes − retiros). Esta vista previa calcula lo mismo con
+// los datos que ya trae getOverview, para que la confirmación de
+// borrado diga a qué cuenta vuelve cada importe. Lo apartado sin
+// cuenta (accountId nulo) no se puede devolver: queda en el fondo,
+// visible y retirable en Fondos.
+
+export type GoalRefundLine = {
+  accountId: number;
+  accountName: string;
+  amount: number;
+};
+
+export type GoalRefundPreview = {
+  /** Por cuenta: lo que vuelve a cada cuenta de origen (aportes − retiros). */
+  lines: GoalRefundLine[];
+  /** Lo apartado sin cuenta: no se puede devolver; queda en el fondo. */
+  unassigned: number;
+};
+
+export function goalRefundPreview(
+  goalId: number,
+  plans: GoalPlanLike[],
+  movs: FundMovementLike[],
+  accounts: { id: number; name: string }[],
+): GoalRefundPreview {
+  const plan = plans.find((p) => p.goalId === goalId);
+  if (!plan || plan.fundId == null) return { lines: [], unassigned: 0 };
+  const netByAccount = new Map<number, number>();
+  let unassigned = 0;
+  for (const f of movs) {
+    if (f.fundId !== plan.fundId) continue;
+    const delta = f.type === "contribution" ? f.amount : -f.amount;
+    if (f.accountId == null) {
+      unassigned = round2(unassigned + delta);
+      continue;
+    }
+    netByAccount.set(
+      f.accountId,
+      round2((netByAccount.get(f.accountId) ?? 0) + delta),
+    );
+  }
+  const lines: GoalRefundLine[] = [];
+  for (const [accountId, net] of netByAccount) {
+    if (net <= 0) continue;
+    const acc = accounts.find((a) => a.id === accountId);
+    if (!acc) continue;
+    lines.push({ accountId, accountName: acc.name, amount: net });
+  }
+  lines.sort(
+    (a, b) => b.amount - a.amount || a.accountName.localeCompare(b.accountName),
+  );
+  return { lines, unassigned: Math.max(0, unassigned) };
 }
 
 /** Suma del faltante del mes de todos los planes activos. */
