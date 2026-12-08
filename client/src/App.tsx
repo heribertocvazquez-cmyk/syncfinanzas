@@ -621,7 +621,7 @@ export function App(){
   const [devFeedbackOpen,setDevFeedbackOpen]=useState(false);
   const [devUsersOpen,setDevUsersOpen]=useState(false);
   const [devUsageOpen,setDevUsageOpen]=useState(false);
-  const [usageDetailUser,setUsageDetailUser]=useState<string|null>(null);
+  const [usageDetailUser,setUsageDetailUser]=useState<Record<string,boolean>>({});
   const checkUpdatesManually=async()=>{
     setUpdateChecking(true); setUpdateCheckMsg(null);
     const r=await checkForAppUpdate();
@@ -4790,10 +4790,13 @@ export function App(){
           </section>
         )}
         {effTab==="desarrollador" && isAppOwner && (
-          <section className="max-w-2xl space-y-4 md:space-y-6">
-            <h2 className="font-display font-bold text-lg">Desarrollador</h2>
-            <p className="text-sm text-[var(--dim)]">Herramientas del dueño de la app: opiniones de los testers y registro de usuarios.</p>
-            <CollapsibleCard
+          <section className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="font-display font-bold text-[21px]">Desarrollador</h2>
+              <p className="text-[13px] text-[var(--dim)]">Herramientas del dueño de la app: opiniones de los testers y registro de usuarios.</p>
+            </div>
+            <div className="divide-y divide-[var(--border)]">
+            <CollapsibleCard flat
               open={devFeedbackOpen}
               onToggle={()=>setDevFeedbackOpen(v=>!v)}
               toggleLabel="las opiniones de los testers"
@@ -4805,7 +4808,7 @@ export function App(){
                 : !fbQuery.data || fbQuery.data.feedback.length===0 ? <p className="text-sm text-[var(--dim)] mt-2">Sin opiniones todavía. Cuando un tester envíe la suya, aparecerá aquí.</p>
                 : <FeedbackReviewList items={fbQuery.data.feedback} busy={setFbStatus.isPending} onSave={(v)=>{ setFbSaveError(null); setFbStatus.mutate({ ...v, householdId: data!.household!.id }); }} saveError={fbSaveError} onOpen={()=>markOpinionNotifRead.mutate()} />}
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               open={devUsersOpen}
               onToggle={()=>setDevUsersOpen(v=>!v)}
               toggleLabel="los usuarios de la app"
@@ -4828,7 +4831,7 @@ export function App(){
                   </div>
                 </>}
             </CollapsibleCard>
-            <CollapsibleCard
+            <CollapsibleCard flat
               open={devUsageOpen}
               onToggle={()=>setDevUsageOpen(v=>!v)}
               toggleLabel="la analítica de uso"
@@ -4854,7 +4857,7 @@ export function App(){
                   <div className="divide-y divide-[var(--border)] mt-1">
                     {usageQuery.data.users.map(u=>{
                       const au=appUsersQuery.data?.users.find(x=>x.id===u.userId);
-                      const open=usageDetailUser===u.userId;
+                      const open=!!usageDetailUser[u.userId];
                       const evs=usageQuery.data!.events.filter(e=>e.userId===u.userId).slice(0,20);
                       return (
                       <div key={u.userId} className="py-2.5 text-sm">
@@ -4862,7 +4865,7 @@ export function App(){
                         {au?.email && <p className="text-xs text-[var(--dim)]">{au.email}</p>}
                         <p className="text-xs text-[var(--dim)]">Módulos: {u.modules.map(m=>`${usageModuleLabel(m.module)} ${m.count}`).join(" · ") || "—"}</p>
                         <p className="text-xs text-[var(--dim)]">Botones: {u.actions.filter(a=>a.action!=="ver_modulo").map(a=>`${usageActionLabel(a.action)} ${a.count}`).join(" · ") || "—"}</p>
-                        <button type="button" className="text-xs font-bold mt-1" style={{color:"#00C2B5"}} aria-label={open?`Cerrar el detalle de ${au?.name || "este usuario"}`:`Ver el detalle de ${au?.name || "este usuario"}`} onClick={()=>setUsageDetailUser(open?null:u.userId)}>{open?"Cerrar detalle":"Ver detalle"}</button>
+                        <button type="button" className="text-xs font-bold mt-1" style={{color:"#00C2B5"}} aria-label={open?`Cerrar el detalle de ${au?.name || "este usuario"}`:`Ver el detalle de ${au?.name || "este usuario"}`} onClick={()=>setUsageDetailUser(prev=>({...prev,[u.userId]:!prev[u.userId]}))}>{open?"Cerrar detalle":"Ver detalle"}</button>
                         {open && <div className="mt-1">
                           {evs.length===0 ? <p className="text-xs text-[var(--dim)]">Sin eventos.</p> : evs.map((e,i)=>(
                             <p key={i} className="text-xs py-0.5"><span className="text-[var(--dim)]">{fmtDate(e.createdAt.slice(0,10))} {e.createdAt.slice(11,16)}</span> · {usageModuleLabel(e.module)} · {usageActionLabel(e.action)}</p>
@@ -4874,6 +4877,7 @@ export function App(){
                   <p className="text-xs text-[var(--dim)] mt-3">Se borra al terminar el piloto.</p>
                 </>}
             </CollapsibleCard>
+            </div>
           </section>
         )}
         {effTab==="legales" && (
