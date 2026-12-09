@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Tab } from "../App";
 import type { FinanzasRowId } from "../lib/drawerOrder";
 import { readIvaReminderOn, writeIvaReminderOn } from "../lib/ivaReminderPref";
+import { readBackupReminderOn, writeBackupReminderOn } from "../lib/backupReminderPref";
 import type { QuickShortcutId } from "../lib/quickBar";
 
 // Texto grande (Vista, mejora «Acceso más fácil para mayores»,
@@ -169,6 +170,14 @@ export function DrawerMenu(p: {
   // solo. Sin estos handlers la fila «Avisos» no se muestra.
   ivaReminderOn?: boolean;
   onToggleIvaReminder?: (on: boolean) => void;
+  // Recordatorio mensual del respaldo (seguro 2, paso 7): interruptor
+  // en Configuración → «Avisos», mismo patrón que el del día 17, pero
+  // NACE ENCENDIDO y NO se deshabilita sin premium (el respaldo no es
+  // premium). Si App pasa el valor y el cambio, el interruptor es
+  // controlado; si no, el menú lo guarda solo. Sin estos handlers la
+  // fila «Recordatorio de respaldo» no se muestra.
+  backupReminderOn?: boolean;
+  onToggleBackupReminder?: (on: boolean) => void;
   isPremium?: boolean;
   darkMode: boolean;
   onSetThemeMode: (dark: boolean) => void;
@@ -223,6 +232,16 @@ export function DrawerMenu(p: {
     const next = !ivaReminderActivo;
     if (p.onToggleIvaReminder) p.onToggleIvaReminder(next);
     else { setIvaReminderLocal(next); writeIvaReminderOn(next); }
+  };
+  // Recordatorio mensual del respaldo (seguro 2, paso 7): igual que el
+  // del día 17 — controlado si App pasa el valor y el cambio, local si
+  // no. Nace encendido y no se deshabilita sin premium.
+  const [backupReminderLocal, setBackupReminderLocal] = useState<boolean>(() => readBackupReminderOn());
+  const backupReminderActivo = p.backupReminderOn ?? backupReminderLocal;
+  const toggleBackupReminder = () => {
+    const next = !backupReminderActivo;
+    if (p.onToggleBackupReminder) p.onToggleBackupReminder(next);
+    else { setBackupReminderLocal(next); writeBackupReminderOn(next); }
   };
   // Pulsación larga (2026-11-24, decisión de Heriberto): mantener
   // presionado el botón del menú ~500 ms muestra su estrellita chica;
@@ -313,13 +332,15 @@ export function DrawerMenu(p: {
                   </ul>
                 )}
               </li>
-              {p.onToggleIvaReminder != null && (
+              {(p.onToggleIvaReminder != null || p.onToggleBackupReminder != null) && (
               <li>
                 {/* Avisos: recordatorio de la declaración de IVA (recorte
-                    del paquete contable §5.1). Opt-in: apagado por
-                    defecto; deshabilitado sin premium, con la nota del
-                    plan. Sin premium la fila no se muestra al invitado
-                    (App no pasa los handlers). */}
+                    del paquete contable §5.1) y recordatorio mensual del
+                    respaldo (seguro 2, paso 7). La fila «Avisos» aparece
+                    si App pasa al menos uno de los dos interruptores; cada
+                    fila solo se muestra con su propio handler. Sin premium
+                    la fila de IVA no se muestra al invitado (App no pasa
+                    los handlers); la del respaldo no depende del premium. */}
                 <button type="button" aria-expanded={p.avisosOpen} onClick={()=>p.onToggleAvisos?.()} className="w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold">
                   {tabIcon(<><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></>)}
                   <span className="flex-1">Avisos</span>
@@ -327,6 +348,7 @@ export function DrawerMenu(p: {
                 </button>
                 {p.avisosOpen && (
                   <ul className="mt-1 space-y-0.5 pl-5">
+                    {p.onToggleIvaReminder != null && (<>
                     <li>
                       <button type="button" role="switch" aria-checked={ivaReminderActivo} aria-disabled={!premium} disabled={!premium} aria-label="Recordatorio del día 17" onClick={toggleIvaReminder} className={`w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold text-[var(--text)] ${!premium ? "opacity-50" : ""}`}>{tabIcon(<><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></>)}<span className="flex-1">Recordatorio del día 17</span><span aria-hidden="true" className={`shrink-0 w-11 h-6 rounded-full p-0.5 flex ${ivaReminderActivo ? "bg-[var(--accent)] justify-end" : "bg-[var(--surface2)] justify-start"}`}><span className="block w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)]" /></span></button>
                     </li>
@@ -346,6 +368,18 @@ export function DrawerMenu(p: {
                     <li>
                       <p className="text-xs text-[var(--dim)] px-2.5 py-1">Encenderlo no fija nada en Inicio: eso se elige en la vista IVA.</p>
                     </li>
+                    </>)}
+                    {p.onToggleBackupReminder != null && (<>
+                    <li>
+                      <button type="button" role="switch" aria-checked={backupReminderActivo} aria-label="Recordatorio de respaldo" onClick={toggleBackupReminder} className="w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold text-[var(--text)]">{tabIcon(<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>)}<span className="flex-1">Recordatorio de respaldo</span><span aria-hidden="true" className={`shrink-0 w-11 h-6 rounded-full p-0.5 flex ${backupReminderActivo ? "bg-[var(--accent)] justify-end" : "bg-[var(--surface2)] justify-start"}`}><span className="block w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)]" /></span></button>
+                    </li>
+                    <li>
+                      <p className="text-xs text-[var(--dim)] px-2.5 py-1">Avisa una vez al mes si hace más de 30 días que no guarda un respaldo.</p>
+                    </li>
+                    <li>
+                      <p className="text-xs text-[var(--dim)] px-2.5 py-1">Encendido por defecto: puede apagarlo aquí.</p>
+                    </li>
+                    </>)}
                   </ul>
                 )}
               </li>

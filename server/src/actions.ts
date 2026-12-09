@@ -80,7 +80,7 @@ async function requireMovementVisible(ctx: Ctx, db: Ctx["db"], movementId: numbe
 // la operación principal: si la tabla aún no existe (falta correr
 // supabase/notifications.sql), la inserción falla en silencio y la app
 // sigue funcionando sin avisos.
-type NotifInput = { type: "nuevo_integrante" | "gasto_umbral" | "presupuesto_excedido" | "presupuesto_80" | "gasto_anomalo" | "suscripcion_sube" | "tarjeta_corte" | "tarjeta_pago" | "plan_aporte" | "plan_mes_sin_aporte" | "plan_en_riesgo" | "meta_cumplida" | "ajuste_gasto" | "ajuste_sobrante" | "pago_tanda" | "nueva_opinion" | "respuesta_opinion" | "aceptacion_otro_correo" | "recordatorio_tanda" | "presupuesto_sugerido" | "gasto_recurrente" | "exclusion_tanda" | "recordatorio_iva"; title: string; body: string; amount?: number | null; target: string };
+type NotifInput = { type: "nuevo_integrante" | "gasto_umbral" | "presupuesto_excedido" | "presupuesto_80" | "gasto_anomalo" | "suscripcion_sube" | "tarjeta_corte" | "tarjeta_pago" | "plan_aporte" | "plan_mes_sin_aporte" | "plan_en_riesgo" | "meta_cumplida" | "ajuste_gasto" | "ajuste_sobrante" | "pago_tanda" | "nueva_opinion" | "respuesta_opinion" | "aceptacion_otro_correo" | "recordatorio_tanda" | "presupuesto_sugerido" | "gasto_recurrente" | "exclusion_tanda" | "recordatorio_iva" | "recordatorio_respaldo"; title: string; body: string; amount?: number | null; target: string };
 async function notifyHousehold(ctx: Ctx, householdId: number, n: NotifInput, excludeUserId?: string | null) {
   try {
     const members = await ctx.db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, householdId));
@@ -1664,6 +1664,60 @@ async function checkIvaReminderInternal(ctx: Ctx, householdId: number): Promise<
     // Días 11–15: nada (solo se avisa el 10, el 16 y el 17).
   } catch { /* los avisos nunca bloquean la app */ }
   return { created };
+}
+
+// ---- Recordatorio mensual del respaldo (seguro 2, paso 7) ----
+// El cliente llama a checkBackupReminder una vez por día al abrir la
+// app (con fecha guardada en localStorage, clave
+// «sf-backup-reminder-date»), mismo patrón notify-and-wait que
+// checkPeriodicAlerts y checkIvaReminder: el aviso llega solo y nada
+// se registra solo. Regla: si hace más de 30 días desde el último
+// respaldo guardado (o nunca se guardó uno), se avisa UNA vez: solo
+// mientras no haya un aviso igual sin leer (unreadAlertExists con la
+// clave «respaldo de su hogar»). El aviso va SOLO a los administradores
+// del hogar (un integrante sin permiso de exportar no debe recibirlo):
+// inserción directa por usuario, como el recordatorio de tanda — NO
+// notifyHousehold, que avisa a todos. Sin SQL nuevo: activity_log y
+// notifications ya existen; el tipo recordatorio_respaldo solo se
+// añade a la lista del enum (la columna es TEXT).
+// Fecha del último respaldo: la createdAt de la última fila
+// «Respaldo guardado» de activity_log (la escribe exportHouseholdBackup
+// en cada exporte). Una sola consulta, tolerante: sin la tabla, null.
+async function readLastBackupAt(db: Ctx["db"], householdId: number): Promise<string | null> {
+  try {
+    const rows = await db.select().from(schema.activityLog).where(and(eq(schema.activityLog.householdId, householdId), eq(schema.activityLog.action, "Respaldo guardado"))).orderBy(desc(schema.activityLog.id)).limit(1);
+    const r = rows[0];
+    if (!r) return null;
+    return r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(Number(r.createdAt)).toISOString();
+  } catch { return null; }
+}
+async function checkBackupReminderInternal(ctx: Ctx, householdId: number): Promise<{ created: number }> {
+  let created = 0;
+  try {
+    const last = await readLastBackupAt(ctx.db, householdId);
+    const days = last == null ? Number.POSITIVE_INFINITY : Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+    if (days <= 30) return { created: 0 };
+    if (await unreadAlertExists(ctx, householdId, "recordatorio_respaldo", "respaldo de su hogar")) return { created: 0 };
+    const admins = await ctx.db.select().from(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, householdId), eq(schema.householdMembers.role, "admin")));
+    if (admins.length === 0) return { created: 0 };
+    const body = last == null
+      ? "Aún no ha guardado un respaldo de su hogar. Guarde uno para no perder sus datos si se borran o se dañan."
+      : `Hace ${days} días que no guarda un respaldo de su hogar. Guarde uno fresco para no perder sus datos si se borran o se dañan.`;
+    await ctx.db.insert(schema.notifications).values(admins.map(m => ({ householdId, userId: m.userId, type: "recordatorio_respaldo" as const, title: "Guarde un respaldo de su hogar", body, amount: null, target: "seguridad", isRead: 0 })));
+    created = admins.length;
+  } catch { /* los avisos nunca bloquean la app */ }
+  return { created };
+}
+// Al guardar un respaldo, el aviso de recordatorio se cierra (el
+// aviso sin leer queda leído). Mismo patrón que markIvaNotifsRead.
+// Nunca bloquea el exporte.
+async function markBackupReminderNotifsRead(ctx: Ctx, householdId: number): Promise<void> {
+  try {
+    const rows = await ctx.db.select().from(schema.notifications).where(and(eq(schema.notifications.householdId, householdId), eq(schema.notifications.type, "recordatorio_respaldo"), eq(schema.notifications.isRead, 0)));
+    for (const r of rows) {
+      await ctx.db.update(schema.notifications).set({ isRead: 1 }).where(eq(schema.notifications.id, r.id));
+    }
+  } catch { /* el cierre del aviso nunca bloquea el exporte */ }
 }
 
 // ---- Plan de ahorro para una meta ----
@@ -3386,7 +3440,7 @@ export const Actions = {
     description: "Returns the full household state with computed totals that always reconcile.",
     request: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), householdId: z.number().int().positive().optional() }),
     response: z.object({
-      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), isPremium: z.boolean() }).nullable(),
+      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), isPremium: z.boolean(), lastBackupAt: z.string().nullable() }).nullable(),
       households: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
       profiles: z.array(z.object({ id: z.number(), name: z.string(), lastName: z.string().nullable(), role: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), monthlyIncome: z.number(), fixedCommitments: z.number(), capacity: z.number() })), myProfileId: z.number().nullable(), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string(), householdName: z.string(), requested: z.boolean() })),
       accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string().nullable() })),
@@ -4086,9 +4140,13 @@ export const Actions = {
       // filas DIOT y Biblioteca sin premium; la misma lectura que el
       // candado del servidor (readHouseholdPremium, tolerante).
       const householdPremium = await readHouseholdPremium(db, hid);
+      // Último respaldo guardado (seguro 2, paso 7): la tarjeta de
+      // Seguridad muestra «Último respaldo: hace X días.»; null si
+      // nunca se guardó uno. Una sola consulta, tolerante.
+      const lastBackupAt = await readLastBackupAt(db, hid);
 
       return {
-        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, isPremium: householdPremium },
+        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, isPremium: householdPremium, lastBackupAt },
         // Las tasas guardadas van con la forma que espera el cliente
         // (ExchangeRateInfo: base, target, rate, date); listStoredRates
         // devuelve rateDate/fetchedAt y hay que mapear la fecha.
@@ -9666,6 +9724,9 @@ export const Actions = {
         settings: { mode: hh.mode, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, taxRegime: taxSettings.taxRegime, taxRegimeSetAt: taxSettings.taxRegimeSetAt, isPremium: isPremiumHousehold(taxSettings), premiumUntil: taxSettings.premiumUntil },
       };
       await logActivity(ctx, hid, "Respaldo guardado", `Respaldo v2: ${accountsR.length} cuentas, ${movementsR.length} movimientos, ${tandasR.length} tandas.`);
+      // Paso 7: al guardar un respaldo, el aviso de recordatorio se
+      // cierra (sin leer → leído). Nunca bloquea el exporte.
+      await markBackupReminderNotifsRead(ctx, hid);
       return backup;
     },
   }),
@@ -10283,6 +10344,15 @@ export const Actions = {
     },
   }),
 
+  checkBackupReminder: defineAction({
+    description: "Creates the monthly backup reminder when it applies (more than 30 days since the last saved backup, or never saved one). One notice per household admin, only while no equal unread notice exists; saving a backup marks the unread notice as read. Returns how many were created.",
+    request: z.object({ householdId: z.number() }),
+    response: z.object({ created: z.number() }),
+    async handler(ctx, args) {
+      return checkBackupReminderInternal(ctx, args.householdId);
+    },
+  }),
+
   // ---- Interruptor de módulos (seguro 1, paso 3) ----
   // Solo el dueño de la app puede apagar o encender un módulo, y el cambio
   // vale para todos los hogares. Inicio, Seguridad y Desarrollador no se
@@ -10306,4 +10376,5 @@ export const Actions = {
       return { ok: true as const, disabledModules };
     },
   }),
+
 } satisfies ActionsModule;

@@ -90,8 +90,11 @@ export const MODULE_LABELS: Record<ModuleId, string> = {
 // devuelve la lista), createHousehold, la puerta legal
 // (getLegalAcceptance, acceptLegalDocuments), deleteMyAccount, las
 // passkeys, logUsage, las notificaciones (leer/marcar), la analítica y
-// los usuarios de la app (Desarrollador), las invitaciones generales y
-// setModuleDisabled (el propio switch).
+// los usuarios de la app (Desarrollador), las invitaciones generales,
+// setModuleDisabled (el propio switch) y las revisiones diarias de
+// avisos (checkPeriodicAlerts, checkBackupReminder): el recordatorio de
+// respaldo no pertenece a ningún módulo que se apague, así que sigue
+// funcionando aunque el dueño apague módulos (paso 7).
 export const MODULE_OF_ACTION: Record<string, ModuleId> = {
   // Personal
   updatePersonalSalary: "personal",

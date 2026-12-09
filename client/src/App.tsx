@@ -52,6 +52,8 @@ import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components
 import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, IMPUESTOS_ROWS_BUILT, IMPUESTOS_ROW_LABELS, orderFinanzasRows, orderImpuestosRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
 import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from "./lib/ivaReminder";
 import { readIvaReminderChoice, readIvaReminderOn, writeIvaReminderOn } from "./lib/ivaReminderPref";
+import { decryptBackup, encryptBackup, isEncryptedBackup } from "./lib/backupCrypto";
+import { readBackupReminderOn, writeBackupReminderOn } from "./lib/backupReminderPref";
 import { logUsageEvent } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
 // Paso 3 de los dos seguros (2026-12-08): el switch para apagar módulos.
@@ -586,6 +588,11 @@ export function App(){
   // Recordatorio del día 17: interruptor opt-in (apagado por defecto);
   // el valor vive en localStorage (ivaReminderPref.ts).
   const [ivaReminderOn, setIvaReminderOn] = useState<boolean>(() => readIvaReminderOn());
+  // Recordatorio mensual del respaldo (seguro 2, paso 7): interruptor
+  // en Configuración → «Avisos»; el valor vive en localStorage
+  // (backupReminderPref.ts). NACE ENCENDIDO: el recordatorio protege
+  // los datos y es el sentido del seguro; el usuario lo apaga si quiere.
+  const [backupReminderOn, setBackupReminderOn] = useState<boolean>(() => readBackupReminderOn());
   useEffect(()=>{ if(menuOpen){ setOpenDrawerGroups({}); setConfigOpen(tab==="guia" || tab==="seguridad" || tab==="legales"); setVistaOpen(false); } },[menuOpen]);
   // Instalación en el celular: se captura el evento del navegador y se detecta si ya está instalada.
   const [installPrompt,setInstallPrompt]=useState<BeforeInstallPromptEvent|null>(null); const [appInstalled,setAppInstalled]=useState<boolean>(()=>detectStandalone()); const [installDismissed,setInstallDismissed]=useState<boolean>(()=>{ try{ return localStorage.getItem("sf-install-dismissed")==="1"; }catch{ return false; } });
@@ -962,6 +969,21 @@ export function App(){
     if(!readIvaReminderOn()){ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} return; }
     if(readIvaReminderChoice(data.household.id, declaredMonthOf(monthNow())) != null){ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} return; }
     void api.checkIvaReminder({householdId:data.household.id}).then((r)=>{ try{ localStorage.setItem("sf-iva-reminder-date",today); }catch{} if(r.created>0) qc.invalidateQueries({queryKey:["notifications"]}); }).catch(()=>{});
+  },[data?.household]);
+  // Recordatorio mensual del respaldo (seguro 2, paso 7): una revisión
+  // por día al abrir la app. Si hace más de 30 días que no se guarda un
+  // respaldo (o nunca se guardó uno), el servidor crea el aviso en la
+  // campana — solo para los administradores. Con el interruptor
+  // apagado, la revisión de hoy queda hecha: el aviso empieza al día
+  // siguiente de encenderlo.
+  const backupReminderCheckedRef=useRef(false);
+  useEffect(()=>{
+    if(!data?.household || backupReminderCheckedRef.current) return;
+    backupReminderCheckedRef.current=true;
+    let today="";
+    try{ today=todayISO(); if(localStorage.getItem("sf-backup-reminder-date")===today) return; }catch{ return; }
+    if(!readBackupReminderOn()){ try{ localStorage.setItem("sf-backup-reminder-date",today); }catch{} return; }
+    void api.checkBackupReminder({householdId:data.household.id}).then((r)=>{ try{ localStorage.setItem("sf-backup-reminder-date",today); }catch{} if(r.created>0) qc.invalidateQueries({queryKey:["notifications"]}); }).catch(()=>{});
   },[data?.household]);
   // Sincroniza el formulario de «Hogar y ajustes» con el hogar activo:
   // los estados de edición nacen con valores fijos ("familiar", "1",
@@ -2198,14 +2220,32 @@ export function App(){
   const [exportingBackup, setExportingBackup] = useState(false);
   const [backupMsg, setBackupMsg] = useState("");
   const [backupError, setBackupError] = useState("");
+  // Contraseña opcional del respaldo (seguro 2, paso 7): vive solo en
+  // el estado de este formulario y se limpia al terminar el exporte.
+  // Nunca se envía al servidor ni se guarda: el cifrado se hace en el
+  // teléfono (backupCrypto.ts) y el archivo descargado es el sobre v3.
+  const [backupPassword, setBackupPassword] = useState("");
+  const [backupPassword2, setBackupPassword2] = useState("");
   const exportBackup = async () => {
     if (!data?.household || exportingBackup) return;
-    setExportingBackup(true);
     setBackupMsg("");
     setBackupError("");
+    if (backupPassword || backupPassword2) {
+      if (backupPassword.length < 8) { setBackupError("La contraseña debe tener al menos 8 caracteres."); return; }
+      if (backupPassword !== backupPassword2) { setBackupError("Las contraseñas no coinciden."); return; }
+    }
+    setExportingBackup(true);
     try {
       const backup = await api.exportHouseholdBackup({ householdId: data.household.id });
-      downloadTextFile(`respaldo-${todayISO()}.json`, JSON.stringify(backup, null, 2), "application/json;charset=utf-8");
+      const text = JSON.stringify(backup, null, 2);
+      if (backupPassword) {
+        const envelope = await encryptBackup(text, backupPassword);
+        downloadTextFile(`respaldo-${todayISO()}.json`, JSON.stringify(envelope, null, 2), "application/json;charset=utf-8");
+      } else {
+        downloadTextFile(`respaldo-${todayISO()}.json`, text, "application/json;charset=utf-8");
+      }
+      setBackupPassword("");
+      setBackupPassword2("");
       setBackupMsg("Respaldo guardado en este dispositivo.");
     } catch (e) {
       setBackupError(e instanceof Error ? e.message : "No se pudo guardar el respaldo. Inténtelo de nuevo.");
@@ -2227,9 +2267,12 @@ export function App(){
     profileNames: string[];
     missingSections: string[];
     receiptCount: number;
+    // Paso 7: el archivo venía cifrado con contraseña y se descifró en
+    // el teléfono antes de la vista previa.
+    protected: boolean;
   };
   type RestoreResult = Awaited<ReturnType<typeof api.importHouseholdBackup>>;
-  const buildRestorePreview = (fileName: string, parsed: unknown): RestorePreview => {
+  const buildRestorePreview = (fileName: string, parsed: unknown, protectedFile = false): RestorePreview => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El archivo no es un respaldo válido.");
     const b = parsed as Record<string, unknown>;
     const version = b.version;
@@ -2249,29 +2292,67 @@ export function App(){
     let receiptCount = 0;
     if (Array.isArray(b.movements)) for (const m of b.movements as Record<string, unknown>[]) if (typeof m.receiptBlobKey === "string" && m.receiptBlobKey) receiptCount++;
     if (Array.isArray(b.tandas)) for (const t of b.tandas as Record<string, unknown>[]) { const pays = Array.isArray(t.payments) ? (t.payments as Record<string, unknown>[]) : []; for (const p of pays) if (typeof p.proofBlobKey === "string" && p.proofBlobKey) receiptCount++; }
-    return { fileName, version, householdName: String(hhr.name), mode: typeof hhr.mode === "string" ? hhr.mode : "", exportedAt: typeof b.exportedAt === "string" ? b.exportedAt : "", counts, profileNames, missingSections, receiptCount };
+    return { fileName, version, householdName: String(hhr.name), mode: typeof hhr.mode === "string" ? hhr.mode : "", exportedAt: typeof b.exportedAt === "string" ? b.exportedAt : "", counts, profileNames, missingSections, receiptCount, protected: protectedFile };
   };
   const [restoreFile, setRestoreFile] = useState<{ name: string; text: string } | null>(null);
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
   const [restoreError, setRestoreError] = useState("");
   const [restoring, setRestoring] = useState(false);
   const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
+  // Respaldo protegido con contraseña (seguro 2, paso 7): al elegir un
+  // sobre v3 se pide la contraseña y se descifra en el teléfono; solo
+  // entonces se muestra la vista previa y el texto descifrado sigue el
+  // flujo actual (el servidor recibe el texto plano, como hoy). La
+  // contraseña nunca sale del teléfono y se limpia al abrir el archivo.
+  const [restoreNeedsPassword, setRestoreNeedsPassword] = useState(false);
+  const [restorePassword, setRestorePassword] = useState("");
+  const [restoreEncryptedName, setRestoreEncryptedName] = useState("");
+  const [restoreEncryptedText, setRestoreEncryptedText] = useState("");
   const pickRestoreFile = async (file: File | undefined) => {
     setRestoreError("");
     setRestoreResult(null);
     setRestorePreview(null);
     setRestoreFile(null);
+    setRestoreNeedsPassword(false);
+    setRestorePassword("");
+    setRestoreEncryptedName("");
+    setRestoreEncryptedText("");
     if (!file) return;
     if (file.size > 4_000_000) { setRestoreError("El archivo es demasiado grande (máximo 4 MB)."); return; }
     try {
       const text = await file.text();
       let parsed: unknown;
       try { parsed = JSON.parse(text); } catch { throw new Error("El archivo no es un respaldo válido."); }
+      if (isEncryptedBackup(parsed)) {
+        setRestoreEncryptedName(file.name);
+        setRestoreEncryptedText(text);
+        setRestoreNeedsPassword(true);
+        return;
+      }
       const preview = buildRestorePreview(file.name, parsed);
       setRestoreFile({ name: file.name, text });
       setRestorePreview(preview);
     } catch (e) {
       setRestoreError(e instanceof Error ? e.message : "El archivo no es un respaldo válido.");
+    }
+  };
+  const submitRestorePassword = async () => {
+    if (!restoreEncryptedText) return;
+    setRestoreError("");
+    try {
+      const parsed: unknown = JSON.parse(restoreEncryptedText);
+      const plain = await decryptBackup(parsed, restorePassword);
+      let inner: unknown;
+      try { inner = JSON.parse(plain); } catch { throw new Error("El archivo no es un respaldo válido."); }
+      const preview = buildRestorePreview(restoreEncryptedName, inner, true);
+      setRestoreFile({ name: restoreEncryptedName, text: plain });
+      setRestorePreview(preview);
+      setRestoreNeedsPassword(false);
+      setRestorePassword("");
+      setRestoreEncryptedName("");
+      setRestoreEncryptedText("");
+    } catch (e) {
+      setRestoreError(e instanceof Error ? e.message : "La contraseña no es correcta. El respaldo no se restauró.");
     }
   };
   const confirmRestore = async () => {
@@ -2288,7 +2369,7 @@ export function App(){
       setRestoreError(e instanceof Error ? e.message : "No se pudo restablecer el respaldo. Inténtelo de nuevo.");
     } finally { setRestoring(false); }
   };
-  const clearRestore = () => { setRestoreFile(null); setRestorePreview(null); setRestoreError(""); setRestoreResult(null); };
+  const clearRestore = () => { setRestoreFile(null); setRestorePreview(null); setRestoreError(""); setRestoreResult(null); setRestoreNeedsPassword(false); setRestorePassword(""); setRestoreEncryptedName(""); setRestoreEncryptedText(""); };
   const goToRestoredHousehold = () => { if (restoreResult) pickHousehold(restoreResult.householdId); };
   const handleImportFile=async(file:File|undefined)=>{
     if(!file || !data) return;
@@ -3456,6 +3537,8 @@ export function App(){
     avg3Of,
     backupError,
     backupMsg,
+    backupPassword,
+    backupPassword2,
     budAmount,
     budBackfill,
     budBackfillOpen,
@@ -3611,6 +3694,7 @@ export function App(){
     invName2,
     inviteMessage,
     isAdmin,
+    lastBackupAt: data?.household?.lastBackupAt ?? null,
     legalQuery,
     markOpinionNotifRead,
     me,
@@ -3746,6 +3830,8 @@ export function App(){
     respondInv2,
     respondJoinReq,
     restoreError,
+    restoreNeedsPassword,
+    restorePassword,
     restorePreview,
     restoreResult,
     restoring,
@@ -3797,6 +3883,8 @@ export function App(){
     setAgFormOpen,
     setAgTitle,
     setAppliedRulePers,
+    setBackupPassword,
+    setBackupPassword2,
     setBudAmount,
     setBudBackfillOpen,
     setBudCat,
@@ -3976,6 +4064,7 @@ export function App(){
     setRejectAgreementPreviewId,
     setResetStep,
     setResetWord,
+    setRestorePassword,
     setRevokePasskeyId,
     setRuleCat,
     setRuleKeyword,
@@ -4007,6 +4096,7 @@ export function App(){
     snoozeRowOpen,
     startVoice,
     submitPatForm,
+    submitRestorePassword,
     tandaDetailDeps,
     tandaDetailId,
     tandaFormValues,
@@ -4077,6 +4167,8 @@ export function App(){
           onToggleAvisos={()=>setAvisosOpen(o=>!o)}
           ivaReminderOn={ivaReminderOn}
           onToggleIvaReminder={(on)=>{ writeIvaReminderOn(on); setIvaReminderOn(on); }}
+          backupReminderOn={backupReminderOn}
+          onToggleBackupReminder={(on)=>{ writeBackupReminderOn(on); setBackupReminderOn(on); }}
           isPremium={hh.isPremium ?? false}
           darkMode={darkMode}
           onSetThemeMode={(d)=>setThemeMode(d)}

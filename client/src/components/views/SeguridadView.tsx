@@ -14,6 +14,8 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
   const {
   backupError,
   backupMsg,
+  backupPassword,
+  backupPassword2,
   changePin,
   clearRestore,
   confirmRestore,
@@ -25,6 +27,7 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
   exportingBackup,
   goToRestoredHousehold,
   isAdmin,
+  lastBackupAt,
   passkeysQuery,
   pickRestoreFile,
   pinCurrent,
@@ -35,19 +38,33 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
   qc,
   removePin,
   restoreError,
+  restoreNeedsPassword,
+  restorePassword,
   restorePreview,
   restoreResult,
   restoring,
   revokePasskeyId,
   revokePasskeyMut,
+  setBackupPassword,
+  setBackupPassword2,
   setDelAccountOpen,
   setDelAccountPassword,
   setPinCurrent,
   setPinLocked,
   setPinNew1,
   setPinNew2,
+  setRestorePassword,
   setRevokePasskeyId,
+  submitRestorePassword,
   } = ctx;
+  // Último respaldo (seguro 2, paso 7): días desde la fecha que el
+  // servidor trae en getOverview (household.lastBackupAt); null si
+  // nunca se guardó uno. Solo se muestra al administrador.
+  const lastBackupDays = (() => {
+    if (!lastBackupAt) return null;
+    const d = Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / 86400000);
+    return Number.isNaN(d) ? null : d;
+  })();
   return (
           <section className="max-w-2xl space-y-6">
             <div>
@@ -127,6 +144,22 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
               <p className="text-sm text-[var(--dim)] mt-2">El archivo no incluye las fotos de los comprobantes (solo su referencia), ni las facturas, ni lo que vive solo en este dispositivo (tema, PIN y Face ID o huella).</p>
               {isAdmin ? (
                 <div className="mt-3">
+                  {lastBackupAt == null ? (
+                    <p className="text-sm text-[var(--dim)]">Aún no ha guardado un respaldo.</p>
+                  ) : lastBackupDays != null && lastBackupDays > 30 ? (
+                    <p className="text-sm text-[var(--dim)]">Hace más de 30 días que no guarda un respaldo.</p>
+                  ) : lastBackupDays != null ? (
+                    <p className="text-sm text-[var(--dim)]">Último respaldo: hace {lastBackupDays} {lastBackupDays === 1 ? "día" : "días"}.</p>
+                  ) : null}
+                  <div className="mt-3 space-y-2">
+                    <p className="text-sm font-bold">Proteger con contraseña (opcional)</p>
+                    <p className="text-sm text-[var(--dim)]">El archivo lleva los identificadores y los correos de los miembros del hogar: si cae en otras manos, la contraseña lo protege.</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div><Label htmlFor="backup-password">Contraseña</Label><input id="backup-password" aria-label="Contraseña del respaldo" type="password" autoComplete="new-password" className={inputCls} value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} /></div>
+                      <div><Label htmlFor="backup-password2">Repita la contraseña</Label><input id="backup-password2" aria-label="Repita la contraseña del respaldo" type="password" autoComplete="new-password" className={inputCls} value={backupPassword2} onChange={e=>setBackupPassword2(e.target.value)} /></div>
+                    </div>
+                    <p className="text-sm text-[var(--dim)]">Si olvida la contraseña, el respaldo no se puede recuperar.</p>
+                  </div>
                   <button type="button" aria-label="Guardar respaldo" className={btnPrimary} disabled={exportingBackup} onClick={()=>void exportBackup()}>{exportingBackup?"Guardando…":"Guardar respaldo"}</button>
                   {backupMsg && <p className="text-sm text-[var(--green)] mt-2">{backupMsg}</p>}
                   {backupError && <p className="text-sm text-[var(--red)] mt-2">{backupError}</p>}
@@ -169,9 +202,23 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
                     <Label htmlFor="restore-file">Archivo de respaldo</Label>
                     <input id="restore-file" aria-label="Elegir archivo de respaldo" type="file" accept=".json,application/json" className={inputCls} onChange={e=>{ void pickRestoreFile(e.target.files?.[0]); e.target.value = ""; }} />
                   </div>
+                  {restoreNeedsPassword && (
+                    <div className="bg-[var(--surface)] border rounded-2xl p-4 space-y-2" role="region" aria-label="Contraseña del respaldo protegido">
+                      <p className="text-sm">Este respaldo está protegido con contraseña. Escríbala para ver su contenido.</p>
+                      <div>
+                        <Label htmlFor="restore-password">Contraseña del respaldo</Label>
+                        <input id="restore-password" aria-label="Contraseña del respaldo protegido" type="password" autoComplete="off" className={inputCls} value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} />
+                      </div>
+                      <div className="flex gap-2 flex-wrap">
+                        <button type="button" aria-label="Abrir el respaldo protegido" className={btnPrimary} onClick={()=>void submitRestorePassword()}>Abrir respaldo</button>
+                        <button type="button" aria-label="Cancelar el restablecimiento" className={btnGhost} onClick={()=>clearRestore()}>Cancelar</button>
+                      </div>
+                    </div>
+                  )}
                   {restorePreview && (
                     <div className="bg-[var(--surface)] border rounded-2xl p-4 space-y-2" role="region" aria-label="Vista previa del respaldo">
                       <p className="text-sm"><b>Hogar:</b> «{restorePreview.householdName}» ({restorePreview.mode === "familiar" ? "Familiar" : "Personal"})</p>
+                      {restorePreview.protected && <p className="text-sm text-[var(--dim)]">Respaldo protegido con contraseña.</p>}
                       {restorePreview.exportedAt && <p className="text-sm text-[var(--dim)]">Exportado el {restorePreview.exportedAt.slice(0, 10)} · versión {restorePreview.version}</p>}
                       <p className="text-sm text-[var(--dim)]">{restorePreview.counts.map((c: { label: string; n: number }) => `${c.n} ${c.label.toLowerCase()}`).join(" · ") || "Sin datos que restablecer."}</p>
                       {restorePreview.profileNames.length > 0 && <p className="text-sm text-[var(--dim)]">Perfiles: {restorePreview.profileNames.join(", ")}. Solo usted queda como administrador; los demás se vuelven a invitar.</p>}
