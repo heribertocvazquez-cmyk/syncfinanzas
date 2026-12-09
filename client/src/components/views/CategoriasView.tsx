@@ -5,6 +5,10 @@
 // los mismos que tenía en línea. Todo lo que la vista usaba del ámbito
 // de App llega en `ctx` (un solo objeto, construido en App.tsx); lo
 // demás se importa aquí como antes.
+// M28 (2026-12-09): editar (solo el nombre) y archivar categorías.
+// Archivar es isActive=0: la categoría sale de los selectores y de la
+// lista, su historial se conserva, y se restaura desde «Archivadas».
+// Solo el admin edita y archiva (el candado vive en el servidor).
 import type { FormEvent } from "react";
 import { CollapsibleCard } from "../CollapsibleCard";
 import { categoryCounts } from "../../lib/cardSummaries";
@@ -13,31 +17,44 @@ export default function CategoriasView({ ctx }: { ctx: any }) {
   const {
   Help,
   addSub,
+  archiveCat,
+  archiveCatMut,
+  archiveCount,
   catFormName,
   catFormOpen,
   catKind,
   catSubs,
   data,
   delRule,
+  editCat,
+  editCatName,
+  editingCatId,
   isAdmin,
   newSubByCat,
   openCats,
   removeSub,
+  restoreCatMut,
   ruleCat,
   ruleKeyword,
   rules,
   rulesQuery,
   saveCat,
   saveRule,
+  setArchiveCat,
   setCatFormName,
   setCatFormOpen,
   setCatKind,
   setCatSubs,
+  setEditCatName,
+  setEditingCatId,
   setNewSubByCat,
   setOpenCats,
   setRuleCat,
   setRuleKeyword,
   } = ctx;
+  const activeCats = data.categories.filter((c: any)=>c.isActive!==0);
+  const archivedCats = data.categories.filter((c: any)=>c.isActive===0);
+  const isTanda = (c: any)=>c.kind==="expense" && c.name.trim().toLowerCase()==="tanda";
   return (
           <section className="max-w-2xl space-y-6">
             <div>
@@ -68,12 +85,12 @@ export default function CategoriasView({ ctx }: { ctx: any }) {
             <div><Help>La × quita una subcategoría agregada. Las iniciales no se pueden borrar.</Help></div>
             <div className="divide-y divide-[var(--border)]">
               {(["income","expense"] as const).map(k=>(
-                data.categories.filter((c: any)=>c.kind===k).length===0 ? (
-                <div key={k} className="py-2.5"><h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${data.categories.filter((c: any)=>c.kind==="income").length})`:`Gastos (${data.categories.filter((c: any)=>c.kind==="expense").length})`}</h3>
+                activeCats.filter((c: any)=>c.kind===k).length===0 ? (
+                <div key={k} className="py-2.5"><h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${activeCats.filter((c: any)=>c.kind==="income").length})`:`Gastos (${activeCats.filter((c: any)=>c.kind==="expense").length})`}</h3>
                 </div>
                 ) : (
-                <CollapsibleCard key={k} flat title={<h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${data.categories.filter((c: any)=>c.kind==="income").length})`:`Gastos (${data.categories.filter((c: any)=>c.kind==="expense").length})`}</h3>} above={<p className="text-sm text-[var(--dim)] mt-1">{categoryCounts(data.categories,k).subCount} subcategorías</p>}>
-                  {data.categories.filter((c: any)=>c.kind===k).map((c: any)=>{ const catOpen=openCats[c.id] ?? false; return (
+                <CollapsibleCard key={k} flat title={<h3 className="font-display font-bold text-lg">{k==="income"?`Ingresos (${activeCats.filter((c: any)=>c.kind==="income").length})`:`Gastos (${activeCats.filter((c: any)=>c.kind==="expense").length})`}</h3>} above={<p className="text-sm text-[var(--dim)] mt-1">{categoryCounts(activeCats,k).subCount} subcategorías</p>}>
+                  {activeCats.filter((c: any)=>c.kind===k).map((c: any)=>{ const catOpen=openCats[c.id] ?? false; return (
                   <div key={c.id} className="border-b border-[var(--border)] last:border-0">
                     <button type="button" aria-expanded={catOpen} aria-label={`Ver subcategorías de ${c.name}`} className="flex w-full items-center gap-2 py-1.5 text-left [touch-action:manipulation]" onClick={()=>setOpenCats((o: any)=>({...o,[c.id]:!catOpen}))}>
                       <span className="min-w-0 flex-1 text-sm font-semibold">{c.name} {c.isSystem===1 && <span className="text-xs text-[var(--dim)] font-normal">· del sistema</span>}</span>
@@ -86,13 +103,28 @@ export default function CategoriasView({ ctx }: { ctx: any }) {
                       {c.subcategories.length===0 && <span className="text-xs text-[var(--dim)]">Sin subcategorías</span>}
                     </div>
                     <div className="flex gap-2 mt-2"><input aria-label={`Nueva subcategoría para ${c.name}`} placeholder="Nueva subcategoría…" className={inputCls} value={newSubByCat[c.id]||""} onChange={e=>setNewSubByCat({...newSubByCat,[c.id]:e.target.value})} /><button type="button" aria-label={`Agregar subcategoría a ${c.name}`} className={btnGhost} disabled={!(newSubByCat[c.id]||"").trim() || addSub.isPending} onClick={()=>addSub.mutate({categoryId:c.id,name:(newSubByCat[c.id]||"").trim()},{onSuccess:()=>setNewSubByCat((p: any)=>({...p,[c.id]:""}))})}>Agregar</button></div>
+                    {isAdmin && (<div className="flex gap-3 mt-2">
+                      <button type="button" aria-label={`Editar la categoría ${c.name}`} className="text-xs underline" onClick={()=>{setEditingCatId(c.id);setEditCatName(c.name);setArchiveCat(null);}}>Editar</button>
+                      {!isTanda(c) && <button type="button" aria-label={`Archivar la categoría ${c.name}`} className="text-xs underline text-[var(--red)]" disabled={archiveCount.isPending} onClick={()=>archiveCount.mutate({id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories})}>Archivar</button>}
+                    </div>)}
+                    {editingCatId===c.id && (<span className="flex gap-1 mt-2"><input aria-label="Editar nombre de la categoría" className={inputCls+" flex-1"} value={editCatName} onChange={e=>setEditCatName(e.target.value)} /><button type="button" aria-label="Guardar nombre editado" className={btnPrimary} disabled={editCat.isPending || !editCatName.trim()} onClick={()=>editCat.mutate({id:c.id,name:editCatName.trim(),kind:c.kind,subcategories:c.subcategories})}>Guardar</button><button type="button" aria-label="Cancelar la edición de la categoría" className={btnGhost} onClick={()=>{setEditingCatId(null);setEditCatName("");}}>Cancelar</button></span>)}
+                    {archiveCat?.id===c.id && (<div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">{archiveCat.movements>0||archiveCat.budgets>0?`«${archiveCat.name}» tiene ${archiveCat.movements} ${archiveCat.movements===1?"movimiento":"movimientos"} y ${archiveCat.budgets} ${archiveCat.budgets===1?"presupuesto":"presupuestos"}. Se archivará: ya no aparecerá al crear ${archiveCat.kind==="income"?"ingresos":"gastos"}, pero su historial se conserva. ¿Archivar categoría?`:`«${archiveCat.name}» no tiene movimientos ni presupuestos. ¿Archivarla? Ya no aparecerá al crear ${archiveCat.kind==="income"?"ingresos":"gastos"}.`}</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar archivar la categoría ${archiveCat.name}`} className={btnPrimary} disabled={archiveCatMut.isPending} onClick={()=>archiveCatMut.mutate({id:archiveCat.id,name:archiveCat.name,kind:archiveCat.kind,subcategories:archiveCat.subcategories})}>{archiveCatMut.isPending?"Archivando…":"Archivar"}</button><button type="button" aria-label="Cancelar archivar la categoría" className={btnGhost} onClick={()=>setArchiveCat(null)}>Cancelar</button></div></div>)}
                     </div>)}
                   </div>); })}
                 </CollapsibleCard>
                 )
               ))}
             </div>
-            {(addSub.error || removeSub.error) && <p className="text-sm text-[var(--red)]">{String(addSub.error || removeSub.error)}</p>}
+            {archivedCats.length>0 && (
+            <CollapsibleCard flat title={<h3 className="font-display font-bold text-lg">Archivadas ({archivedCats.length})</h3>} above={<p className="text-sm text-[var(--dim)] mt-1">No aparecen al crear gastos o ingresos. Su historial se conserva.</p>}>
+              {archivedCats.map((c: any)=>(<div key={c.id} className="border-b border-[var(--border)] last:border-0 py-2 flex items-center gap-2">
+                <span className="min-w-0 flex-1 text-sm font-semibold">{c.name} <span className="text-xs text-[var(--dim)] font-normal">{c.kind==="income"?"Ingreso":"Gasto"}{c.isSystem===1?" · del sistema":""}</span></span>
+                <span className="text-xs text-[var(--dim)] shrink-0">{c.subcategories.length} {c.subcategories.length===1?"subcategoría":"subcategorías"}</span>
+                {isAdmin && <button type="button" aria-label={`Restaurar la categoría ${c.name}`} className="text-xs underline shrink-0" disabled={restoreCatMut.isPending} onClick={()=>restoreCatMut.mutate({id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories})}>Restaurar</button>}
+              </div>))}
+            </CollapsibleCard>
+            )}
+            {(addSub.error || removeSub.error || editCat.error || archiveCount.error || archiveCatMut.error || restoreCatMut.error) && <p className="text-sm text-[var(--red)]">{String(editCat.error || archiveCount.error || archiveCatMut.error || restoreCatMut.error || addSub.error || removeSub.error)}</p>}
             {rulesQuery.isPending ? (
             <div className="border-t border-[var(--border)] pt-4">
               <h3 className="font-display font-bold text-lg">Reglas de auto-categorización</h3>
@@ -134,7 +166,7 @@ export default function CategoriasView({ ctx }: { ctx: any }) {
                 <p className="text-sm text-[var(--dim)] mt-1">{rules.length} {rules.length===1?"regla":"reglas"}</p>
               </>}
             >
-              <div className="divide-y divide-[var(--border)] mt-2">{rules.map((r: any)=>{ const canDeleteRule=isAdmin || r.createdByProfileId===undefined || (r.createdByProfileId!=null && r.createdByProfileId===data.myProfileId); return (<div key={r.id} className="py-2 flex justify-between gap-2 text-sm"><span>Si el concepto contiene «<b>{r.keyword}</b>» → <b>{r.categoryName}</b></span>{canDeleteRule && <button type="button" aria-label={`Eliminar la regla ${r.keyword}`} className="text-xs underline text-[var(--red)] shrink-0" disabled={delRule.isPending} onClick={()=>delRule.mutate(r.id)}>Eliminar</button>}</div>); })}</div>
+              <div className="divide-y divide-[var(--border)] mt-2">{rules.map((r: any)=>{ const canDeleteRule=isAdmin || r.createdByProfileId===undefined || (r.createdByProfileId!=null && r.createdByProfileId===data.myProfileId); return (<div key={r.id} className="py-2 flex justify-between gap-2 text-sm"><span>Si el concepto contiene «<b>{r.keyword}</b>» → <b>{r.categoryName}</b>{r.isActive===0 && <span className="text-xs text-[var(--dim)]"> · pausada</span>}</span>{canDeleteRule && <button type="button" aria-label={`Eliminar la regla ${r.keyword}`} className="text-xs underline text-[var(--red)] shrink-0" disabled={delRule.isPending} onClick={()=>delRule.mutate(r.id)}>Eliminar</button>}</div>); })}</div>
                 {delRule.error && <p className="text-sm text-[var(--red)] mt-2">{String(delRule.error)}</p>}
             </CollapsibleCard>
             )}

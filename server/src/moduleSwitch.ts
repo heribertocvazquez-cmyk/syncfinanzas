@@ -113,6 +113,7 @@ export const MODULE_OF_ACTION: Record<string, ModuleId> = {
   listCashCounts: "cuentas",
   // Categorías
   saveCategory: "categorias",
+  countCategoryUsage: "categorias",
   addSubcategory: "categorias",
   removeSubcategory: "categorias",
   listCategoryRules: "categorias",

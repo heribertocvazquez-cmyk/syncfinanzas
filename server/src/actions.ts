@@ -1112,6 +1112,7 @@ async function saveSplitMovement(ctx: Ctx, args: { householdId: number; id?: num
     seenCats.add(part.categoryId);
     const cat = (await db.select().from(schema.categories).where(eq(schema.categories.id, part.categoryId)).limit(1))[0];
     if (!cat || cat.householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar.");
+    if (cat.isActive === 0) throw new Error("La categoría de este gasto se archivó. Elija otra categoría.");
     if (part.budgetId != null && part.budgetId !== -1) {
       const brow = (await db.select().from(schema.budgets).where(eq(schema.budgets.id, part.budgetId)).limit(1))[0];
       if (!brow || brow.householdId !== args.householdId) throw new Error("El presupuesto indicado no pertenece a este hogar.");
@@ -3178,9 +3179,14 @@ async function resolveTandaPaymentAccount(db: Ctx["db"], userId: string, userEma
 // borra después, el movimiento queda sin categoría y el siguiente
 // descuento la vuelve a crear.
 async function ensureTandaCategory(db: Ctx["db"], householdId: number): Promise<number> {
-  const cats = await db.select({ id: schema.categories.id, name: schema.categories.name }).from(schema.categories).where(and(eq(schema.categories.householdId, householdId), eq(schema.categories.kind, "expense")));
+  const cats = await db.select({ id: schema.categories.id, name: schema.categories.name, isActive: schema.categories.isActive }).from(schema.categories).where(and(eq(schema.categories.householdId, householdId), eq(schema.categories.kind, "expense")));
   const found = cats.find((c) => (c.name || "").trim().toLowerCase() === "tanda");
-  if (found) return found.id;
+  if (found) {
+    // M28 (2026-12-09): «Tanda» no se puede archivar; si quedó archivada
+    // por la vía vieja (antes del candado), se reactiva sola al usarse.
+    if (found.isActive === 0) await db.update(schema.categories).set({ isActive: 1 }).where(eq(schema.categories.id, found.id));
+    return found.id;
+  }
   const [cat] = await db.insert(schema.categories).values({ householdId, name: "Tanda", kind: "expense", isSystem: 1, isActive: 1, subcategories: "[]" }).returning({ id: schema.categories.id });
   if (!cat) throw new Error("No se pudo crear la categoría de la tanda.");
   return cat.id;
@@ -5810,10 +5816,55 @@ export const Actions = {
   deleteAccount: defineAction({ description: "Deletes an account.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; await db.delete(schema.accounts).where(eq(schema.accounts.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
 
   saveCategory: defineAction({
-    description: "Creates or updates a category with subcategories. Creating a category whose name already exists in the household (same kind, ignoring case and extra spaces) reuses it and returns its id instead of duplicating it.",
+    description: "Creates a category with subcategories, or updates/archives/restores one (admin only). With id it renames, archives (isActive 0) or restores (isActive 1): only the household admin can do that, the kind never changes, and renaming checks for duplicates. Creating a category whose name already exists in the household (same kind, ignoring case and extra spaces) reuses it and returns its id instead of duplicating it.",
     request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string().min(1).max(40), kind: z.enum(["income","expense"]), subcategories: z.array(z.string()).default([]), isActive: z.number().default(1) }),
     response: okRes,
-    async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const subs=JSON.stringify(args.subcategories); const name=args.name.trim().replace(/\s+/g," "); if(!name) throw new Error("Escriba el nombre de la categoría."); if(args.id){ await requireRowHousehold(db, schema.categories, args.id, args.householdId, "La categoría indicada"); await db.update(schema.categories).set({name,kind:args.kind,subcategories:subs,isActive:args.isActive}).where(eq(schema.categories.id,args.id)); ctx.invalidateQueries(); return {ok:true,id:args.id}; } const existing=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,args.kind))); const dup=existing.find(c=>c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase()); if(dup){ ctx.invalidateQueries(); return {ok:true,id:dup.id}; } const [r]=await db.insert(schema.categories).values({householdId:args.householdId,name,kind:args.kind,subcategories:subs,isSystem:0,isActive:1}).returning({id:schema.categories.id}); ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
+    async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const subs=JSON.stringify(args.subcategories); const name=args.name.trim().replace(/\s+/g," "); if(!name) throw new Error("Escriba el nombre de la categoría.");
+      if(args.id){
+        await requireRowHousehold(db, schema.categories, args.id, args.householdId, "La categoría indicada");
+        // M28 (2026-12-09): editar, archivar y restaurar es solo del admin
+        // del hogar. Crear (sin id) sigue abierto a todos, como hoy; por
+        // eso el candado vive aquí y no en ADMIN_ONLY.
+        if(ctx.userRole!=="admin") throw new Error("Solo el administrador del hogar puede editar o archivar categorías.");
+        const cur=(await db.select().from(schema.categories).where(eq(schema.categories.id,args.id)).limit(1))[0];
+        if(!cur) throw new Error("La categoría indicada no pertenece a este hogar.");
+        const archiving=cur.isActive!==0 && args.isActive===0;
+        const restoring=cur.isActive===0 && args.isActive!==0;
+        // «Tanda» se recrea sola (ensureTandaCategory): no se archiva.
+        if(archiving && cur.kind==="expense" && cur.name.trim().toLowerCase()==="tanda") throw new Error("La categoría «Tanda» la crea la app para los pagos de tanda y no se puede archivar.");
+        // M28, pregunta 10: la lista semilla de subcategorías se deriva
+        // del NOMBRE (seedSubcategoriesFor), no de un dato guardado: al
+        // renombrar «Alimentación» sus subcategorías de cajón pasan a ser
+        // borrables. Se acepta y se documenta; congelar la lista exigiría
+        // una columna nueva + SQL para un caso borde.
+        // El tipo no se cambia al editar: se conserva el que ya tiene.
+        // Duplicado al renombrar, con la misma normalización que el create.
+        const sameKind=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,cur.kind)));
+        if(sameKind.some(c=>c.id!==args.id && c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase())) throw new Error("Ya existe una categoría con ese nombre.");
+        await db.update(schema.categories).set({name,subcategories:subs,isActive:args.isActive}).where(eq(schema.categories.id,args.id));
+        // Al archivar se desactivan sus reglas de auto-categorización y al
+        // restaurar se reactivan (M28 §5.1): una regla no debe seguir
+        // llenando el formulario con una categoría archivada.
+        if(archiving || restoring){ try{ await db.update(schema.categoryRules).set({isActive:archiving?0:1}).where(and(eq(schema.categoryRules.householdId,args.householdId),eq(schema.categoryRules.categoryId,args.id))); }catch{ /* tabla aún no creada */ } }
+        ctx.invalidateQueries(); return {ok:true,id:args.id};
+      }
+      const existing=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,args.kind))); const dup=existing.find(c=>c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase()); if(dup){ ctx.invalidateQueries(); return {ok:true,id:dup.id}; } const [r]=await db.insert(schema.categories).values({householdId:args.householdId,name,kind:args.kind,subcategories:subs,isSystem:0,isActive:1}).returning({id:schema.categories.id}); ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
+  }),
+
+  countCategoryUsage: defineAction({
+    description: "Counts how many movements, budgets, auto-categorisation rules and recurring rules use a category, for the archive dialog (M28).",
+    request: z.object({ householdId: z.number(), categoryId: z.number() }),
+    response: z.object({ ok: z.literal(true), movements: z.number(), budgets: z.number(), rules: z.number(), recurring: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const cat = (await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId)).limit(1))[0];
+      if (!cat || cat.householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar.");
+      const movs = await db.select({ id: schema.movements.id }).from(schema.movements).where(and(eq(schema.movements.householdId, args.householdId), eq(schema.movements.categoryId, args.categoryId)));
+      const buds = await db.select({ id: schema.budgets.id }).from(schema.budgets).where(and(eq(schema.budgets.householdId, args.householdId), eq(schema.budgets.categoryId, args.categoryId)));
+      let rules = 0; try { rules = (await db.select({ id: schema.categoryRules.id }).from(schema.categoryRules).where(and(eq(schema.categoryRules.householdId, args.householdId), eq(schema.categoryRules.categoryId, args.categoryId)))).length; } catch { rules = 0; }
+      let recurring = 0; try { recurring = (await db.select({ id: schema.recurringRules.id }).from(schema.recurringRules).where(and(eq(schema.recurringRules.householdId, args.householdId), eq(schema.recurringRules.categoryId, args.categoryId)))).length; } catch { recurring = 0; }
+      return { ok: true, movements: movs.length, budgets: buds.length, rules, recurring };
+    },
   }),
 
   addSubcategory: defineAction({
@@ -5908,7 +5959,7 @@ export const Actions = {
       // hogar del movimiento; una referencia de otro hogar se rechaza en el servidor.
       if (args.accountId) { const r = await db.select().from(schema.accounts).where(eq(schema.accounts.id, args.accountId)); if (!r[0] || r[0].householdId !== args.householdId) throw new Error("La cuenta indicada no pertenece a este hogar."); }
       if (args.toAccountId) { const r = await db.select().from(schema.accounts).where(eq(schema.accounts.id, args.toAccountId)); if (!r[0] || r[0].householdId !== args.householdId) throw new Error("La cuenta destino no pertenece a este hogar."); }
-      if (args.categoryId) { const r = await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId)); if (!r[0] || r[0].householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar."); }
+      if (args.categoryId) { const r = await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId)); if (!r[0] || r[0].householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar."); if (r[0].isActive === 0) throw new Error(args.type === "income" ? "La categoría de este ingreso se archivó. Elija otra categoría." : "La categoría de este gasto se archivó. Elija otra categoría."); }
       if (args.profileId) { const r = await db.select().from(schema.profiles).where(eq(schema.profiles.id, args.profileId)); if (!r[0] || r[0].householdId !== args.householdId) throw new Error("El perfil indicado no pertenece a este hogar."); }
       // Gasto dividido: se guarda como una fila por parte, todas con el
       // mismo identificador de grupo (saveSplitMovement). La categoría
@@ -6108,6 +6159,12 @@ export const Actions = {
     request: z.object({ id: z.number().optional(), householdId: z.number(), categoryId: z.number(), month: z.string().regex(/^\d{4}-\d{2}$/), amount: z.number().min(0), visibility: vis, subcategory: z.string().max(60).optional(), includePriorExpenses: z.boolean().optional(), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
     response: z.object({ ok: z.literal(true), id: z.number().optional(), saved: z.boolean(), savedStartDate: z.boolean() }),
     async handler(ctx,args): Promise<{ ok: true; id?: number; saved: boolean; savedStartDate: boolean }>{ const db=ctx.db; const sub = args.subcategory?.trim() ? args.subcategory.trim() : null; const includePrior = args.includePriorExpenses ?? true; const wantsNew = sub != null || !includePrior;
+      // M28: la categoría debe existir, pertenecer al hogar y estar activa.
+      // Los presupuestos de una archivada se conservan como historia, pero
+      // no se crean (ni se mueven) presupuestos nuevos sobre ella.
+      const bcat = (await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId)).limit(1))[0];
+      if (!bcat || bcat.householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar.");
+      if (bcat.isActive === 0) throw new Error("La categoría de este presupuesto se archivó. Elija otra categoría.");
       // Fecha de inicio elegida (supabase/add-budget-start-date.sql): solo
       // vale cuando «como nuevo» y es distinta de hoy (UTC): hoy es el
       // defecto y equivale a la fecha de creación (corte = created_at).
@@ -9181,6 +9238,8 @@ export const Actions = {
       if (!keyword) throw new Error("Escriba la palabra o frase de la regla.");
       const cats = await db.select().from(schema.categories).where(eq(schema.categories.householdId, args.householdId));
       if (!cats.some(c => c.id === args.categoryId)) throw new Error("La categoría no pertenece a este hogar.");
+      // M28: una regla no debe apuntar a una categoría archivada.
+      if (cats.some(c => c.id === args.categoryId && c.isActive === 0)) throw new Error("La categoría de esta regla se archivó. Elija otra categoría.");
       try {
         if (args.id) {
           const rows = await db.select().from(schema.categoryRules).where(eq(schema.categoryRules.id, args.id)).limit(1);
@@ -9249,14 +9308,17 @@ export const Actions = {
           rules: rules.map((r) => {
             const account = accs.find((a) => a.id === r.accountId);
             const category = r.categoryId != null ? cats.find((c) => c.id === r.categoryId) : undefined;
+            // M28: una categoría archivada cuenta como ausente: la regla
+            // queda en «revisar» hasta elegir otra categoría o restaurar.
+            const categoryActive = category != null && category.isActive !== 0;
             return {
               id: r.id, concept: r.concept, amount: r.amount, accountId: r.accountId,
               accountName: account?.name ?? null,
-              categoryId: r.categoryId ?? null, categoryName: category?.name ?? null,
+              categoryId: r.categoryId ?? null, categoryName: categoryActive ? category.name : null,
               frequency: r.frequency, dayOfMonth: r.dayOfMonth ?? null, weekday: r.weekday ?? null,
               startDate: r.startDate, endDate: r.endDate ?? null, lastPromptedDate: r.lastPromptedDate ?? null,
               isActive: r.isActive,
-              needsReview: !account || (r.categoryId != null && !category),
+              needsReview: !account || (r.categoryId != null && !categoryActive),
               nextDueDate: recurringDueDates(r, todayUtc, ymdAddDays(todayUtc, 366))[0] ?? null,
               visibility: r.visibility,
             };
@@ -9265,7 +9327,7 @@ export const Actions = {
             const r = ruleById.get(o.ruleId)!;
             const account = accs.find((a) => a.id === r.accountId);
             const category = r.categoryId != null ? cats.find((c) => c.id === r.categoryId) : undefined;
-            return { id: o.id, ruleId: o.ruleId, dueDate: o.dueDate, concept: r.concept, amount: r.amount, accountId: r.accountId, accountName: account?.name ?? null, categoryId: r.categoryId ?? null, categoryName: category?.name ?? null };
+            return { id: o.id, ruleId: o.ruleId, dueDate: o.dueDate, concept: r.concept, amount: r.amount, accountId: r.accountId, accountName: account?.name ?? null, categoryId: r.categoryId ?? null, categoryName: category != null && category.isActive !== 0 ? category.name : null };
           }),
         };
       } catch { return { rules: [], pending: [] }; }
@@ -9288,6 +9350,7 @@ export const Actions = {
       if (args.categoryId != null) {
         const cat = (await db.select().from(schema.categories).where(eq(schema.categories.id, args.categoryId)).limit(1))[0];
         if (!cat || cat.householdId !== args.householdId) throw new Error("La categoría indicada no pertenece a este hogar.");
+        if (cat.isActive === 0) throw new Error("La categoría de esta regla se archivó. Elija otra categoría.");
       }
       const values = {
         householdId: args.householdId, concept, amount: Math.round(args.amount * 100) / 100,
@@ -9374,6 +9437,9 @@ export const Actions = {
       if (rule.categoryId != null) {
         const cat = (await db.select().from(schema.categories).where(eq(schema.categories.id, rule.categoryId)).limit(1))[0];
         if (!cat || cat.householdId !== args.householdId) throw new Error("La categoría de esta regla ya no existe. Corrija la regla en Gastos recurrentes.");
+        // M28: no se crean gastos con una categoría archivada; la regla
+        // queda en «revisar» hasta elegir otra categoría o restaurar.
+        if (cat.isActive === 0) throw new Error("La categoría de esta regla se archivó. Corrija la regla en Gastos recurrentes.");
       }
       const profs = await db.select().from(schema.profiles).where(and(eq(schema.profiles.householdId, args.householdId), eq(schema.profiles.userId, ctx.user.id)));
       // El importe de la regla va en la moneda de su cuenta (alcance B):
@@ -9428,7 +9494,7 @@ export const Actions = {
         const key = `${mv.date}|${norm(mv.concept)}|${Math.round(mv.amount * 100) / 100}|${mv.type}`;
         if (keys.has(key)) { skipped++; continue; }
         keys.add(key);
-        values.push({ householdId: args.householdId, type: mv.type, amount: Math.round(mv.amount * 100) / 100, concept: mv.concept.trim(), accountId: mv.accountId != null && accs.some(a => a.id === mv.accountId) ? mv.accountId : null, toAccountId: null, categoryId: mv.categoryId != null && cats.some(c => c.id === mv.categoryId) ? mv.categoryId : null, subcategory: mv.subcategory || null, date: mv.date, visibility: mv.visibility, profileId: null });
+        values.push({ householdId: args.householdId, type: mv.type, amount: Math.round(mv.amount * 100) / 100, concept: mv.concept.trim(), accountId: mv.accountId != null && accs.some(a => a.id === mv.accountId) ? mv.accountId : null, toAccountId: null, categoryId: mv.categoryId != null && cats.some(c => c.id === mv.categoryId && c.isActive !== 0) ? mv.categoryId : null, subcategory: mv.subcategory || null, date: mv.date, visibility: mv.visibility, profileId: null });
         imported++;
       }
       if (values.length > 0) {

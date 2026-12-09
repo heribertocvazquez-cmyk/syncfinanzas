@@ -1318,7 +1318,7 @@ export function App(){
   const [appliedRulePers,setAppliedRulePers]=useState<{keyword:string;categoryName:string}|null>(null);
   const applyRuleTo=(concept:string,target:"mv"|"pers")=>{
     if(!data) return;
-    const r=matchRule(rules,concept);
+    const r=matchRule(rules.filter((x)=>x.isActive!==0),concept); // M28: las reglas desactivadas (categoría archivada) no llenan el formulario.
     if(!r){ if(target==="mv") setAppliedRuleMv(null); else setAppliedRulePers(null); return; }
     const cat=data.categories.find(c=>c.id===r.categoryId);
     if(!cat) return;
@@ -1563,6 +1563,16 @@ export function App(){
   // no debe cambiar entre renders.
   const [catFormOpen,setCatFormOpen]=useState(false); const [openCats,setOpenCats]=useState<Record<number,boolean>>({});
   const saveCat=useMutation({mutationFn:async()=>await api.saveCategory({householdId:data!.household!.id,name:catFormName,kind:catKind,subcategories:catSubs.split(",").map(s=>s.trim()).filter(Boolean),isActive:1}),onSuccess:()=>{inv();setCatFormName("");setCatSubs("");setCatFormOpen(false);}});
+
+  // M28 (2026-12-09): editar y archivar categorías. La edición es solo el
+  // nombre (el tipo no cambia); archivar es isActive=0 y restaurar
+  // isActive=1, siempre por saveCategory con id (solo admin en el servidor).
+  const [editingCatId,setEditingCatId]=useState<number|null>(null); const [editCatName,setEditCatName]=useState("");
+  const editCat=useMutation({mutationFn:async(v:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:v.id,name:v.name,kind:v.kind,subcategories:v.subcategories,isActive:1}),onSuccess:()=>{inv();qc.invalidateQueries({queryKey:["categoryRules"]});setEditingCatId(null);setEditCatName("");}});
+  const [archiveCat,setArchiveCat]=useState<{id:number;name:string;kind:"income"|"expense";subcategories:string[];movements:number;budgets:number}|null>(null);
+  const archiveCount=useMutation({mutationFn:async(c:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>{ const r=await api.countCategoryUsage({householdId:data!.household!.id,categoryId:c.id}); return {c,counts:r}; },onSuccess:({c,counts})=>setArchiveCat({id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories,movements:counts.movements,budgets:counts.budgets})});
+  const archiveCatMut=useMutation({mutationFn:async(c:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories,isActive:0}),onSuccess:()=>{inv();qc.invalidateQueries({queryKey:["categoryRules"]});setArchiveCat(null);setEditingCatId(null);}});
+  const restoreCatMut=useMutation({mutationFn:async(c:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories,isActive:1}),onSuccess:()=>{inv();qc.invalidateQueries({queryKey:["categoryRules"]});}});
 
   // fund
   const [fundName,setFundName]=useState(""); const [fundTarget,setFundTarget]=useState(""); const [fundDate,setFundDate]=useState(""); const [fundImportance,setFundImportance]=useState("3"); const [fundAmt,setFundAmt]=useState<Record<number,string>>({});
@@ -3569,6 +3579,9 @@ export function App(){
     appUsersQuery,
     appliedRulePers,
     applyRuleTo,
+    archiveCat,
+    archiveCatMut,
+    archiveCount,
     avg3Of,
     backupError,
     backupMsg,
@@ -3645,12 +3658,15 @@ export function App(){
     moduleSwitchError,
     setModuleDisabled,
     dupPat,
+    editCat,
+    editCatName,
     editCurrency,
     editName,
     editProfId,
     editProfLast,
     editProfName,
     editingAcc,
+    editingCatId,
     editingPatId,
     expandedMvCats,
     exportBackup,
@@ -3865,6 +3881,7 @@ export function App(){
     resetWord,
     respondInv2,
     respondJoinReq,
+    restoreCatMut,
     restoreError,
     restoreNeedsPassword,
     restorePassword,
@@ -3919,6 +3936,7 @@ export function App(){
     setAgFormOpen,
     setAgTitle,
     setAppliedRulePers,
+    setArchiveCat,
     setBackupPassword,
     setBackupPassword2,
     setBudAmount,
@@ -3960,6 +3978,7 @@ export function App(){
     setModuleSwitchError,
     setDupPat,
     setEditApproval,
+    setEditCatName,
     setEditContrib,
     setEditCurrency,
     setEditCutoff,
@@ -3970,6 +3989,7 @@ export function App(){
     setEditProfName,
     setEditThreshold,
     setEditingAcc,
+    setEditingCatId,
     setEditingPatId,
     setExpandedMvCats,
     setFbSaveError,
