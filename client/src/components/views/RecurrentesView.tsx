@@ -26,6 +26,7 @@ export default function RecurrentesView({ ctx }: { ctx: any }) {
   recFormOpen,
   recFreq,
   recFreqLabel,
+  recOrigin,
   recPending,
   recRules,
   recRulesQuery,
@@ -45,6 +46,7 @@ export default function RecurrentesView({ ctx }: { ctx: any }) {
   setRecEnd,
   setRecFormOpen,
   setRecFreq,
+  setRecOrigin,
   setRecStart,
   setRecVis,
   setRecWeekday,
@@ -99,8 +101,9 @@ export default function RecurrentesView({ ctx }: { ctx: any }) {
               )}
               {(delRecRule.error || setRecActive.error) && <p className="text-sm text-[var(--red)] mt-2">{String(delRecRule.error || setRecActive.error)}</p>}
             </div>
-            {recFormOpen && (<form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-3 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!recConcept.trim()||!recAmount||!recAccount) return; saveRecRule.mutate({id:recEditId??undefined,concept:recConcept.trim(),amount:Number(recAmount),accountId:Number(recAccount),categoryId:recCat?Number(recCat):null,frequency:recFreq,dayOfMonth:recFreq==="monthly"?Number(recDay):null,weekday:recFreq==="weekly"?Number(recWeekday):null,startDate:recStart,endDate:recEnd||null,visibility:recVis},{onSuccess:()=>{setRecFormOpen(false);setRecEditId(null);}});}}>
+            {recFormOpen && (<form className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 mt-3 space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!recConcept.trim()||!recAmount||!recAccount) return; saveRecRule.mutate({id:recEditId??undefined,concept:recConcept.trim(),amount:Number(recAmount),accountId:Number(recAccount),categoryId:recCat?Number(recCat):null,frequency:recFreq,dayOfMonth:recFreq==="monthly"?Number(recDay):null,weekday:recFreq==="weekly"?Number(recWeekday):null,startDate:recStart,endDate:recEnd||null,visibility:recVis},{onSuccess:()=>{setRecFormOpen(false);setRecEditId(null);setRecOrigin(null);}});}}>
               <h3 className="font-display font-bold text-lg">{recEditId?"Editar regla":"Nueva regla"}</h3>
+              {recOrigin!=null && <p className="text-sm text-[var(--accent)] font-bold">Datos tomados del gasto «{recOrigin}». Revise antes de crear la regla.</p>}
               <div><Label htmlFor="rec-concept">Concepto</Label><input id="rec-concept" aria-label="Concepto del gasto recurrente" required className={inputCls} value={recConcept} onChange={e=>setRecConcept(e.target.value)} placeholder="Ej. Renta" /></div>
               <div><Label htmlFor="rec-amount">Importe</Label><input id="rec-amount" aria-label="Importe del gasto recurrente" required type="number" min="0.01" step="0.01" inputMode="decimal" className={inputCls} value={recAmount} onChange={e=>setRecAmount(e.target.value)} placeholder="0.00" /></div>
               <div><Label htmlFor="rec-account">Cuenta</Label><select id="rec-account" aria-label="Cuenta del gasto recurrente" className={inputCls} value={recAccount} onChange={e=>setRecAccount(e.target.value)}><option value="">Seleccione la cuenta</option>{data.accounts.map((a: any)=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
@@ -126,7 +129,7 @@ export default function RecurrentesView({ ctx }: { ctx: any }) {
                 </div>
               </div>
               {saveRecRule.error && <p className="text-sm text-[var(--red)]">{String(saveRecRule.error)}</p>}
-              <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setRecFormOpen(false);setRecEditId(null);}}>Cancelar</button><button className={btnPrimary+" flex-1"} disabled={saveRecRule.isPending || !recConcept.trim() || !recAmount || !recAccount}>{saveRecRule.isPending?"Guardando…":recEditId?"Guardar cambios":"Crear regla"}</button></div>
+              <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setRecFormOpen(false);setRecEditId(null);setRecOrigin(null);}}>Cancelar</button><button className={btnPrimary+" flex-1"} disabled={saveRecRule.isPending || !recConcept.trim() || !recAmount || !recAccount}>{saveRecRule.isPending?"Guardando…":recEditId?"Guardar cambios":"Crear regla"}</button></div>
             </form>)}
             </>)}
           </section>

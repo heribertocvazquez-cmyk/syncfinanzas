@@ -858,8 +858,8 @@ export function App(){
     const b=data.budgets.find((x)=>x.categoryId===cat.id && x.month===month && x.subcategory==null) ?? data.budgets.find((x)=>x.categoryId===cat.id && x.month===month) ?? null;
     return b && b.remaining<0 ? b : null;
   };
-  const openBudgetForm=(categoryId:number,month:string,amount:number|null)=>{
-    setBudCat(String(categoryId)); setBudMonth(month); setBudAmount(amount!=null?String(amount):""); setBudSub(""); setBudIncludePrior(false); setBudStartDate(todayISO()); setBudPendingSql(false); setBudStartDatePendingSql(false); setBudEditId(null); setBudCreateOpen(true);
+  const openBudgetForm=(categoryId:number,month:string,amount:number|null,subcategory?:string|null)=>{
+    setBudCat(String(categoryId)); setBudMonth(month); setBudAmount(amount!=null?String(amount):""); setBudSub(subcategory ?? ""); setBudIncludePrior(false); setBudStartDate(todayISO()); setBudPendingSql(false); setBudStartDatePendingSql(false); setBudEditId(null); setBudCreateOpen(true);
     goTab("presupuestos"); window.setTimeout(()=>focusField("bud-amount"),60);
   };
   // Editar un presupuesto: el mismo formulario, prellenado. La categoría,
@@ -931,10 +931,34 @@ export function App(){
   const [recEnd,setRecEnd]=useState("");
   const [recVis,setRecVis]=useState<"private"|"shared">("shared");
   const [recDelId,setRecDelId]=useState<number|null>(null);
+  // M03 (D2): concepto del gasto del que viene una regla prellenada
+  // («Repetir» en Movimientos). Null cuando el formulario se abre
+  // desde «+ Nueva regla» o al editar una regla.
+  const [recOrigin,setRecOrigin]=useState<string|null>(null);
   const recFreqLabel=(f:"weekly"|"biweekly"|"monthly")=>f==="weekly"?"Semanal":f==="biweekly"?"Quincenal":"Mensual";
   const recWeekdayName=(w:number)=>["domingo","lunes","martes","miércoles","jueves","viernes","sábado"][w] ?? "";
   const recWhenText=(r:{frequency:string;dayOfMonth:number|null;weekday:number|null;startDate:string})=>r.frequency==="weekly"?`Semanal · ${recWeekdayName(r.weekday ?? 1)}`:r.frequency==="biweekly"?`Quincenal · cada 14 días desde ${fmtDate(r.startDate)}`:`Mensual · día ${r.dayOfMonth ?? 1}`;
-  const openRecForm=(r?:{id:number;concept:string;amount:number;accountId:number;categoryId:number|null;frequency:"weekly"|"biweekly"|"monthly";dayOfMonth:number|null;weekday:number|null;startDate:string;endDate:string|null;visibility:"private"|"shared"})=>{ if(r){ setRecEditId(r.id); setRecConcept(r.concept); setRecAmount(String(r.amount)); setRecAccount(String(r.accountId)); setRecCat(r.categoryId!=null?String(r.categoryId):""); setRecFreq(r.frequency); setRecDay(String(r.dayOfMonth ?? 1)); setRecWeekday(String(r.weekday ?? 1)); setRecStart(r.startDate); setRecEnd(r.endDate ?? ""); setRecVis(r.visibility); } else { setRecEditId(null); setRecConcept(""); setRecAmount(""); setRecAccount(""); setRecCat(""); setRecFreq("monthly"); setRecDay(String(new Date().getDate())); setRecWeekday("1"); setRecStart(todayISO()); setRecEnd(""); setRecVis("shared"); } setRecFormOpen(true); };
+  const openRecForm=(r?:{id:number;concept:string;amount:number;accountId:number;categoryId:number|null;frequency:"weekly"|"biweekly"|"monthly";dayOfMonth:number|null;weekday:number|null;startDate:string;endDate:string|null;visibility:"private"|"shared"})=>{ setRecOrigin(null); if(r){ setRecEditId(r.id); setRecConcept(r.concept); setRecAmount(String(r.amount)); setRecAccount(String(r.accountId)); setRecCat(r.categoryId!=null?String(r.categoryId):""); setRecFreq(r.frequency); setRecDay(String(r.dayOfMonth ?? 1)); setRecWeekday(String(r.weekday ?? 1)); setRecStart(r.startDate); setRecEnd(r.endDate ?? ""); setRecVis(r.visibility); } else { setRecEditId(null); setRecConcept(""); setRecAmount(""); setRecAccount(""); setRecCat(""); setRecFreq("monthly"); setRecDay(String(new Date().getDate())); setRecWeekday("1"); setRecStart(todayISO()); setRecEnd(""); setRecVis("shared"); } setRecFormOpen(true); };
+  // M03 (D2): abrir «Gastos recurrentes» con «Nueva regla» prellenada
+  // desde un gasto ya registrado. La regla NO se crea sola: el usuario
+  // la revisa y pulsa «Crear regla» (o «Cancelar» sin crear nada).
+  // El importe es el del movimiento en moneda del hogar (m.amount).
+  const openRecFormFromMovement=(m:{concept:string;amount:number;accountId:number|null;categoryId:number|null;date:string;visibility:string})=>{
+    setRecEditId(null);
+    setRecConcept(m.concept);
+    setRecAmount(String(m.amount));
+    setRecAccount(m.accountId?String(m.accountId):"");
+    setRecCat(m.categoryId?String(m.categoryId):"");
+    setRecFreq("monthly");
+    setRecDay(String(m.date?Number(m.date.slice(8,10)):1));
+    setRecWeekday(String(m.date?new Date(m.date+"T12:00:00").getDay():1));
+    setRecStart(m.date);
+    setRecEnd("");
+    setRecVis(m.visibility as "private"|"shared");
+    setRecOrigin(m.concept);
+    setRecFormOpen(true);
+    goTab("recurrentes");
+  };
   // Avisos periódicos de tarjetas (corte y pago): una revisión por día.
   const periodicCheckedRef=useRef(false);
   useEffect(()=>{
@@ -3287,6 +3311,7 @@ export function App(){
     </div>}
   </div>}
   <div><Label htmlFor="mv-amount">Importe ($)</Label><input id="mv-amount" aria-label="Importe del movimiento" type="number" min="0.01" step="0.01" required className={inputCls+" text-xl font-bold py-2"} value={mvAmount} onChange={e=>setMvAmount(e.target.value)} /></div>
+  {mvType==="expense" && editingMv==null && <div className="border border-dashed border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]"><p className="text-sm">¿El gasto es de varias categorías? En el paso siguiente puede dividirlo entre categorías.</p></div>}
   {(mvType==="expense"||mvType==="income") && !mvSplit && <MovementTaxSection amount={Number(mvAmount) || 0} rate={mvTaxRate} taxAmount={mvTaxAmount} readFromReceipt={mvTaxFromReceipt} onChange={(rate, amount, fromReceipt)=>{ setMvTaxRate(rate); setMvTaxAmount(amount); setMvTaxFromReceipt(fromReceipt); }} kind={mvType==="income" ? "income" : "expense"} />}
   {mvType==="expense" && !mvSplit && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
     <div className="flex items-center justify-between gap-2">
@@ -3462,7 +3487,7 @@ export function App(){
       {m.isReversed && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-red-100 text-red-800">REVERSADO</span> <span className="text-xs text-[var(--dim)]">Fuera de los totales.</span></p>}
       {!!m.reversalOfId && <p className="mt-1"><span className="text-[11px] font-bold rounded-full px-2 py-0.5 bg-[var(--surface2)]">REVERSIÓN</span> <span className="text-xs text-[var(--dim)]">Anula «{reversalConceptById.get(m.reversalOfId)||""}».</span></p>}
       </div><div className="text-right shrink-0"><p className={`font-display font-bold whitespace-nowrap ${m.type==="income"?"text-[var(--green)]":""} ${annulled?"line-through":""}`}>{m.type==="income"?"+":"−"}{fxLabel(m.originalAmount, m.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</p>{(m.type==="expense"||m.type==="income") && m.taxAmount != null && <p className="text-xs text-[var(--dim)]">{m.type==="income"?"IVA cobrado":"IVA"} {money2(m.taxAmount)}{m.taxRate != null ? ` (${m.taxRate}%)` : ""}</p>}{m.type==="expense" && m.isDeductible === true && <p className="text-xs text-[var(--accent)] font-bold">Deducible</p>}{m.receiptUrl && <span className="block mt-1"><img loading="lazy" decoding="async" src={m.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-10 h-10 object-cover rounded-lg border border-[var(--border)] inline-block" /><br/><button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold" onClick={()=>setReceiptView(m.receiptUrl)}>Ver comprobante</button></span>}
-      {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate((m.type==="expense"||m.type==="income")?(m.taxRate ?? null):null);setMvTaxAmount((m.type==="expense"||m.type==="income")&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);setMvDeductible(m.type==="expense" ? (m.isDeductible ?? false) : false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button><button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
+      {!annulled && <><button aria-label={`Editar ${m.concept}`} className="text-xs underline mr-2" onClick={()=>{setMvStep(1);setEditingMv(m.id);setMvType(m.type as typeof mvType);setMvAmount(String(m.originalAmount ?? m.amount));setMvCurrency(m.originalCurrency ?? "");setMvConcept(m.concept);setMvAccount(m.accountId?String(m.accountId):"");setMvToAccount(m.toAccountId?String(m.toAccountId):"");setMvCat(m.categoryId?String(m.categoryId):"");setMvSub(m.subcategory||"");setMvBudget(m.budgetId??null);setMvDate(m.date);setMvVis(m.visibility as "private"|"shared");setMvTaxRate((m.type==="expense"||m.type==="income")?(m.taxRate ?? null):null);setMvTaxAmount((m.type==="expense"||m.type==="income")&&m.taxAmount!=null?(m.originalAmount!=null&&m.amount>0?Math.round((m.taxAmount*m.originalAmount)/m.amount*100)/100:m.taxAmount):null);setMvTaxFromReceipt(false);setMvDeductible(m.type==="expense" ? (m.isDeductible ?? false) : false);scrollFormTop("mv-form");}}>Editar</button><button aria-label={`Reversar ${m.concept}`} className="text-xs underline font-bold mr-2" onClick={()=>setConfirmReverseId(confirmReverseId===m.id?null:m.id)}>Reversar</button>{m.type==="expense" && m.splitGroupId==null && !isModuleOff("recurrentes") && <button aria-label={`Repetir ${m.concept}`} className="text-xs underline font-bold mr-2 text-[var(--accent)]" onClick={()=>openRecFormFromMovement(m)}>Repetir</button>}<button aria-label={`Eliminar ${m.concept}`} className="text-xs underline text-[var(--red)]" onClick={()=>setConfirmDeleteMvId(confirmDeleteMvId===m.id?null:m.id)}>Eliminar</button></>}
       </div></div>
       {confirmReverseId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Reversar «{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>? Ambos quedan fuera de los totales.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Confirmar la reversión de ${m.concept}`} className={btnPrimary} disabled={revMv.isPending} onClick={()=>revMv.mutate(m.id)}>{revMv.isPending?"Reversando…":"Sí, reversar"}</button><button type="button" aria-label="Cancelar la reversión" className={btnGhost} onClick={()=>setConfirmReverseId(null)}>Cancelar</button></div></div>}
       {confirmDeleteMvId===m.id && !annulled && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]"><p className="text-xs">¿Está seguro de eliminar este movimiento?</p><p className="text-xs text-[var(--dim)] mt-1">«{m.concept}» por <b className="whitespace-nowrap">{money2(m.amount)}</b>. Esta acción no se puede deshacer.</p><div className="flex gap-2 mt-2"><button type="button" aria-label={`Avanzar con la eliminación de ${m.concept}`} className={btnPrimary} disabled={delMv.isPending} onClick={()=>confirmDeleteMovement(m.id)}>{delMv.isPending?"Eliminando…":"Avanzar"}</button><button type="button" aria-label="Cancelar la eliminación" className={btnGhost} onClick={()=>setConfirmDeleteMvId(null)}>Cancelar</button></div></div>}
@@ -3803,6 +3828,7 @@ export function App(){
     recFormOpen,
     recFreq,
     recFreqLabel,
+    recOrigin,
     recPending,
     recRules,
     recRulesQuery,
@@ -4057,6 +4083,7 @@ export function App(){
     setRecEnd,
     setRecFormOpen,
     setRecFreq,
+    setRecOrigin,
     setRecStart,
     setRecVis,
     setRecWeekday,
