@@ -15,14 +15,18 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
   backupError,
   backupMsg,
   changePin,
+  clearRestore,
+  confirmRestore,
   createPin,
   delAccountOpen,
   delAccountPassword,
   deleteMyAccount,
   exportBackup,
   exportingBackup,
+  goToRestoredHousehold,
   isAdmin,
   passkeysQuery,
+  pickRestoreFile,
   pinCurrent,
   pinMsg,
   pinNew1,
@@ -30,6 +34,10 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
   pinSetState,
   qc,
   removePin,
+  restoreError,
+  restorePreview,
+  restoreResult,
+  restoring,
   revokePasskeyId,
   revokePasskeyMut,
   setDelAccountOpen,
@@ -125,6 +133,58 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
                 </div>
               ) : (
                 <p className="text-sm text-[var(--dim)] mt-3">Solo el administrador del hogar puede guardar el respaldo.</p>
+              )}
+            </CollapsibleCard>
+            <CollapsibleCard flat
+              toggleLabel="el restablecimiento desde respaldo"
+              title={<h3 className="font-display font-bold text-lg">Restablecer desde respaldo</h3>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">Crea un hogar nuevo con los datos de un archivo</p>}
+            >
+              <p className="text-sm text-[var(--dim)] mt-1">Si los datos de su hogar se borraron o se dañaron, elija el archivo de respaldo que guardó antes. Se crea un hogar NUEVO con esos datos; su hogar actual no se toca. El hogar nuevo nace sin premium y solo usted queda como administrador: los demás integrantes se vuelven a invitar.</p>
+              <p className="text-sm text-[var(--dim)] mt-2">El archivo no trae las fotos de los comprobantes: los movimientos que tenían foto quedan sin comprobante y se le avisa cuáles.</p>
+              {restoreResult ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-sm text-[var(--green)]">Hogar restablecido: «{restoreResult.householdName}».</p>
+                  <p className="text-sm text-[var(--dim)]">{Object.entries({ "Cuentas": restoreResult.counts.accounts, "Movimientos": restoreResult.counts.movements, "Fondos": restoreResult.counts.funds, "Movimientos de fondo": restoreResult.counts.fundMovements, "Metas": restoreResult.counts.goals, "Planes de meta": restoreResult.counts.goalPlans, "Presupuestos": restoreResult.counts.budgets, "Categorías": restoreResult.counts.categories, "Perfiles": restoreResult.counts.profiles, "Tandas": restoreResult.counts.tandas, "Acuerdos": restoreResult.counts.agreements, "Patrimonio": restoreResult.counts.patrimony, "Gastos recurrentes": restoreResult.counts.recurrents, "Facturas": restoreResult.counts.invoices, "Validaciones SAT": restoreResult.counts.satValidations, "Proveedores DIOT": restoreResult.counts.diotProviders, "Arqueos": restoreResult.counts.cashCounts, "Reglas": restoreResult.counts.categoryRules, "Propuestas de ajuste": restoreResult.counts.spendingAdjustments }).filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label.toLowerCase()}`).join(" · ") || "Sin datos que restablecer."}</p>
+                  {restoreResult.migratedFromVersion != null && <p className="text-sm text-[var(--dim)]">Este respaldo era de la versión {restoreResult.migratedFromVersion} y se actualizó a la versión 2.</p>}
+                  {restoreResult.missingSections.length > 0 && <p className="text-sm text-[var(--dim)]">Faltan por asignar: {restoreResult.missingSections.join(", ")}.</p>}
+                  {restoreResult.warnings.map((w: string, i: number) => <p key={i} className="text-sm text-[var(--dim)]">{w}</p>)}
+                  {restoreResult.lostReceipts.length > 0 && (
+                    <div>
+                      <p className="text-sm font-bold mt-2">Comprobantes sin foto ({restoreResult.lostReceipts.length}):</p>
+                      <ul className="list-disc ml-5 text-sm text-[var(--dim)] space-y-1 mt-1">
+                        {restoreResult.lostReceipts.map((r: { kind: string; concept: string; amount: number; date: string | null }, i: number) => <li key={i}>{r.concept} — ${r.amount.toFixed(2)}{r.date ? ` · ${r.date}` : ""}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {restoreResult.reinviteNames.length > 0 && <p className="text-sm text-[var(--dim)]">Vuelva a invitar a: {restoreResult.reinviteNames.join(", ")}.</p>}
+                  <div className="flex gap-2 flex-wrap">
+                    <button type="button" aria-label="Ir al hogar restablecido" className={btnPrimary} onClick={()=>goToRestoredHousehold()}>Ir al hogar restablecido</button>
+                    <button type="button" aria-label="Cerrar el resultado del restablecimiento" className={btnGhost} onClick={()=>clearRestore()}>Cerrar</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <Label htmlFor="restore-file">Archivo de respaldo</Label>
+                    <input id="restore-file" aria-label="Elegir archivo de respaldo" type="file" accept=".json,application/json" className={inputCls} onChange={e=>{ void pickRestoreFile(e.target.files?.[0]); e.target.value = ""; }} />
+                  </div>
+                  {restorePreview && (
+                    <div className="bg-[var(--surface)] border rounded-2xl p-4 space-y-2" role="region" aria-label="Vista previa del respaldo">
+                      <p className="text-sm"><b>Hogar:</b> «{restorePreview.householdName}» ({restorePreview.mode === "familiar" ? "Familiar" : "Personal"})</p>
+                      {restorePreview.exportedAt && <p className="text-sm text-[var(--dim)]">Exportado el {restorePreview.exportedAt.slice(0, 10)} · versión {restorePreview.version}</p>}
+                      <p className="text-sm text-[var(--dim)]">{restorePreview.counts.map((c: { label: string; n: number }) => `${c.n} ${c.label.toLowerCase()}`).join(" · ") || "Sin datos que restablecer."}</p>
+                      {restorePreview.profileNames.length > 0 && <p className="text-sm text-[var(--dim)]">Perfiles: {restorePreview.profileNames.join(", ")}. Solo usted queda como administrador; los demás se vuelven a invitar.</p>}
+                      {restorePreview.missingSections.length > 0 && <p className="text-sm text-[var(--dim)]">Este respaldo es de la versión 1: se restablecen los datos disponibles y faltan por asignar: {restorePreview.missingSections.join(", ")}.</p>}
+                      {restorePreview.receiptCount > 0 && <p className="text-sm text-[var(--dim)]">{restorePreview.receiptCount} comprobantes no vienen en el archivo: esos movimientos quedan sin foto.</p>}
+                      <div className="flex gap-2 flex-wrap">
+                        <button type="button" aria-label="Restablecer en un hogar nuevo" className={btnPrimary} disabled={restoring} onClick={()=>void confirmRestore()}>{restoring ? "Restableciendo…" : "Restablecer en un hogar nuevo"}</button>
+                        <button type="button" aria-label="Cancelar el restablecimiento" className={btnGhost} disabled={restoring} onClick={()=>clearRestore()}>Cancelar</button>
+                      </div>
+                    </div>
+                  )}
+                  {restoreError && <p className="text-sm text-[var(--red)]" role="alert">{restoreError}</p>}
+                </div>
               )}
             </CollapsibleCard>
             <CollapsibleCard flat

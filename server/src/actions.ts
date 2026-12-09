@@ -3314,6 +3314,73 @@ async function leaveHousehold(db: Ctx["db"], hid: number, userId: string, selfRo
   await db.delete(schema.householdMembers).where(and(eq(schema.householdMembers.householdId, hid), eq(schema.householdMembers.userId, userId)));
 }
 
+// ---- Restablecer desde respaldo (seguro 2, paso 6): ayudantes ----
+// Tamaño máximo del archivo de respaldo que acepta el restablecimiento
+// (mismo orden que el exportador y que la metadata SAT: 5 MB; el cuerpo
+// JSON de la función en Vercel admite ~4,5 MB, así que 4 MB es el tope
+// seguro). Coerciones defensivas para las filas del archivo: un valor
+// malo se sustituye por su valor seguro (o se omite la fila y se cuenta
+// como aviso); nunca se inventa un dato ni se rompe el restablecimiento.
+const MAX_BACKUP_BYTES = 4_000_000;
+const NEW_V2_SECTIONS: { key: string; label: string }[] = [
+  { key: "invoices", label: "Facturas" },
+  { key: "satValidations", label: "Validaciones SAT" },
+  { key: "diotProviders", label: "Proveedores DIOT" },
+  { key: "cashCounts", label: "Arqueos" },
+  { key: "categoryRules", label: "Reglas de auto-categorización" },
+  { key: "spendingAdjustments", label: "Propuestas de ajuste" },
+];
+const rbNum = (v: unknown, fallback = 0): number => { const n = typeof v === "number" ? v : Number(v); return Number.isFinite(n) ? n : fallback; };
+const rbInt = (v: unknown, fallback: number | null = null): number | null => { const n = typeof v === "number" ? v : Number(v); return Number.isInteger(n) ? n : fallback; };
+const rbStr = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+const rbStrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const rbBool = (v: unknown, fallback: boolean | null = null): boolean | null => (typeof v === "boolean" ? v : fallback);
+const rbDate = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const rbDateTime = (v: unknown): string | null => { if (typeof v !== "string" || v === "") return null; const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
+const rbDateObj = (v: unknown): Date | null => { const s = rbDateTime(v); return s ? new Date(s) : null; };
+const rbEnum = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => (typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback);
+// Esquema suelto del archivo de respaldo: valida la forma (versión,
+// hogar y secciones como arreglos de objetos) y deja que el handler
+// coercione cada fila; las secciones nuevas de la v2 son opcionales
+// (un archivo v1 no las trae y eso se avisa, no se rechaza).
+const backupRowSchema = z.object({}).passthrough();
+const backupFileSchema = z.object({
+  version: z.number().int(),
+  exportedAt: z.string().optional(),
+  household: z.object({
+    id: z.number().optional(),
+    ownerUserId: z.string().nullable().optional(),
+    name: z.string(),
+    currency: z.string().optional(),
+    cutoffDay: z.number().optional(),
+    contributionRule: z.string().optional(),
+    approvalRule: z.string().optional(),
+    approvalThreshold: z.number().optional(),
+    mode: z.string().optional(),
+    createdAt: z.string().optional(),
+  }).passthrough(),
+  accounts: z.array(backupRowSchema).optional(),
+  movements: z.array(backupRowSchema).optional(),
+  funds: z.array(backupRowSchema).optional(),
+  fundMovements: z.array(backupRowSchema).optional(),
+  goals: z.array(backupRowSchema).optional(),
+  goalPlans: z.array(backupRowSchema).optional(),
+  budgets: z.array(backupRowSchema).optional(),
+  categories: z.array(backupRowSchema).optional(),
+  profiles: z.array(backupRowSchema).optional(),
+  tandas: z.array(backupRowSchema).optional(),
+  agreements: z.array(backupRowSchema).optional(),
+  patrimony: z.array(backupRowSchema).optional(),
+  recurrents: z.array(backupRowSchema).optional(),
+  settings: z.object({ taxRegime: z.string().nullable().optional(), taxRegimeSetAt: z.string().nullable().optional() }).passthrough().optional(),
+  invoices: z.array(backupRowSchema).optional(),
+  satValidations: z.array(backupRowSchema).optional(),
+  diotProviders: z.array(backupRowSchema).optional(),
+  cashCounts: z.array(backupRowSchema).optional(),
+  categoryRules: z.array(backupRowSchema).optional(),
+  spendingAdjustments: z.array(backupRowSchema).optional(),
+}).passthrough();
+
 export const Actions = {
   getOverview: defineAction({
     description: "Returns the full household state with computed totals that always reconcile.",
@@ -9311,8 +9378,10 @@ export const Actions = {
       return { ok: true, imported, skipped, total: args.movements.length };
     },
   }),
-  // ---- Respaldo del hogar (seguro 2, paso 5: guardar respaldo) ----
-  // Junta TODO el hogar en un JSON versionado (versión 1) para que el
+  // ---- Respaldo del hogar (seguro 2, paso 5: guardar respaldo;
+  // paso 6: versión 2 con facturas, validaciones SAT, DIOT, arqueos,
+  // reglas y propuestas) ----
+  // Junta TODO el hogar en un JSON versionado (versión 2) para que el
   // administrador lo guarde en su dispositivo y lo restablezca si los
   // datos se borran o se dañan (paso 6). Solo el administrador puede
   // exportar: el archivo trae los datos de TODOS los integrantes,
@@ -9327,11 +9396,16 @@ export const Actions = {
   // comprobantes NO van en el archivo: movements.receiptBlobKey y
   // tandaPayments.proofBlobKey son solo la clave en el almacén; si el
   // almacén se borra, las fotos se pierden aunque el JSON se conserve.
-  // Tampoco van las facturas (invoices, sat_validations, diot_providers),
-  // los arqueos (cash_counts), las reglas de auto-categorización
-  // (category_rules) ni las propuestas de ajuste (spending_adjustments):
-  // no están en el esquema del respaldo; el paso 6 (restablecer) debe
-  // decidir si se agregan. Lo que vive solo en el dispositivo
+  // Desde la versión 2 SÍ van las facturas (invoices con su estado SAT),
+  // las corridas de validación SAT (sat_validations con sus renglones de
+  // metadata), los ajustes DIOT por proveedor (diot_providers), los
+  // arqueos (cash_counts con sus líneas), las reglas de
+  // auto-categorización (category_rules) y las propuestas de ajuste
+  // (spending_adjustments). Las tres primeras viven fuera del esquema
+  // Drizzle: se leen con SQL directo tolerante, igual que las demás
+  // columnas fuera del esquema; sin el SQL, la sección llega vacía y el
+  // restablecimiento lo avisa como datos que faltan por asignar.
+  // Lo que vive solo en el dispositivo
   // (localStorage: tema, PIN, Face ID/huella, recordatorio de IVA,
   // orden del cajón) tampoco va: es por dispositivo, no del hogar.
   // Las columnas que viven fuera del esquema Drizzle (fecha límite e
@@ -9341,10 +9415,10 @@ export const Actions = {
   // tolerante, igual que getOverview: sin el SQL, quedan en nulo o en
   // su valor por defecto y el respaldo no se rompe.
   exportHouseholdBackup: defineAction({
-    description: "Exports the whole household as a versioned JSON backup (version 1): household, accounts, movements, funds, fund movements, goals, goal plans, budgets, categories, profiles, tandas (with participants, payments, fines, votes, deliveries, fund entries and organizer ratings), agreements (with votes), patrimony, recurring rules (with occurrences) and household settings. Admin only: the backup contains every member's data, including private rows. It never includes credentials, tokens or data from other households.",
+    description: "Exports the whole household as a versioned JSON backup (version 2): household, accounts, movements, funds, fund movements, goals, goal plans, budgets, categories, profiles, tandas (with participants, payments, fines, votes, deliveries, fund entries and organizer ratings), agreements (with votes), patrimony, recurring rules (with occurrences), invoices (with SAT status), SAT validation runs (with metadata rows), DIOT provider settings, cash counts (with lines), auto-categorization rules, spending adjustment proposals and household settings. Admin only: the backup contains every member's data, including private rows. It never includes credentials, tokens or data from other households.",
     request: z.object({ householdId: z.number().int().positive() }),
     response: z.object({
-      version: z.literal(1),
+      version: z.literal(2),
       exportedAt: z.string(),
       household: z.object({ id: z.number(), ownerUserId: z.string().nullable(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), createdAt: z.string() }),
       accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string().nullable(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string() })),
@@ -9369,6 +9443,12 @@ export const Actions = {
       agreements: z.array(z.object({ id: z.number(), title: z.string(), description: z.string(), status: z.string(), createdAt: z.string(), votes: z.array(z.object({ id: z.number(), profileId: z.number(), vote: z.string() })) })),
       patrimony: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), category: z.string(), value: z.number(), owner: z.string().nullable(), createdAt: z.string(), createdByProfileId: z.number().nullable() })),
       recurrents: z.array(z.object({ id: z.number(), concept: z.string(), amount: z.number(), accountId: z.number(), categoryId: z.number().nullable(), frequency: z.string(), dayOfMonth: z.number().nullable(), weekday: z.number().nullable(), startDate: z.string(), endDate: z.string().nullable(), lastPromptedDate: z.string().nullable(), visibility: z.string(), isActive: z.number(), createdBy: z.string().nullable(), createdAt: z.string(), occurrences: z.array(z.object({ id: z.number(), dueDate: z.string(), status: z.string(), movementId: z.number().nullable(), resolvedAt: z.string().nullable(), createdAt: z.string() })) })),
+      invoices: z.array(z.object({ id: z.number(), uuid: z.string(), issuedDate: z.string(), issuerRfc: z.string(), issuerName: z.string().nullable(), receiverRfc: z.string(), receiverName: z.string().nullable(), cfdiType: z.string(), serie: z.string().nullable(), folio: z.string().nullable(), subtotal: z.number(), discount: z.number(), total: z.number(), currency: z.string(), vatAmount: z.number(), vatWithheld: z.number(), iepsAmount: z.number(), taxRate: z.number().nullable(), cfdiUse: z.string().nullable(), paymentForm: z.string().nullable(), paymentMethod: z.string().nullable(), conceptsCount: z.number(), firstConcept: z.string().nullable(), movementId: z.number().nullable(), linkedAt: z.string().nullable(), createdByProfileId: z.number().nullable(), createdAt: z.string().nullable(), satStatus: z.string().nullable(), satVerifiedAt: z.string().nullable(), satCancelledAt: z.string().nullable(), satTotal: z.number().nullable() })),
+      satValidations: z.array(z.object({ id: z.number(), month: z.string(), fileName: z.string(), uploadedAt: z.string(), uploadedByProfileId: z.number().nullable(), status: z.string(), confirmedAt: z.string().nullable(), confirmedByProfileId: z.number().nullable(), rowsCount: z.number(), matchedCount: z.number(), vigenteCount: z.number(), canceladaCount: z.number(), noCoincideCount: z.number(), sinMetadataCount: z.number(), soloSatCount: z.number(), analysis: z.unknown().nullable(), metadataRows: z.array(z.object({ id: z.number(), uuid: z.string(), issuerRfc: z.string(), issuerName: z.string().nullable(), total: z.number(), issuedDate: z.string(), status: z.string(), cancelledAt: z.string().nullable(), efecto: z.string().nullable(), matchedInvoiceId: z.number().nullable() })) })),
+      diotProviders: z.array(z.object({ issuerRfc: z.string(), operationType: z.string(), thirdPartyType: z.string(), borderRegion: z.string().nullable() })),
+      cashCounts: z.array(z.object({ id: z.number(), createdByName: z.string(), note: z.string(), totalApp: z.number(), totalCounted: z.number(), totalDiff: z.number(), createdAt: z.string(), lines: z.array(z.object({ id: z.number(), accountId: z.number().nullable(), accountName: z.string(), appBalance: z.number(), countedAmount: z.number(), difference: z.number() })) })),
+      categoryRules: z.array(z.object({ id: z.number(), keyword: z.string(), categoryId: z.number(), isActive: z.number(), createdAt: z.string() })),
+      spendingAdjustments: z.array(z.object({ id: z.number(), goalId: z.number(), month: z.string(), kind: z.string(), status: z.string(), overCategoryId: z.number().nullable(), overCategoryName: z.string(), overAmount: z.number(), cuts: z.array(z.object({ categoryId: z.number(), name: z.string(), amount: z.number(), newBudget: z.number().nullable() }).passthrough()), newMonthlyAmount: z.number().nullable(), newMonths: z.number().nullable(), extendedMonths: z.number(), coversAll: z.number(), note: z.string(), createdAt: z.string() })),
       settings: z.object({ mode: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), taxRegime: z.enum(["resico", "actividad_empresarial"]).nullable(), taxRegimeSetAt: z.string().nullable(), isPremium: z.boolean(), premiumUntil: z.string().nullable() }),
     }),
     async handler(ctx, args) {
@@ -9486,11 +9566,73 @@ export const Actions = {
       for (const v of agreementVotesR) { const list = agreementVotesByAgreement.get(v.agreementId) ?? []; list.push(v); agreementVotesByAgreement.set(v.agreementId, list); }
       const occurrencesByRule = new Map<number, typeof occurrencesR>();
       for (const o of occurrencesR) { const list = occurrencesByRule.get(o.ruleId) ?? []; list.push(o); occurrencesByRule.set(o.ruleId, list); }
+      // ---- Secciones nuevas de la versión 2 (paso 6) ----
+      // Facturas con su estado SAT (lectura tolerante: readInvoices ya
+      // devuelve [] sin la tabla; el estado SAT va aparte, también
+      // tolerante: sin esas columnas, satStatus llega nulo).
+      const invoicesR = await readInvoices(db, hid);
+      const invoiceSat = new Map<number, { satStatus: string | null; satVerifiedAt: string | null; satCancelledAt: string | null; satTotal: number | null }>();
+      if (invoicesR.length > 0) {
+        try {
+          const res = (await db.execute(sql`SELECT id, sat_status, sat_verified_at, sat_cancelled_at, sat_total FROM invoices WHERE household_id = ${hid}`)) as unknown as { rows?: { id: number | string; sat_status: string | null; sat_verified_at: string | Date | null; sat_cancelled_at: string | Date | null; sat_total: number | null }[] } | { id: number | string; sat_status: string | null; sat_verified_at: string | Date | null; sat_cancelled_at: string | Date | null; sat_total: number | null }[];
+          for (const row of rowsOfSql<{ id: number | string; sat_status: string | null; sat_verified_at: string | Date | null; sat_cancelled_at: string | Date | null; sat_total: number | null }>(res)) {
+            invoiceSat.set(Number(row.id), { satStatus: row.sat_status ?? null, satVerifiedAt: toIsoString(row.sat_verified_at), satCancelledAt: row.sat_cancelled_at == null ? null : String(row.sat_cancelled_at).slice(0, 10), satTotal: row.sat_total ?? null });
+          }
+        } catch { /* columnas aún no creadas */ }
+      }
+      // Corridas de validación SAT con sus renglones de metadata
+      // (tablas fuera del esquema Drizzle: SQL directo tolerante).
+      const satValidationsR: SatValidationDbRow[] = [];
+      const satMetadataByValidation = new Map<number, SatMetadataDbRow[]>();
+      try {
+        const res = (await db.execute(sql`SELECT * FROM sat_validations WHERE household_id = ${hid} ORDER BY id`)) as unknown as { rows?: SatValidationDbRow[] } | SatValidationDbRow[];
+        for (const row of rowsOfSql<SatValidationDbRow>(res)) satValidationsR.push(row);
+        for (const v of satValidationsR) {
+          try { satMetadataByValidation.set(Number(v.id), await readSatMetadataRows(db, Number(v.id))); } catch { satMetadataByValidation.set(Number(v.id), []); }
+        }
+      } catch { /* tablas aún no creadas */ }
+      // Ajustes DIOT por proveedor (tabla fuera del esquema Drizzle).
+      const diotProvidersR: { issuerRfc: string; operationType: string; thirdPartyType: string; borderRegion: string | null }[] = [];
+      try {
+        const res = (await db.execute(sql`SELECT issuer_rfc, operation_type, third_party_type, border_region FROM diot_providers WHERE household_id = ${hid} ORDER BY issuer_rfc`)) as unknown as { rows?: { issuer_rfc: string; operation_type: string; third_party_type: string; border_region: string | null }[] } | { issuer_rfc: string; operation_type: string; third_party_type: string; border_region: string | null }[];
+        for (const row of rowsOfSql<{ issuer_rfc: string; operation_type: string; third_party_type: string; border_region: string | null }>(res)) {
+          diotProvidersR.push({ issuerRfc: row.issuer_rfc, operationType: row.operation_type, thirdPartyType: row.third_party_type, borderRegion: row.border_region ?? null });
+        }
+      } catch { /* tabla aún no creada */ }
+      // Arqueos con sus líneas, reglas de auto-categorización y
+      // propuestas de ajuste (tablas en el esquema Drizzle, pero con
+      // lectura tolerante: sin la migración, la sección llega vacía).
+      let cashCountsR: typeof schema.cashCounts.$inferSelect[] = [];
+      let cashCountLinesR: typeof schema.cashCountLines.$inferSelect[] = [];
+      try {
+        cashCountsR = await db.select().from(schema.cashCounts).where(eq(schema.cashCounts.householdId, hid)).orderBy(schema.cashCounts.id);
+        const countIds = cashCountsR.map(c => c.id);
+        cashCountLinesR = countIds.length > 0 ? await db.select().from(schema.cashCountLines).where(inArray(schema.cashCountLines.countId, countIds)).orderBy(schema.cashCountLines.id) : [];
+      } catch { cashCountsR = []; cashCountLinesR = []; }
+      let categoryRulesR: typeof schema.categoryRules.$inferSelect[] = [];
+      try { categoryRulesR = await db.select().from(schema.categoryRules).where(eq(schema.categoryRules.householdId, hid)).orderBy(schema.categoryRules.id); } catch { categoryRulesR = []; }
+      let spendingAdjustmentsR: typeof schema.spendingAdjustments.$inferSelect[] = [];
+      try { spendingAdjustmentsR = await db.select().from(schema.spendingAdjustments).where(eq(schema.spendingAdjustments.householdId, hid)).orderBy(schema.spendingAdjustments.id); } catch { spendingAdjustmentsR = []; }
+      const cashCountLinesByCount = new Map<number, typeof cashCountLinesR>();
+      for (const l of cashCountLinesR) { const list = cashCountLinesByCount.get(l.countId) ?? []; list.push(l); cashCountLinesByCount.set(l.countId, list); }
+      const parseCuts = (raw: string): { categoryId: number; name: string; amount: number; newBudget: number | null }[] => {
+        try {
+          const v: unknown = JSON.parse(raw);
+          if (!Array.isArray(v)) return [];
+          return v.filter((c): c is { categoryId: number; name: string; amount: number; newBudget?: number | null } => typeof c === "object" && c !== null && typeof (c as { categoryId?: unknown }).categoryId === "number").map(c => ({ categoryId: c.categoryId, name: typeof c.name === "string" ? c.name : "", amount: typeof c.amount === "number" ? c.amount : 0, newBudget: typeof c.newBudget === "number" ? c.newBudget : null }));
+        } catch { return []; }
+      };
+      const satAnalysisOf = (raw: SatValidationDbRow["analysis_json"]): unknown => {
+        if (raw == null) return null;
+        if (typeof raw !== "string") return raw;
+        try { return JSON.parse(raw) as unknown; } catch { return raw; }
+      };
+      const satDate = (v: string | Date | null): string | null => (v == null ? null : (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10)));
       const parseSubcategories = (raw: string): string[] => {
         try { const v: unknown = JSON.parse(raw); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
       };
       const backup = {
-        version: 1 as const,
+        version: 2 as const,
         exportedAt: new Date().toISOString(),
         household: { id: hh.id, ownerUserId: hh.ownerUserId ?? null, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, createdAt: iso(hh.createdAt) },
         accounts: accountsR.map(a => { const fx = accFx.get(a.id); return { id: a.id, name: a.name, type: a.type, visibility: a.visibility, initialBalance: a.initialBalance, ownerProfileId: a.ownerProfileId ?? null, currency: fx?.currency ?? null, initialBalanceOriginal: fx?.initialBalanceOriginal ?? null, createdAt: iso(a.createdAt) }; }),
@@ -9515,10 +9657,613 @@ export const Actions = {
         agreements: agreementsR.map(a => ({ id: a.id, title: a.title, description: a.description, status: a.status, createdAt: iso(a.createdAt), votes: (agreementVotesByAgreement.get(a.id) ?? []).map(v => ({ id: v.id, profileId: v.profileId, vote: v.vote })) })),
         patrimony: patrimonyR.map(p => ({ id: p.id, name: p.name, kind: p.kind, category: p.category, value: p.value, owner: p.owner ?? null, createdAt: iso(p.createdAt), createdByProfileId: patrimonyCreators.get(p.id) ?? null })),
         recurrents: recurringRulesR.map(r => ({ id: r.id, concept: r.concept, amount: r.amount, accountId: r.accountId, categoryId: r.categoryId ?? null, frequency: r.frequency, dayOfMonth: r.dayOfMonth ?? null, weekday: r.weekday ?? null, startDate: r.startDate, endDate: r.endDate ?? null, lastPromptedDate: r.lastPromptedDate ?? null, visibility: r.visibility, isActive: r.isActive, createdBy: r.createdBy ?? null, createdAt: iso(r.createdAt), occurrences: (occurrencesByRule.get(r.id) ?? []).map(o => ({ id: o.id, dueDate: o.dueDate, status: o.status, movementId: o.movementId ?? null, resolvedAt: isoOrNull(o.resolvedAt), createdAt: iso(o.createdAt) })) })),
+        invoices: invoicesR.map(inv => { const sat = invoiceSat.get(inv.id); return { id: inv.id, uuid: inv.uuid, issuedDate: inv.issuedDate, issuerRfc: inv.issuerRfc, issuerName: inv.issuerName, receiverRfc: inv.receiverRfc, receiverName: inv.receiverName, cfdiType: inv.cfdiType, serie: inv.serie, folio: inv.folio, subtotal: inv.subtotal, discount: inv.discount, total: inv.total, currency: inv.currency, vatAmount: inv.vatAmount, vatWithheld: inv.vatWithheld, iepsAmount: inv.iepsAmount, taxRate: inv.taxRate, cfdiUse: inv.cfdiUse, paymentForm: inv.paymentForm, paymentMethod: inv.paymentMethod, conceptsCount: inv.conceptsCount, firstConcept: inv.firstConcept, movementId: inv.movementId, linkedAt: inv.linkedAt, createdByProfileId: inv.createdByProfileId, createdAt: inv.createdAt, satStatus: sat?.satStatus ?? null, satVerifiedAt: sat?.satVerifiedAt ?? null, satCancelledAt: sat?.satCancelledAt ?? null, satTotal: sat?.satTotal ?? null }; }),
+        satValidations: satValidationsR.map(v => ({ id: Number(v.id), month: v.month, fileName: v.file_name, uploadedAt: toIsoString(v.uploaded_at) ?? "", uploadedByProfileId: v.uploaded_by_profile_id == null ? null : Number(v.uploaded_by_profile_id), status: v.status, confirmedAt: toIsoString(v.confirmed_at), confirmedByProfileId: v.confirmed_by_profile_id == null ? null : Number(v.confirmed_by_profile_id), rowsCount: v.rows_count, matchedCount: v.matched_count, vigenteCount: v.vigente_count, canceladaCount: v.cancelada_count, noCoincideCount: v.no_coincide_count, sinMetadataCount: v.sin_metadata_count, soloSatCount: v.solo_sat_count, analysis: satAnalysisOf(v.analysis_json), metadataRows: (satMetadataByValidation.get(Number(v.id)) ?? []).map(m => ({ id: Number(m.id), uuid: m.uuid, issuerRfc: m.issuer_rfc, issuerName: m.issuer_name ?? null, total: m.total, issuedDate: satDate(m.issued_date) ?? "", status: m.status, cancelledAt: satDate(m.cancelled_at), efecto: m.efecto ?? null, matchedInvoiceId: m.matched_invoice_id == null ? null : Number(m.matched_invoice_id) })) })),
+        diotProviders: diotProvidersR,
+        cashCounts: cashCountsR.map(c => ({ id: c.id, createdByName: c.createdByName, note: c.note, totalApp: c.totalApp, totalCounted: c.totalCounted, totalDiff: c.totalDiff, createdAt: iso(c.createdAt), lines: (cashCountLinesByCount.get(c.id) ?? []).map(l => ({ id: l.id, accountId: l.accountId ?? null, accountName: l.accountName, appBalance: l.appBalance, countedAmount: l.countedAmount, difference: l.difference })) })),
+        categoryRules: categoryRulesR.map(r => ({ id: r.id, keyword: r.keyword, categoryId: r.categoryId, isActive: r.isActive, createdAt: iso(r.createdAt) })),
+        spendingAdjustments: spendingAdjustmentsR.map(a => ({ id: a.id, goalId: a.goalId, month: a.month, kind: a.kind, status: a.status, overCategoryId: a.overCategoryId ?? null, overCategoryName: a.overCategoryName, overAmount: a.overAmount, cuts: parseCuts(a.cuts), newMonthlyAmount: a.newMonthlyAmount ?? null, newMonths: a.newMonths ?? null, extendedMonths: a.extendedMonths, coversAll: a.coversAll, note: a.note, createdAt: iso(a.createdAt) })),
         settings: { mode: hh.mode, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, taxRegime: taxSettings.taxRegime, taxRegimeSetAt: taxSettings.taxRegimeSetAt, isPremium: isPremiumHousehold(taxSettings), premiumUntil: taxSettings.premiumUntil },
       };
-      await logActivity(ctx, hid, "Respaldo guardado", `Respaldo v1: ${accountsR.length} cuentas, ${movementsR.length} movimientos, ${tandasR.length} tandas.`);
+      await logActivity(ctx, hid, "Respaldo guardado", `Respaldo v2: ${accountsR.length} cuentas, ${movementsR.length} movimientos, ${tandasR.length} tandas.`);
       return backup;
+    },
+  }),
+  // ---- Restablecer desde respaldo (seguro 2, paso 6) ----
+  // Crea un hogar NUEVO con los datos de un respaldo (versión 1 o 2).
+  // Nunca sobrescribe el hogar actual: cada restablecimiento crea su
+  // propio hogar, así que restablecer dos veces el mismo archivo da dos
+  // hogares. El archivo debe ser de quien restablece (household.
+  // ownerUserId === usuario que llama); si es de otra cuenta, se
+  // rechaza. El hogar nuevo nace SIN premium aunque el archivo lo
+  // traiga: el premium se verifica aparte, nunca por el archivo.
+  // Miembros (decisión 5, mecanismo): se restablecen TODOS los perfiles
+  // con sus datos (el userId queda como dato, para que la atribución de
+  // sus movimientos sobreviva), pero la membresía (householdMembers, la
+  // única que da acceso) solo se crea para quien restablece, como
+  // administrador. Los demás perfiles no tienen acceso hasta que se les
+  // vuelva a invitar; al aceptar la invitación, respondInvitation los
+  // vincula por correo con el perfil ya restablecido, sin duplicarlo.
+  // Versiones (decisión 7): la versión 1 se actualiza y se sobrecarga —
+  // las secciones que no trae se listan como «datos que faltan por
+  // asignar» en la vista previa y en el resultado; la versión 2 es la
+  // completa. Versiones más nuevas que la app, desconocidas o archivos
+  // mal formados se rechazan con mensaje claro.
+  // Fotos (decisión 1): el archivo nunca trae las fotos, solo la clave.
+  // Al restablecer se comprueba qué claves siguen en el almacén (una
+  // lista por carpeta); las que ya no están quedan sin comprobante y se
+  // listan en el resultado. Si la comprobación no es viable, todos los
+  // comprobantes del archivo se listan como perdidos.
+  // Si algo falla a mitad de la escritura, el hogar parcial se borra
+  // (deleteHouseholdCompletely + las tablas que esa función no cubre:
+  // reglas, recurrentes, facturas, validaciones SAT y DIOT) y se
+  // devuelve el error: nunca queda un hogar a medias. Las fotos del
+  // hogar viejo no se tocan: el borrado solo lista las carpetas del
+  // hogar nuevo, y las claves restablecidas apuntan a las carpetas del
+  // hogar viejo.
+  // La acción NO pasa por la rama genérica del despachador (el hogar aún
+  // no existe): el despachador solo exige estar autenticado, como
+  // createGeneralInvitation; la propiedad del archivo la comprueba el
+  // handler. Límite: 3 restablecimientos por minuto por usuario y
+  // archivo de 4 MB como máximo.
+  importHouseholdBackup: defineAction({
+    description: "Restores a household from a versioned JSON backup (version 1 or 2) into a NEW household that the caller owns. Never overwrites the current household. The backup must belong to the caller (household.ownerUserId must match); files from another account are rejected. The new household is created without premium even if the backup had it. Only the caller becomes a member (admin); the other profiles are restored as data so their movements keep their attribution, and they regain access only when re-invited. Version 1 backups are upgraded: the sections they lack are reported as missing data. Receipt photos are never in the file: their keys are checked against storage and the missing ones are reported.",
+    request: z.object({ backup: z.string().min(1).max(MAX_BACKUP_BYTES) }),
+    response: z.object({
+      ok: z.literal(true),
+      householdId: z.number(),
+      householdName: z.string(),
+      restoredVersion: z.literal(2),
+      migratedFromVersion: z.number().nullable(),
+      counts: z.object({ accounts: z.number(), movements: z.number(), funds: z.number(), fundMovements: z.number(), goals: z.number(), goalPlans: z.number(), budgets: z.number(), categories: z.number(), profiles: z.number(), tandas: z.number(), agreements: z.number(), patrimony: z.number(), recurrents: z.number(), invoices: z.number(), satValidations: z.number(), diotProviders: z.number(), cashCounts: z.number(), categoryRules: z.number(), spendingAdjustments: z.number() }),
+      missingSections: z.array(z.string()),
+      lostReceipts: z.array(z.object({ kind: z.string(), concept: z.string(), amount: z.number(), date: z.string().nullable() })),
+      reinviteNames: z.array(z.string()),
+      warnings: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      await rateLimit(`import-backup:${ctx.user.id}`, 3, 60_000);
+      let parsed: unknown;
+      try { parsed = JSON.parse(args.backup); } catch { throw new Error("El archivo no es un respaldo válido."); }
+      const file = backupFileSchema.safeParse(parsed);
+      if (!file.success) throw new Error("El archivo no es un respaldo válido.");
+      const b = file.data;
+      if (b.version !== 1 && b.version !== 2) {
+        if (b.version > 2) throw new Error("Este respaldo es de una versión más reciente de la app. Actualice la app e inténtelo de nuevo.");
+        throw new Error("El archivo no es un respaldo válido.");
+      }
+      const migratedFromVersion = b.version === 1 ? 1 : null;
+      const missingSections = NEW_V2_SECTIONS.filter(s => (b as unknown as Record<string, unknown>)[s.key] === undefined).map(s => s.label);
+      const ownerId = b.household.ownerUserId ?? null;
+      if (ownerId == null) throw new Error("No se pudo comprobar que este respaldo sea de su cuenta.");
+      if (ownerId !== ctx.user.id) throw new Error("Este respaldo pertenece a otra cuenta. Solo puede restablecer respaldos de su propia cuenta.");
+      const hhName = rbStr(b.household.name, "").trim() || "Hogar restablecido";
+      const hhMode = rbEnum(b.household.mode, ["personal", "familiar"] as const, "familiar");
+      const hhCurrency = rbEnum(b.household.currency, ["MXN", "USD", "EUR"] as const, "MXN");
+      const cutoffDay = Math.min(28, Math.max(1, rbInt(b.household.cutoffDay, 1) ?? 1));
+      const contributionRule = rbEnum(b.household.contributionRule, ["equal", "proportional"] as const, "equal");
+      const approvalRule = rbEnum(b.household.approvalRule, ["unanimous", "majority"] as const, "unanimous");
+      const approvalThreshold = Math.max(0, rbNum(b.household.approvalThreshold, 1500));
+      const taxRegime = b.settings?.taxRegime === "resico" || b.settings?.taxRegime === "actividad_empresarial" ? b.settings.taxRegime : null;
+      const taxRegimeSetAt = rbDateTime(b.settings?.taxRegimeSetAt);
+      const today = new Date().toISOString().slice(0, 10);
+      const thisMonth = new Date().toISOString().slice(0, 7);
+
+      // Comprobantes: qué claves siguen en el almacén. Una lista por
+      // carpeta (receipts/<hogar viejo>/ y tanda-proofs/<hogar viejo>/);
+      // las claves restablecidas apuntan a esas carpetas, así que la foto
+      // sobrevive mientras el hogar viejo no se haya borrado. Si la
+      // comprobación no es viable, todos los comprobantes se listan como
+      // perdidos.
+      const oldHid = b.household.id ?? null;
+      const receiptKeys = new Map<string, { concept: string; amount: number; date: string | null }>();
+      for (const m of b.movements ?? []) {
+        const r = m as unknown as Record<string, unknown>;
+        const key = rbStrNull(r.receiptBlobKey);
+        if (key) receiptKeys.set(key, { concept: rbStr(r.concept, "Movimiento"), amount: rbNum(r.amount, 0), date: rbDate(r.date) });
+      }
+      const proofKeys = new Map<string, { concept: string; amount: number; date: string | null }>();
+      for (const t of b.tandas ?? []) {
+        const tr = t as unknown as Record<string, unknown>;
+        const payments = Array.isArray(tr.payments) ? tr.payments : [];
+        for (const p of payments) {
+          const pr = p as unknown as Record<string, unknown>;
+          const key = rbStrNull(pr.proofBlobKey);
+          if (key) proofKeys.set(key, { concept: `Pago de tanda «${rbStr(tr.name, "Tanda")}» · turno ${(rbInt(pr.quincenaIndex, 0) ?? 0) + 1}`, amount: rbNum(pr.proofAmount, rbNum(tr.amountPerQuincena, 0)), date: rbDate(pr.paidDate) });
+        }
+      }
+      const lostKeys = new Set<string>();
+      const lostReceipts: { kind: string; concept: string; amount: number; date: string | null }[] = [];
+      if (receiptKeys.size > 0 || proofKeys.size > 0) {
+        let checkable = false;
+        const stored = new Set<string>();
+        try {
+          if (oldHid != null) {
+            for (const prefix of [`receipts/${oldHid}/`, `tanda-proofs/${oldHid}/`]) {
+              for (const meta of await ctx.blobs.list(prefix)) stored.add(meta.key);
+            }
+            checkable = true;
+          }
+        } catch { checkable = false; }
+        for (const [key, info] of receiptKeys) if (!checkable || !stored.has(key)) { lostKeys.add(key); lostReceipts.push({ kind: "movimiento", ...info }); }
+        for (const [key, info] of proofKeys) if (!checkable || !stored.has(key)) { lostKeys.add(key); lostReceipts.push({ kind: "pago de tanda", ...info }); }
+      }
+
+      // ---- Escritura (con limpieza si algo falla a mitad) ----
+      let newHid: number | null = null;
+      const warnings: string[] = [];
+      if (migratedFromVersion === 1) warnings.push(`Este respaldo es de la versión 1. Se restablecieron los datos disponibles; faltan por asignar: ${missingSections.join(", ")}.`);
+      warnings.push("El hogar nuevo nace sin premium: el plan Familiar se verifica aparte.");
+      try {
+        const [hh] = await db.insert(schema.households).values({ ownerUserId: ctx.user.id, name: hhName, currency: hhCurrency, cutoffDay, contributionRule, approvalRule, approvalThreshold, mode: hhMode }).returning({ id: schema.households.id });
+        if (!hh) throw new Error("No se pudo crear el hogar.");
+        newHid = hh.id;
+        const hid = hh.id;
+        const createdAt = rbDateTime(b.household.createdAt);
+        if (createdAt) { try { await db.execute(sql`UPDATE households SET created_at = ${createdAt} WHERE id = ${hid}`); } catch { /* se queda la fecha de hoy */ } }
+        // Régimen fiscal del archivo (si lo trae); premium siempre apagado.
+        try { await db.execute(sql`UPDATE households SET tax_regime = ${taxRegime}, tax_regime_set_at = ${taxRegimeSetAt}, is_premium = ${false}, premium_until = ${null} WHERE id = ${hid}`); } catch { /* columnas aún no creadas: sin régimen ni premium */ }
+
+        const counts = { accounts: 0, movements: 0, funds: 0, fundMovements: 0, goals: 0, goalPlans: 0, budgets: 0, categories: 0, profiles: 0, tandas: 0, agreements: 0, patrimony: 0, recurrents: 0, invoices: 0, satValidations: 0, diotProviders: 0, cashCounts: 0, categoryRules: 0, spendingAdjustments: 0 };
+        const skipped: Record<string, number> = {};
+        const skip = (section: string) => { skipped[section] = (skipped[section] ?? 0) + 1; };
+
+        // Perfiles (todos, con sus datos; la membresía solo para quien
+        // restablece, más abajo).
+        const profileMap = new Map<number, number>();
+        for (const p of b.profiles ?? []) {
+          const r = p as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("profiles"); continue; }
+          const [row] = await db.insert(schema.profiles).values({ householdId: hid, userId: rbStrNull(r.userId), name, email: rbStrNull(r.email), kind: rbEnum(r.kind, ["adult", "dependent"] as const, "adult"), dependentType: rbStrNull(r.dependentType), lastName: rbStrNull(r.lastName), role: rbEnum(r.role, ["admin", "member"] as const, "member"), monthlyIncome: Math.max(0, rbNum(r.monthlyIncome, 0)), fixedCommitments: Math.max(0, rbNum(r.fixedCommitments, 0)) }).returning({ id: schema.profiles.id });
+          if (row) { const oldId = rbInt(r.id, null); if (oldId != null) profileMap.set(oldId, row.id); counts.profiles++; }
+        }
+        // Perfil de quien restablece: el del archivo con su userId, con rol
+        // de administrador; si el archivo no lo trae, se crea.
+        let myProfileId: number | null = null;
+        for (const p of b.profiles ?? []) {
+          const r = p as unknown as Record<string, unknown>;
+          if (rbStrNull(r.userId) === ctx.user.id) { const oldId = rbInt(r.id, null); if (oldId != null) myProfileId = profileMap.get(oldId) ?? null; break; }
+        }
+        if (myProfileId == null) {
+          const fallbackName = (ctx.user.email.split("@")[0] ?? "").trim() || "Administrador";
+          const [row] = await db.insert(schema.profiles).values({ householdId: hid, userId: ctx.user.id, name: fallbackName, email: ctx.user.email, kind: "adult", dependentType: null, lastName: null, role: "admin", monthlyIncome: 0, fixedCommitments: 0 }).returning({ id: schema.profiles.id });
+          myProfileId = row?.id ?? null;
+          counts.profiles++;
+          warnings.push("Se creó su perfil como administrador porque el respaldo no traía su perfil.");
+        } else {
+          await db.update(schema.profiles).set({ role: "admin" }).where(eq(schema.profiles.id, myProfileId));
+        }
+        if (myProfileId != null) {
+          await db.insert(schema.householdMembers).values({ householdId: hid, userId: ctx.user.id, profileId: myProfileId, role: "admin" });
+        }
+        // A quién volver a invitar: los demás perfiles con cuenta o con
+        // correo (son los únicos que pueden aceptar una invitación; un
+        // dependiente sin cuenta ni correo, como un hijo menor, no se
+        // invita: sus datos ya quedaron restablecidos y su atribución
+        // sobrevive).
+        const reinviteNames = (b.profiles ?? []).filter((p) => { const r = p as unknown as Record<string, unknown>; return rbStrNull(r.userId) !== ctx.user.id && (rbStrNull(r.userId) != null || rbStrNull(r.email) != null) && rbStr(r.name, "").trim() !== ""; }).map((p) => rbStr((p as unknown as Record<string, unknown>).name, "").trim());
+
+        // Categorías.
+        const catMap = new Map<number, number>();
+        for (const c of b.categories ?? []) {
+          const r = c as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("categories"); continue; }
+          const subs = Array.isArray(r.subcategories) ? (r.subcategories as unknown[]).filter((s): s is string => typeof s === "string") : [];
+          const [row] = await db.insert(schema.categories).values({ householdId: hid, name, kind: rbEnum(r.kind, ["income", "expense"] as const, "expense"), isSystem: rbInt(r.isSystem, 0) ?? 0, isActive: rbInt(r.isActive, 1) ?? 1, subcategories: JSON.stringify(subs) }).returning({ id: schema.categories.id });
+          if (row) { const oldId = rbInt(r.id, null); if (oldId != null) catMap.set(oldId, row.id); counts.categories++; }
+        }
+
+        // Cuentas (+ moneda de la cuenta, fuera del esquema).
+        const accMap = new Map<number, number>();
+        for (const a of b.accounts ?? []) {
+          const r = a as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("accounts"); continue; }
+          const ownerProfileId = rbInt(r.ownerProfileId, null);
+          const [row] = await db.insert(schema.accounts).values({ householdId: hid, name, type: rbEnum(r.type, ["bank", "cash", "credit", "investment", "loan"] as const, "bank"), visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared"), initialBalance: rbNum(r.initialBalance, 0), ownerProfileId: ownerProfileId != null ? (profileMap.get(ownerProfileId) ?? null) : null }).returning({ id: schema.accounts.id });
+          if (row) {
+            const oldId = rbInt(r.id, null); if (oldId != null) accMap.set(oldId, row.id);
+            const currency = rbStrNull(r.currency);
+            const orig = r.initialBalanceOriginal == null ? null : rbNum(r.initialBalanceOriginal, 0);
+            if (currency != null && (currency !== hhCurrency || orig != null)) await writeAccountFx(db, row.id, currency, orig);
+            counts.accounts++;
+          }
+        }
+
+        // Movimientos (+ conversión, IVA, deducible, presupuesto y grupo
+        // de división, fuera del esquema; reversalOfId en segunda pasada).
+        const movMap = new Map<number, number>();
+        const reversalPairs: { newId: number; oldReversalOf: number }[] = [];
+        const movementBudgetPairs: { newId: number; oldBudgetId: number }[] = [];
+        for (const m of b.movements ?? []) {
+          const r = m as unknown as Record<string, unknown>;
+          const typeRaw = rbStr(r.type, "");
+          if (!["income", "expense", "transfer", "debt_payment"].includes(typeRaw)) { skip("movements"); continue; }
+          const concept = rbStr(r.concept, "").trim();
+          const date = rbDate(r.date);
+          if (!concept || !date) { skip("movements"); continue; }
+          const accountId = rbInt(r.accountId, null);
+          const toAccountId = rbInt(r.toAccountId, null);
+          const categoryId = rbInt(r.categoryId, null);
+          const profileId = rbInt(r.profileId, null);
+          const receiptKey = rbStrNull(r.receiptBlobKey);
+          const [row] = await db.insert(schema.movements).values({ householdId: hid, type: typeRaw as "income" | "expense" | "transfer" | "debt_payment", amount: Math.round(rbNum(r.amount, 0) * 100) / 100, concept, accountId: accountId != null ? (accMap.get(accountId) ?? null) : null, toAccountId: toAccountId != null ? (accMap.get(toAccountId) ?? null) : null, categoryId: categoryId != null ? (catMap.get(categoryId) ?? null) : null, subcategory: rbStrNull(r.subcategory), date, visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared"), profileId: profileId != null ? (profileMap.get(profileId) ?? null) : null, receiptBlobKey: receiptKey != null && lostKeys.has(receiptKey) ? null : receiptKey, reversalOfId: null }).returning({ id: schema.movements.id });
+          if (!row) { skip("movements"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) movMap.set(oldId, row.id);
+          const oldReversal = rbInt(r.reversalOfId, null); if (oldReversal != null) reversalPairs.push({ newId: row.id, oldReversalOf: oldReversal });
+          const oldBudgetId = rbInt(r.budgetId, null); if (oldBudgetId != null) movementBudgetPairs.push({ newId: row.id, oldBudgetId });
+          const fx = { originalAmount: r.originalAmount == null ? null : rbNum(r.originalAmount, 0), originalCurrency: rbStrNull(r.originalCurrency), exchangeRate: r.exchangeRate == null ? null : rbNum(r.exchangeRate, 0), exchangeRateDate: rbStrNull(r.exchangeRateDate), transferToAmount: r.transferToAmount == null ? null : rbNum(r.transferToAmount, 0) };
+          if (fx.originalAmount != null || fx.originalCurrency != null || fx.exchangeRate != null || fx.exchangeRateDate != null || fx.transferToAmount != null) await writeMovementFx(db, row.id, fx);
+          if (r.taxRate != null || r.taxAmount != null) await writeMovementTax(db, row.id, { taxRate: r.taxRate == null ? null : rbNum(r.taxRate, 0), taxAmount: r.taxAmount == null ? null : rbNum(r.taxAmount, 0) });
+          if (r.isDeductible != null) await writeMovementDeductible(db, row.id, rbBool(r.isDeductible, null));
+          const splitGroupId = rbStrNull(r.splitGroupId);
+          if (splitGroupId) { try { await db.execute(sql`UPDATE movements SET split_group_id = ${splitGroupId} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          counts.movements++;
+        }
+        for (const pair of reversalPairs) {
+          const target = movMap.get(pair.oldReversalOf);
+          if (target != null) { try { await db.update(schema.movements).set({ reversalOfId: target }).where(eq(schema.movements.id, pair.newId)); } catch { /* sin reversión */ } }
+        }
+
+        // Fondos (+ fecha límite e importancia, fuera del esquema) y sus
+        // movimientos (+ importe original).
+        const fundMap = new Map<number, number>();
+        for (const f of b.funds ?? []) {
+          const r = f as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("funds"); continue; }
+          const [row] = await db.insert(schema.funds).values({ householdId: hid, name, targetAmount: r.targetAmount == null ? null : rbNum(r.targetAmount, 0), visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared") }).returning({ id: schema.funds.id });
+          if (!row) { skip("funds"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) fundMap.set(oldId, row.id);
+          const targetDate = rbDate(r.targetDate);
+          const importance = rbInt(r.importance, null);
+          if (targetDate != null) { try { await db.execute(sql`UPDATE funds SET target_date = ${targetDate} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          if (importance != null) { try { await db.execute(sql`UPDATE funds SET importance = ${importance} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          counts.funds++;
+        }
+        for (const fm of b.fundMovements ?? []) {
+          const r = fm as unknown as Record<string, unknown>;
+          const fundId = rbInt(r.fundId, null);
+          const typeRaw = rbStr(r.type, "");
+          const date = rbDate(r.date);
+          if (fundId == null || !fundMap.has(fundId) || !["contribution", "withdrawal"].includes(typeRaw) || !date) { skip("fundMovements"); continue; }
+          const accountId = rbInt(r.accountId, null);
+          const [row] = await db.insert(schema.fundMovements).values({ householdId: hid, fundId: fundMap.get(fundId)!, type: typeRaw as "contribution" | "withdrawal", amount: Math.round(rbNum(r.amount, 0) * 100) / 100, date, note: rbStrNull(r.note), accountId: accountId != null ? (accMap.get(accountId) ?? null) : null }).returning({ id: schema.fundMovements.id });
+          if (row) {
+            if (r.originalAmount != null) await writeFundMovementFx(db, row.id, rbNum(r.originalAmount, 0));
+            counts.fundMovements++;
+          } else skip("fundMovements");
+        }
+
+        // Metas (+ importancia) y sus planes.
+        const goalMap = new Map<number, number>();
+        for (const g of b.goals ?? []) {
+          const r = g as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("goals"); continue; }
+          const [row] = await db.insert(schema.goals).values({ householdId: hid, name, targetAmount: rbNum(r.targetAmount, 0), savedAmount: rbNum(r.savedAmount, 0), targetDate: rbDate(r.targetDate), visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared") }).returning({ id: schema.goals.id });
+          if (!row) { skip("goals"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) goalMap.set(oldId, row.id);
+          const importance = rbInt(r.importance, null);
+          if (importance != null) { try { await db.execute(sql`UPDATE goals SET importance = ${importance} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          counts.goals++;
+        }
+        for (const p of b.goalPlans ?? []) {
+          const r = p as unknown as Record<string, unknown>;
+          const goalId = rbInt(r.goalId, null);
+          if (goalId == null || !goalMap.has(goalId)) { skip("goalPlans"); continue; }
+          const fundId = rbInt(r.fundId, null);
+          const startMonth = rbStr(r.startMonth, "");
+          const [row] = await db.insert(schema.goalPlans).values({ householdId: hid, goalId: goalMap.get(goalId)!, monthlyAmount: rbNum(r.monthlyAmount, 0), months: Math.max(1, rbInt(r.months, 1) ?? 1), startMonth: /^\d{4}-\d{2}$/.test(startMonth) ? startMonth : thisMonth, dueDay: Math.min(28, Math.max(1, rbInt(r.dueDay, 1) ?? 1)), fundId: fundId != null ? (fundMap.get(fundId) ?? null) : null, status: rbEnum(r.status, ["aceptado", "en_riesgo", "cumplido", "cancelado"] as const, "aceptado") }).returning({ id: schema.goalPlans.id });
+          if (row) counts.goalPlans++; else skip("goalPlans");
+        }
+
+        // Presupuestos (+ extras fuera del esquema) y la asignación de
+        // los movimientos a sus presupuestos (segunda pasada).
+        const budgetMap = new Map<number, number>();
+        for (const bd of b.budgets ?? []) {
+          const r = bd as unknown as Record<string, unknown>;
+          const categoryId = rbInt(r.categoryId, null);
+          const month = rbStr(r.month, "");
+          if (categoryId == null || !catMap.has(categoryId) || !/^\d{4}-\d{2}$/.test(month)) { skip("budgets"); continue; }
+          const [row] = await db.insert(schema.budgets).values({ householdId: hid, categoryId: catMap.get(categoryId)!, month, amount: rbNum(r.amount, 0), visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared") }).returning({ id: schema.budgets.id });
+          if (!row) { skip("budgets"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) budgetMap.set(oldId, row.id);
+          await writeBudgetExtra(db, row.id, rbStrNull(r.subcategory), rbBool(r.includePriorExpenses, true) ?? true);
+          const startDate = rbDate(r.startDate);
+          if (startDate != null) await writeBudgetStartDate(db, row.id, startDate);
+          const createdAtB = rbDateTime(r.createdAt);
+          if (createdAtB) { try { await db.execute(sql`UPDATE budgets SET created_at = ${createdAtB} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          counts.budgets++;
+        }
+        for (const pair of movementBudgetPairs) {
+          const target = budgetMap.get(pair.oldBudgetId);
+          if (target != null) await writeMovementBudgetId(db, pair.newId, target);
+        }
+
+        // Tandas con su detalle anidado.
+        for (const t of b.tandas ?? []) {
+          const r = t as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("tandas"); continue; }
+          const organizerProfileId = rbInt(r.organizerProfileId, null);
+          const treasurerProfileId = rbInt(r.treasurerProfileId, null);
+          const substituteProfileId = rbInt(r.substituteProfileId, null);
+          const [trow] = await db.insert(schema.tandas).values({ householdId: hid, name, participantCount: Math.max(1, rbInt(r.participantCount, 1) ?? 1), amountPerQuincena: rbNum(r.amountPerQuincena, 0), startDate: rbDate(r.startDate) ?? today, organizerProfileId: organizerProfileId != null ? (profileMap.get(organizerProfileId) ?? null) : null, organizerName: rbStrNull(r.organizerName), frequency: rbEnum(r.frequency, ["semanal", "quincenal", "mensual"] as const, "quincenal"), cadenceDays: rbInt(r.cadenceDays, 15) ?? 15, drawMode: rbEnum(r.drawMode, ["random", "weighted"] as const, "random"), coverageRule: rbEnum(r.coverageRule, ["fondo", "prorroga", "reparto"] as const, "fondo"), fineAmount: rbNum(r.fineAmount, 0), turnsLocked: rbInt(r.turnsLocked, 0) ?? 0, treasurerProfileId: treasurerProfileId != null ? (profileMap.get(treasurerProfileId) ?? null) : null, substituteProfileId: substituteProfileId != null ? (profileMap.get(substituteProfileId) ?? null) : null, meetingDay: rbStr(r.meetingDay, "") }).returning({ id: schema.tandas.id });
+          if (!trow) { skip("tandas"); continue; }
+          const newTandaId = trow.id;
+          const partMap = new Map<number, number>();
+          const participants = Array.isArray(r.participants) ? r.participants : [];
+          for (const p of participants) {
+            const pr = p as unknown as Record<string, unknown>;
+            const pname = rbStr(pr.name, "").trim();
+            if (!pname) continue;
+            const [prow] = await db.insert(schema.tandaParticipants).values({ tandaId: newTandaId, householdId: hid, name: pname, email: rbStrNull(pr.email), drawOrder: rbInt(pr.drawOrder, null), cardLast4: rbStrNull(pr.cardLast4), joinedDate: rbDate(pr.joinedDate), role: rbEnum(pr.role, ["organizador", "tesorero", "suplente", "participante"] as const, "participante"), excluded: rbInt(pr.excluded, 0) ?? 0 }).returning({ id: schema.tandaParticipants.id });
+            if (prow) {
+              const oldId = rbInt(pr.id, null); if (oldId != null) partMap.set(oldId, prow.id);
+              const fixed = rbInt(pr.fixedDrawOrder, null);
+              if (fixed != null) await writeFixedDrawOrder(db, prow.id, fixed);
+            }
+          }
+          const payments = Array.isArray(r.payments) ? r.payments : [];
+          for (const p of payments) {
+            const pr = p as unknown as Record<string, unknown>;
+            const participantId = rbInt(pr.participantId, null);
+            if (participantId == null || !partMap.has(participantId)) continue;
+            const proofKey = rbStrNull(pr.proofBlobKey);
+            const [payRow] = await db.insert(schema.tandaPayments).values({ tandaId: newTandaId, householdId: hid, participantId: partMap.get(participantId)!, quincenaIndex: rbInt(pr.quincenaIndex, 0) ?? 0, status: rbEnum(pr.status, ["paid", "pending", "late"] as const, "pending"), reminderSent: rbInt(pr.reminderSent, 0) ?? 0, paidDate: rbDate(pr.paidDate), proofBlobKey: proofKey != null && lostKeys.has(proofKey) ? null : proofKey, verified: rbInt(pr.verified, 0) ?? 0, fineAmount: rbNum(pr.fineAmount, 0) }).returning({ id: schema.tandaPayments.id });
+            if (payRow) {
+              const proofAmount = pr.proofAmount == null ? null : rbNum(pr.proofAmount, 0);
+              const mpOrderId = rbStrNull(pr.mpOrderId);
+              if (proofAmount != null || mpOrderId != null) { try { await db.execute(sql`UPDATE tanda_payments SET proof_amount = ${proofAmount}, mp_order_id = ${mpOrderId} WHERE id = ${payRow.id}`); } catch { /* columnas aún no creadas */ } }
+            }
+          }
+          const fines = Array.isArray(r.fines) ? r.fines : [];
+          for (const f of fines) {
+            const fr = f as unknown as Record<string, unknown>;
+            const participantId = rbInt(fr.participantId, null);
+            if (participantId == null || !partMap.has(participantId)) continue;
+            await db.insert(schema.tandaFines).values({ tandaId: newTandaId, householdId: hid, participantId: partMap.get(participantId)!, quincenaIndex: rbInt(fr.quincenaIndex, 0) ?? 0, amount: rbNum(fr.amount, 0), reason: rbEnum(fr.reason, ["retardo", "falta"] as const, "retardo"), status: rbEnum(fr.status, ["pendiente", "pagada"] as const, "pendiente") });
+          }
+          const votes = Array.isArray(r.votes) ? r.votes : [];
+          for (const v of votes) {
+            const vr = v as unknown as Record<string, unknown>;
+            const targetId = rbInt(vr.targetParticipantId, null);
+            if (targetId == null || !partMap.has(targetId)) continue;
+            await db.insert(schema.tandaVotes).values({ tandaId: newTandaId, householdId: hid, targetParticipantId: partMap.get(targetId)!, voterName: rbStr(vr.voterName, ""), vote: rbEnum(vr.vote, ["excluir", "no"] as const, "excluir"), reason: rbStrNull(vr.reason) });
+          }
+          const deliveries = Array.isArray(r.deliveries) ? r.deliveries : [];
+          for (const d of deliveries) {
+            const dr = d as unknown as Record<string, unknown>;
+            const receiverId = rbInt(dr.receiverId, null);
+            await db.insert(schema.tandaDeliveries).values({ tandaId: newTandaId, householdId: hid, quincenaIndex: rbInt(dr.quincenaIndex, 0) ?? 0, receiverId: receiverId != null ? (partMap.get(receiverId) ?? null) : null, organizerConfirmed: rbInt(dr.organizerConfirmed, 0) ?? 0, receiverConfirmed: rbInt(dr.receiverConfirmed, 0) ?? 0, organizerConfirmedAt: rbDateObj(dr.organizerConfirmedAt), receiverConfirmedAt: rbDateObj(dr.receiverConfirmedAt) });
+          }
+          const fundEntries = Array.isArray(r.fundEntries) ? r.fundEntries : [];
+          for (const e of fundEntries) {
+            const er = e as unknown as Record<string, unknown>;
+            const participantId = rbInt(er.participantId, null);
+            await db.insert(schema.tandaFundEntries).values({ tandaId: newTandaId, householdId: hid, participantId: participantId != null ? (partMap.get(participantId) ?? null) : null, kind: rbEnum(er.kind, ["aportacion", "fondo", "multa"] as const, "fondo"), amount: rbNum(er.amount, 0), note: rbStrNull(er.note) });
+          }
+          const ratings = Array.isArray(r.ratings) ? r.ratings : [];
+          for (const rt of ratings) {
+            const rr = rt as unknown as Record<string, unknown>;
+            await db.insert(schema.organizerRatings).values({ tandaId: newTandaId, householdId: hid, raterName: rbStr(rr.raterName, ""), stars: Math.min(5, Math.max(1, rbInt(rr.stars, 5) ?? 5)), comment: rbStrNull(rr.comment) });
+          }
+          counts.tandas++;
+        }
+
+        // Acuerdos con sus votos.
+        for (const a of b.agreements ?? []) {
+          const r = a as unknown as Record<string, unknown>;
+          const title = rbStr(r.title, "").trim();
+          if (!title) { skip("agreements"); continue; }
+          const [arow] = await db.insert(schema.agreements).values({ householdId: hid, title, description: rbStr(r.description, ""), status: rbEnum(r.status, ["proposal", "approved", "rejected"] as const, "proposal") }).returning({ id: schema.agreements.id });
+          if (!arow) { skip("agreements"); continue; }
+          const votes = Array.isArray(r.votes) ? r.votes : [];
+          for (const v of votes) {
+            const vr = v as unknown as Record<string, unknown>;
+            const profileId = rbInt(vr.profileId, null);
+            if (profileId == null || !profileMap.has(profileId)) continue;
+            await db.insert(schema.agreementVotes).values({ agreementId: arow.id, profileId: profileMap.get(profileId)!, vote: rbEnum(vr.vote, ["approve", "reject"] as const, "approve") });
+          }
+          counts.agreements++;
+        }
+
+        // Patrimonio (+ creador, fuera del esquema).
+        for (const p of b.patrimony ?? []) {
+          const r = p as unknown as Record<string, unknown>;
+          const name = rbStr(r.name, "").trim();
+          if (!name) { skip("patrimony"); continue; }
+          const [row] = await db.insert(schema.patrimonyItems).values({ householdId: hid, name, kind: rbEnum(r.kind, ["asset", "liability"] as const, "asset"), category: rbStr(r.category, ""), value: rbNum(r.value, 0), owner: rbStrNull(r.owner) }).returning({ id: schema.patrimonyItems.id });
+          if (!row) { skip("patrimony"); continue; }
+          const creator = rbInt(r.createdByProfileId, null);
+          if (creator != null && profileMap.has(creator)) { try { await db.execute(sql`UPDATE patrimony_items SET created_by_profile_id = ${profileMap.get(creator)} WHERE id = ${row.id}`); } catch { /* columna aún no creada */ } }
+          counts.patrimony++;
+        }
+
+        // Gastos recurrentes con sus ocurrencias.
+        for (const ru of b.recurrents ?? []) {
+          const r = ru as unknown as Record<string, unknown>;
+          const concept = rbStr(r.concept, "").trim();
+          const accountId = rbInt(r.accountId, null);
+          if (!concept || accountId == null || !accMap.has(accountId)) { skip("recurrents"); continue; }
+          const categoryId = rbInt(r.categoryId, null);
+          const [rrow] = await db.insert(schema.recurringRules).values({ householdId: hid, concept, amount: rbNum(r.amount, 0), accountId: accMap.get(accountId)!, categoryId: categoryId != null ? (catMap.get(categoryId) ?? null) : null, frequency: rbEnum(r.frequency, ["weekly", "biweekly", "monthly"] as const, "monthly"), dayOfMonth: rbInt(r.dayOfMonth, null), weekday: rbInt(r.weekday, null), startDate: rbDate(r.startDate) ?? today, endDate: rbDate(r.endDate), lastPromptedDate: rbDate(r.lastPromptedDate), visibility: rbEnum(r.visibility, ["private", "shared"] as const, "shared"), isActive: rbInt(r.isActive, 1) ?? 1, createdBy: rbStrNull(r.createdBy) }).returning({ id: schema.recurringRules.id });
+          if (!rrow) { skip("recurrents"); continue; }
+          const occurrences = Array.isArray(r.occurrences) ? r.occurrences : [];
+          for (const o of occurrences) {
+            const or = o as unknown as Record<string, unknown>;
+            const dueDate = rbDate(or.dueDate);
+            if (!dueDate) continue;
+            const movementId = rbInt(or.movementId, null);
+            await db.insert(schema.recurringOccurrences).values({ ruleId: rrow.id, dueDate, status: rbEnum(or.status, ["pending", "confirmed", "skipped"] as const, "pending"), movementId: movementId != null ? (movMap.get(movementId) ?? null) : null, resolvedAt: rbDateObj(or.resolvedAt) });
+          }
+          counts.recurrents++;
+        }
+
+        // Facturas (tabla fuera del esquema Drizzle: SQL directo con
+        // reintentos sin las columnas nuevas si la migración no se
+        // corrió; la unicidad es por hogar, así que el UUID se conserva).
+        const invMap = new Map<number, number>();
+        for (const inv of b.invoices ?? []) {
+          const r = inv as unknown as Record<string, unknown>;
+          const uuid = rbStr(r.uuid, "").trim();
+          if (!uuid) { skip("invoices"); continue; }
+          const movementId = rbInt(r.movementId, null);
+          const createdBy = rbInt(r.createdByProfileId, null);
+          const issuedDate = rbDate(r.issuedDate) ?? today;
+          const taxRate = r.taxRate == null ? null : rbNum(r.taxRate, 0);
+          const insertInvoice = async (withSat: boolean, withTaxRate: boolean): Promise<number | null> => {
+            const names: string[] = ["household_id", "uuid", "issued_date", "issuer_rfc", "issuer_name", "receiver_rfc", "receiver_name", "cfdi_type", "serie", "folio", "subtotal", "discount", "total", "currency", "vat_amount", "vat_withheld", "ieps_amount"];
+            const vals: unknown[] = [hid, uuid, issuedDate, rbStr(r.issuerRfc, ""), rbStrNull(r.issuerName), rbStr(r.receiverRfc, ""), rbStrNull(r.receiverName), rbStr(r.cfdiType, "I"), rbStrNull(r.serie), rbStrNull(r.folio), rbNum(r.subtotal, 0), rbNum(r.discount, 0), rbNum(r.total, 0), "MXN", rbNum(r.vatAmount, 0), rbNum(r.vatWithheld, 0), rbNum(r.iepsAmount, 0)];
+            if (withTaxRate) { names.push("tax_rate"); vals.push(taxRate); }
+            names.push("cfdi_use", "payment_form", "payment_method", "concepts_count", "first_concept", "movement_id", "linked_at", "created_by_profile_id", "created_at");
+            vals.push(rbStrNull(r.cfdiUse), rbStrNull(r.paymentForm), rbStrNull(r.paymentMethod), rbInt(r.conceptsCount, 0) ?? 0, rbStrNull(r.firstConcept), movementId != null ? (movMap.get(movementId) ?? null) : null, rbDateTime(r.linkedAt), createdBy != null ? (profileMap.get(createdBy) ?? null) : null, rbDateTime(r.createdAt));
+            if (withSat) { names.push("sat_status", "sat_verified_at", "sat_cancelled_at", "sat_total"); vals.push(rbStrNull(r.satStatus), rbDateTime(r.satVerifiedAt), rbDate(r.satCancelledAt), r.satTotal == null ? null : rbNum(r.satTotal, 0)); }
+            try {
+              const res = (await db.execute(sql`INSERT INTO invoices (${sql.raw(names.join(", "))}) VALUES (${sql.join(vals.map(v => sql`${v}`), sql`, `)}) RETURNING id`)) as unknown as { rows?: { id: number | string }[] } | { id: number | string }[];
+              const rows = rowsOfSql<{ id: number | string }>(res);
+              return rows[0] ? Number(rows[0].id) : null;
+            } catch { return null; }
+          };
+          const newId = (await insertInvoice(true, true)) ?? (await insertInvoice(false, true)) ?? (await insertInvoice(false, false));
+          if (newId == null) { skip("invoices"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) invMap.set(oldId, newId);
+          counts.invoices++;
+        }
+
+        // Corridas de validación SAT con sus renglones de metadata
+        // (tablas fuera del esquema Drizzle: SQL directo tolerante).
+        let droppedMetadataRows = 0;
+        for (const v of b.satValidations ?? []) {
+          const r = v as unknown as Record<string, unknown>;
+          const month = rbStr(r.month, "");
+          if (!/^\d{4}-\d{2}$/.test(month)) { skip("satValidations"); continue; }
+          const uploadedBy = rbInt(r.uploadedByProfileId, null);
+          const confirmedBy = rbInt(r.confirmedByProfileId, null);
+          const analysis = r.analysis == null ? null : JSON.stringify(r.analysis);
+          let newId: number | null = null;
+          try {
+            const res = (await db.execute(sql`INSERT INTO sat_validations (household_id, month, file_name, uploaded_at, uploaded_by_profile_id, status, confirmed_at, confirmed_by_profile_id, rows_count, matched_count, vigente_count, cancelada_count, no_coincide_count, sin_metadata_count, solo_sat_count, analysis_json) VALUES (${hid}, ${month}, ${rbStr(r.fileName, "")}, ${rbDateTime(r.uploadedAt) ?? new Date().toISOString()}, ${uploadedBy != null ? (profileMap.get(uploadedBy) ?? null) : null}, ${rbEnum(r.status, ["pendiente", "confirmado"] as const, "pendiente")}, ${rbDateTime(r.confirmedAt)}, ${confirmedBy != null ? (profileMap.get(confirmedBy) ?? null) : null}, ${rbInt(r.rowsCount, 0) ?? 0}, ${rbInt(r.matchedCount, 0) ?? 0}, ${rbInt(r.vigenteCount, 0) ?? 0}, ${rbInt(r.canceladaCount, 0) ?? 0}, ${rbInt(r.noCoincideCount, 0) ?? 0}, ${rbInt(r.sinMetadataCount, 0) ?? 0}, ${rbInt(r.soloSatCount, 0) ?? 0}, ${analysis}) RETURNING id`)) as unknown as { rows?: { id: number | string }[] } | { id: number | string }[];
+            const rows = rowsOfSql<{ id: number | string }>(res);
+            newId = rows[0] ? Number(rows[0].id) : null;
+          } catch { newId = null; }
+          if (newId == null) { skip("satValidations"); continue; }
+          const oldId = rbInt(r.id, null); if (oldId != null) { /* las validaciones no se referencian por id en el archivo */ }
+          const metadataRows = Array.isArray(r.metadataRows) ? r.metadataRows : [];
+          for (const m of metadataRows) {
+            const mr = m as unknown as Record<string, unknown>;
+            const muuid = rbStr(mr.uuid, "").trim();
+            if (!muuid) { droppedMetadataRows++; continue; }
+            const matched = rbInt(mr.matchedInvoiceId, null);
+            try {
+              await db.execute(sql`INSERT INTO sat_metadata_rows (validation_id, household_id, uuid, issuer_rfc, issuer_name, total, issued_date, status, cancelled_at, efecto, matched_invoice_id) VALUES (${newId}, ${hid}, ${muuid}, ${rbStr(mr.issuerRfc, "")}, ${rbStrNull(mr.issuerName)}, ${rbNum(mr.total, 0)}, ${rbDate(mr.issuedDate) ?? today}, ${rbStr(mr.status, "")}, ${rbDate(mr.cancelledAt)}, ${rbStrNull(mr.efecto)}, ${matched != null ? (invMap.get(matched) ?? null) : null})`);
+            } catch { droppedMetadataRows++; }
+          }
+          counts.satValidations++;
+        }
+        if (droppedMetadataRows > 0) warnings.push(`Se omitieron ${droppedMetadataRows} renglones de metadata SAT por datos incompletos.`);
+
+        // Ajustes DIOT por proveedor (tabla fuera del esquema Drizzle).
+        for (const d of b.diotProviders ?? []) {
+          const r = d as unknown as Record<string, unknown>;
+          const rfc = rbStr(r.issuerRfc, "").trim().toUpperCase();
+          if (!rfc) { skip("diotProviders"); continue; }
+          try {
+            await db.execute(sql`INSERT INTO diot_providers (household_id, issuer_rfc, operation_type, third_party_type, border_region) VALUES (${hid}, ${rfc}, ${rbStr(r.operationType, "85")}, ${rbStr(r.thirdPartyType, "04")}, ${rbStrNull(r.borderRegion)})`);
+            counts.diotProviders++;
+          } catch { skip("diotProviders"); }
+        }
+
+        // Arqueos con sus líneas.
+        for (const c of b.cashCounts ?? []) {
+          const r = c as unknown as Record<string, unknown>;
+          let newId: number | null = null;
+          try {
+            const [row] = await db.insert(schema.cashCounts).values({ householdId: hid, createdByName: rbStr(r.createdByName, ""), note: rbStr(r.note, ""), totalApp: rbNum(r.totalApp, 0), totalCounted: rbNum(r.totalCounted, 0), totalDiff: rbNum(r.totalDiff, 0) }).returning({ id: schema.cashCounts.id });
+            newId = row?.id ?? null;
+          } catch { newId = null; }
+          if (newId == null) { skip("cashCounts"); continue; }
+          const lines = Array.isArray(r.lines) ? r.lines : [];
+          for (const l of lines) {
+            const lr = l as unknown as Record<string, unknown>;
+            const accountId = rbInt(lr.accountId, null);
+            try {
+              await db.insert(schema.cashCountLines).values({ countId: newId, accountId: accountId != null ? (accMap.get(accountId) ?? null) : null, accountName: rbStr(lr.accountName, ""), appBalance: rbNum(lr.appBalance, 0), countedAmount: rbNum(lr.countedAmount, 0), difference: rbNum(lr.difference, 0) });
+            } catch { /* línea perdida */ }
+          }
+          counts.cashCounts++;
+        }
+
+        // Reglas de auto-categorización.
+        for (const ru of b.categoryRules ?? []) {
+          const r = ru as unknown as Record<string, unknown>;
+          const keyword = rbStr(r.keyword, "").trim();
+          const categoryId = rbInt(r.categoryId, null);
+          if (!keyword || categoryId == null || !catMap.has(categoryId)) { skip("categoryRules"); continue; }
+          try {
+            await db.insert(schema.categoryRules).values({ householdId: hid, keyword, categoryId: catMap.get(categoryId)!, isActive: rbInt(r.isActive, 1) ?? 1 });
+            counts.categoryRules++;
+          } catch { skip("categoryRules"); }
+        }
+
+        // Propuestas de ajuste (los recortes referencian categorías: se
+        // remapean; el recorte sin categoría se quita y se avisa).
+        for (const a of b.spendingAdjustments ?? []) {
+          const r = a as unknown as Record<string, unknown>;
+          const goalId = rbInt(r.goalId, null);
+          const month = rbStr(r.month, "");
+          if (goalId == null || !goalMap.has(goalId) || !/^\d{4}-\d{2}$/.test(month)) { skip("spendingAdjustments"); continue; }
+          const overCategoryId = rbInt(r.overCategoryId, null);
+          const cutsIn = Array.isArray(r.cuts) ? r.cuts : [];
+          const cutsOut: { categoryId: number; name: string; amount: number; newBudget: number | null }[] = [];
+          let droppedCuts = 0;
+          for (const cut of cutsIn) {
+            const cr = cut as unknown as Record<string, unknown>;
+            const cid = rbInt(cr.categoryId, null);
+            if (cid == null || !catMap.has(cid)) { droppedCuts++; continue; }
+            cutsOut.push({ categoryId: catMap.get(cid)!, name: rbStr(cr.name, ""), amount: rbNum(cr.amount, 0), newBudget: cr.newBudget == null ? null : rbNum(cr.newBudget, 0) });
+          }
+          if (droppedCuts > 0) warnings.push(`En una propuesta de ajuste se quitaron ${droppedCuts} recortes sin categoría.`);
+          try {
+            await db.insert(schema.spendingAdjustments).values({ householdId: hid, goalId: goalMap.get(goalId)!, month, kind: rbEnum(r.kind, ["recorte", "sobrante"] as const, "recorte"), status: rbEnum(r.status, ["propuesto", "aplicado", "rechazado"] as const, "propuesto"), overCategoryId: overCategoryId != null ? (catMap.get(overCategoryId) ?? null) : null, overCategoryName: rbStr(r.overCategoryName, ""), overAmount: rbNum(r.overAmount, 0), cuts: JSON.stringify(cutsOut), newMonthlyAmount: r.newMonthlyAmount == null ? null : rbNum(r.newMonthlyAmount, 0), newMonths: rbInt(r.newMonths, null), extendedMonths: rbInt(r.extendedMonths, 0) ?? 0, coversAll: rbInt(r.coversAll, 1) ?? 1, note: rbStr(r.note, "") });
+            counts.spendingAdjustments++;
+          } catch { skip("spendingAdjustments"); }
+        }
+
+        // Avisos por filas omitidas.
+        for (const [section, n] of Object.entries(skipped)) {
+          if (n > 0) warnings.push(`Se omitieron ${n} renglones de ${section} por datos incompletos.`);
+        }
+        await logActivity(ctx, hid, "Hogar restablecido", `Respaldo v${b.version}: ${counts.accounts} cuentas, ${counts.movements} movimientos, ${counts.tandas} tandas.`);
+        ctx.invalidateQueries();
+        return { ok: true as const, householdId: hid, householdName: hhName, restoredVersion: 2 as const, migratedFromVersion, counts, missingSections, lostReceipts, reinviteNames, warnings };
+      } catch (err) {
+        // Limpieza: si algo falló a mitad de la escritura, no queda un
+        // hogar a medias. deleteHouseholdCompletely borra el hogar nuevo
+        // y sus filas; las tablas que no cubre (reglas, recurrentes,
+        // facturas, validaciones SAT, DIOT) se borran aquí. Las fotos del
+        // hogar viejo no se tocan: solo se listan las carpetas del hogar
+        // nuevo, que no tienen archivos.
+        if (newHid != null) {
+          try { await deleteHouseholdCompletely(db, ctx.blobs, newHid); } catch { /* limpieza parcial */ }
+          try { await db.delete(schema.categoryRules).where(eq(schema.categoryRules.householdId, newHid)); } catch { /* sin reglas que borrar */ }
+          try {
+            const rules = await db.select({ id: schema.recurringRules.id }).from(schema.recurringRules).where(eq(schema.recurringRules.householdId, newHid));
+            const ruleIds = rules.map(x => x.id);
+            if (ruleIds.length > 0) await db.delete(schema.recurringOccurrences).where(inArray(schema.recurringOccurrences.ruleId, ruleIds));
+            await db.delete(schema.recurringRules).where(eq(schema.recurringRules.householdId, newHid));
+          } catch { /* sin recurrentes que borrar */ }
+          try { await db.execute(sql`DELETE FROM invoices WHERE household_id = ${newHid}`); } catch { /* sin facturas que borrar */ }
+          try { await db.execute(sql`DELETE FROM sat_metadata_rows WHERE household_id = ${newHid}`); } catch { /* sin renglones que borrar */ }
+          try { await db.execute(sql`DELETE FROM sat_validations WHERE household_id = ${newHid}`); } catch { /* sin validaciones que borrar */ }
+          try { await db.execute(sql`DELETE FROM diot_providers WHERE household_id = ${newHid}`); } catch { /* sin ajustes que borrar */ }
+        }
+        throw err;
+      }
     },
   }),
   checkPeriodicAlerts: defineAction({

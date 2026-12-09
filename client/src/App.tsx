@@ -2211,6 +2211,85 @@ export function App(){
       setBackupError(e instanceof Error ? e.message : "No se pudo guardar el respaldo. Inténtelo de nuevo.");
     } finally { setExportingBackup(false); }
   };
+  // Restablecer desde respaldo (seguro 2, paso 6): el usuario elige un
+  // archivo respaldo-*.json; se valida en el teléfono y se muestra la
+  // vista previa (hogar, fecha, conteos, avisos); al confirmar, el
+  // servidor crea un hogar NUEVO con los datos (nunca sobrescribe el
+  // actual) y sin premium. La propiedad del archivo y la versión las
+  // vuelve a comprobar el servidor.
+  type RestorePreview = {
+    fileName: string;
+    version: number;
+    householdName: string;
+    mode: string;
+    exportedAt: string;
+    counts: { label: string; n: number }[];
+    profileNames: string[];
+    missingSections: string[];
+    receiptCount: number;
+  };
+  type RestoreResult = Awaited<ReturnType<typeof api.importHouseholdBackup>>;
+  const buildRestorePreview = (fileName: string, parsed: unknown): RestorePreview => {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El archivo no es un respaldo válido.");
+    const b = parsed as Record<string, unknown>;
+    const version = b.version;
+    if (version !== 1 && version !== 2) {
+      if (typeof version === "number" && version > 2) throw new Error("Este respaldo es de una versión más reciente de la app. Actualice la app e inténtelo de nuevo.");
+      throw new Error("El archivo no es un respaldo válido.");
+    }
+    const hh = b.household;
+    if (!hh || typeof hh !== "object" || Array.isArray(hh) || typeof (hh as Record<string, unknown>).name !== "string") throw new Error("El archivo no es un respaldo válido.");
+    const hhr = hh as Record<string, unknown>;
+    const countOf = (key: string): number => { const v = b[key]; return Array.isArray(v) ? v.length : 0; };
+    const labels: [string, string][] = [["accounts", "Cuentas"], ["movements", "Movimientos"], ["funds", "Fondos"], ["fundMovements", "Movimientos de fondo"], ["goals", "Metas"], ["goalPlans", "Planes de meta"], ["budgets", "Presupuestos"], ["categories", "Categorías"], ["profiles", "Perfiles"], ["tandas", "Tandas"], ["agreements", "Acuerdos"], ["patrimony", "Patrimonio"], ["recurrents", "Gastos recurrentes"], ["invoices", "Facturas"], ["satValidations", "Validaciones SAT"], ["diotProviders", "Proveedores DIOT"], ["cashCounts", "Arqueos"], ["categoryRules", "Reglas de auto-categorización"], ["spendingAdjustments", "Propuestas de ajuste"]];
+    const counts = labels.map(([key, label]) => ({ label, n: countOf(key) })).filter(c => c.n > 0);
+    const profiles = Array.isArray(b.profiles) ? (b.profiles as Record<string, unknown>[]) : [];
+    const profileNames = profiles.map(p => typeof p.name === "string" ? p.name.trim() : "").filter(Boolean);
+    const missingSections = version === 1 ? ["Facturas", "Validaciones SAT", "Proveedores DIOT", "Arqueos", "Reglas de auto-categorización", "Propuestas de ajuste"] : [];
+    let receiptCount = 0;
+    if (Array.isArray(b.movements)) for (const m of b.movements as Record<string, unknown>[]) if (typeof m.receiptBlobKey === "string" && m.receiptBlobKey) receiptCount++;
+    if (Array.isArray(b.tandas)) for (const t of b.tandas as Record<string, unknown>[]) { const pays = Array.isArray(t.payments) ? (t.payments as Record<string, unknown>[]) : []; for (const p of pays) if (typeof p.proofBlobKey === "string" && p.proofBlobKey) receiptCount++; }
+    return { fileName, version, householdName: String(hhr.name), mode: typeof hhr.mode === "string" ? hhr.mode : "", exportedAt: typeof b.exportedAt === "string" ? b.exportedAt : "", counts, profileNames, missingSections, receiptCount };
+  };
+  const [restoreFile, setRestoreFile] = useState<{ name: string; text: string } | null>(null);
+  const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
+  const [restoreError, setRestoreError] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
+  const pickRestoreFile = async (file: File | undefined) => {
+    setRestoreError("");
+    setRestoreResult(null);
+    setRestorePreview(null);
+    setRestoreFile(null);
+    if (!file) return;
+    if (file.size > 4_000_000) { setRestoreError("El archivo es demasiado grande (máximo 4 MB)."); return; }
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { throw new Error("El archivo no es un respaldo válido."); }
+      const preview = buildRestorePreview(file.name, parsed);
+      setRestoreFile({ name: file.name, text });
+      setRestorePreview(preview);
+    } catch (e) {
+      setRestoreError(e instanceof Error ? e.message : "El archivo no es un respaldo válido.");
+    }
+  };
+  const confirmRestore = async () => {
+    if (!restoreFile || restoring) return;
+    setRestoring(true);
+    setRestoreError("");
+    try {
+      const res = await api.importHouseholdBackup({ backup: restoreFile.text }, 120000);
+      setRestoreResult(res);
+      setRestorePreview(null);
+      setRestoreFile(null);
+      qc.invalidateQueries({ queryKey: ["overview"] });
+    } catch (e) {
+      setRestoreError(e instanceof Error ? e.message : "No se pudo restablecer el respaldo. Inténtelo de nuevo.");
+    } finally { setRestoring(false); }
+  };
+  const clearRestore = () => { setRestoreFile(null); setRestorePreview(null); setRestoreError(""); setRestoreResult(null); };
+  const goToRestoredHousehold = () => { if (restoreResult) pickHousehold(restoreResult.householdId); };
   const handleImportFile=async(file:File|undefined)=>{
     if(!file || !data) return;
     setImportError("");
@@ -3406,12 +3485,14 @@ export function App(){
     changePin,
     checkUpdatesManually,
     clearPatForm,
+    clearRestore,
     confirmDelFundId,
     confirmDelGoalId,
     confirmDelInvId,
     confirmDelPatId,
     confirmDeleteProfId,
     confirmRecOcc,
+    confirmRestore,
     contributionFxPreview,
     copiedLink,
     copyLink,
@@ -3493,6 +3574,7 @@ export function App(){
     goFinanzas,
     goTab,
     goToForm,
+    goToRestoredHousehold,
     goalAdd,
     goalAddAcc,
     goalAddAccError,
@@ -3591,6 +3673,7 @@ export function App(){
     pickAndReadReceipt,
     pickProfile,
     pickReceipt,
+    pickRestoreFile,
     pinCurrent,
     pinMsg,
     pinNew1,
@@ -3662,6 +3745,10 @@ export function App(){
     resetWord,
     respondInv2,
     respondJoinReq,
+    restoreError,
+    restorePreview,
+    restoreResult,
+    restoring,
     revMv,
     revokePasskeyId,
     revokePasskeyMut,

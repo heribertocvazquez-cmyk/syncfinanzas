@@ -262,6 +262,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } else if (actionName === "createGeneralInvitation") {
       // Invitación general (cuenta personal): no pertenece a ningún hogar;
       // solo exige estar autenticado.
+    } else if (actionName === "importHouseholdBackup") {
+      // Restablecer desde respaldo (seguro 2, paso 6): crea un hogar
+      // NUEVO, así que no exige membresía de ningún hogar existente;
+      // solo exige estar autenticado. La propia acción comprueba que el
+      // respaldo sea de quien llama (household.ownerUserId) y que la
+      // versión se pueda migrar. NO va en ADMIN_ONLY: quien restablece
+      // aún no tiene rol en el hogar nuevo (lo crea como administrador).
     } else if (actionName === "getLegalAcceptance" || actionName === "acceptLegalDocuments" || actionName === "passkeyRegistrationOptions" || actionName === "passkeyRegistrationVerify" || actionName === "listPasskeys" || actionName === "revokePasskey" || actionName === "deleteMyAccount") {
       // Aceptación legal por usuario, llaves de acceso (passkeys) y
       // borrado de la cuenta de usuario: no pertenecen a ningún hogar;
