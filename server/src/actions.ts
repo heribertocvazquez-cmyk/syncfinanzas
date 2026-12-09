@@ -7463,13 +7463,17 @@ export const Actions = {
       const members = await db.select().from(schema.householdMembers).where(eq(schema.householdMembers.householdId, t.householdId));
       if (members.some(m => m.userId === ctx.user.id)) throw new Error("Ya es integrante de este hogar.");
       const profs = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, t.householdId));
-      // Un perfil con este correo y cuenta ASIGNADA ya es integrante (el
-      // chequeo de membresía de arriba lo cubre casi siempre; este freno es
-      // para el perfil sin membresía). Un perfil HUÉRFANO (userId null, p.
-      // ej. de invitado solo de tanda) NO es integrante: se reutiliza abajo
-      // y se le crea la membresía.
-      const emailProfile = profs.find(pr => (pr.email || "").toLowerCase() === ctx.user.email.toLowerCase());
-      if (emailProfile && emailProfile.userId) throw new Error("Ya es integrante de este hogar.");
+      // NOTA (restablecimiento, 2026-12-09): aquí NO se rechaza por
+      // tener ya un perfil con este correo y cuenta asignada. Tras un
+      // restablecimiento el perfil existe con correo y userId, pero SIN
+      // membresía (householdMembers es lo único que da acceso); esa
+      // persona aún no es integrante y debe poder entrar con el código.
+      // El chequeo de membresía de arriba ya cubre a quien sí lo es, y
+      // el código de abajo reutiliza el perfil por correo y le crea la
+      // membresía sin duplicarlo (mismo patrón que respondInvitation).
+      // Un perfil HUÉRFANO (userId null, p. ej. de invitado solo de
+      // tanda) tampoco es integrante: se reutiliza abajo y se le crea
+      // la membresía.
       const email = ctx.user.email.trim().toLowerCase();
       const firstName = args.firstName.trim();
       const lastName = (args.lastName || "").trim() || null;
