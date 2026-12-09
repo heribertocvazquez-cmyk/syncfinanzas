@@ -414,3 +414,232 @@ export function isSplitGroup<T extends SplittableMovement>(
 ): e is SplitGroup<T> {
   return (e as SplitGroup<T>).parts !== undefined;
 }
+
+// --- Tarjeta Movimientos de Inicio: agrupación por categoría ---
+// Decisión de Heriberto 2026-12-08: la lista compacta de Inicio se
+// agrupa por categoría. Cada categoría es un grupo plegable con su
+// total y su %; dentro, las subcategorías con sus movimientos. Las
+// partes de un gasto dividido cuentan bajo sus categorías (cada parte
+// es una fila de su grupo). Solo aparecen las categorías con
+// movimientos. Primero los grupos de ingreso (su % es sobre el total
+// de Entradas) y luego los de gasto de mayor a menor (su % es sobre
+// el total de Salidas). Los % usan Math.round como la dona
+// (byCategory del servidor). Los totales usan la misma regla que
+// sumMonthMovements (lib/cardSummaries.ts): sin reversados ni
+// reversiones; los traspasos no son salidas y no cuentan en ningún
+// total, pero la fila se muestra como hoy (en el lado del gasto).
+
+/** Una fila de movimiento dentro de un grupo de Inicio. */
+export type HomeMovGroupRow = {
+  key: string | number;
+  title: string;
+  detail: string;
+  amount: number;
+  isIncome: boolean;
+  struck: boolean;
+};
+
+/** Subgrupo por subcategoría dentro de un grupo de Inicio. */
+export type HomeMovSubGroup = {
+  key: string;
+  name: string;
+  total: number;
+  rows: HomeMovGroupRow[];
+};
+
+/** Un grupo por categoría (y dirección) de la lista de Inicio. */
+export type HomeMovGroup = {
+  key: string;
+  categoryId: number | null;
+  name: string;
+  isIncome: boolean;
+  total: number;
+  pct: number;
+  /** Filas que muestra el grupo (con subgrupo y directas). */
+  count: number;
+  color: string;
+  subGroups: HomeMovSubGroup[];
+  /** Movimientos sin subcategoría: van directos bajo el grupo. */
+  rows: HomeMovGroupRow[];
+};
+
+export type HomeMovGroupsResult = {
+  groups: HomeMovGroup[];
+  totals: { income: number; expense: number };
+};
+
+/**
+ * Agrupa las entradas de la lista compacta de Inicio por categoría.
+ * No muta la lista recibida. Las entradas ya vienen con los gastos
+ * divididos agrupados (groupSplitMovements): cada parte del dividido
+ * se coloca en su categoría. Los grupos de ingreso van primero (por
+ * total descendente) y luego los de gasto (por total descendente);
+ * dentro de cada grupo, las subcategorías van por total descendente
+ * y los movimientos conservan el orden de la lista.
+ */
+export function groupHomeMovementsByCategory<
+  T extends SplittableMovement & {
+    categoryId: number | null;
+    subcategory?: string | null;
+  },
+>(
+  entries: (T | SplitGroup<T>)[],
+  opts: {
+    getCatName: (id: number | null) => string;
+    getAccName: (id: number | null) => string;
+    movTitle: (m: { concept: string; categoryId: number | null }) => string;
+    fmtDate: (d: string) => string;
+    typeLabel: (t: string) => string;
+    palette: string[];
+    /** categoryId en el orden de la dona (byCategory), para que el punto de cada grupo de gasto sea el mismo color que su rebanada. */
+    donutCategoryIds: (number | null)[];
+  },
+): HomeMovGroupsResult {
+  type Item = {
+    categoryId: number | null;
+    subcategory: string | null;
+    type: string;
+    amount: number;
+    counted: boolean;
+    row: HomeMovGroupRow;
+  };
+  const items: Item[] = [];
+  const rowFor = (m: T, concept: string): HomeMovGroupRow => ({
+    key: m.id,
+    title: opts.movTitle({ concept, categoryId: m.categoryId }),
+    detail: `${opts.fmtDate(m.date)} · ${opts.typeLabel(m.type)} · ${opts.getAccName(m.accountId)}${m.isReversed ? " · Reversado (fuera de los totales)" : ""}${m.reversalOfId != null ? " · Reversión (fuera de los totales)" : ""}`,
+    amount: m.amount,
+    isIncome: m.type === "income",
+    struck: !!(m.isReversed || m.reversalOfId != null),
+  });
+  for (const e of entries) {
+    if (isSplitGroup(e)) {
+      for (const p of e.parts) {
+        items.push({
+          categoryId: p.categoryId,
+          subcategory: p.subcategory ?? null,
+          type: e.type,
+          amount: p.amount,
+          counted: !p.isReversed && p.reversalOfId == null,
+          row: { ...rowFor(p, e.concept), key: `split-${e.groupId}-${p.id}` },
+        });
+      }
+    } else {
+      items.push({
+        categoryId: e.categoryId,
+        subcategory: e.subcategory ?? null,
+        type: e.type,
+        amount: e.amount,
+        counted: !e.isReversed && e.reversalOfId == null,
+        row: rowFor(e, e.concept),
+      });
+    }
+  }
+  // Totales con la regla de sumMonthMovements.
+  let income = 0;
+  let expense = 0;
+  for (const it of items) {
+    if (!it.counted) continue;
+    if (it.type === "income")
+      income = Math.round((income + it.amount) * 100) / 100;
+    else if (it.type === "expense" || it.type === "debt_payment")
+      expense = Math.round((expense + it.amount) * 100) / 100;
+  }
+  const totals = { income, expense };
+  const countsAs = (it: Item, isIncome: boolean): boolean =>
+    it.counted &&
+    (isIncome
+      ? it.type === "income"
+      : it.type === "expense" || it.type === "debt_payment");
+  // Grupos por (dirección, categoría): la misma categoría puede tener
+  // ingresos y gastos y son grupos distintos, el de ingreso primero.
+  const groupMap = new Map<
+    string,
+    { categoryId: number | null; isIncome: boolean; items: Item[] }
+  >();
+  const groupOrder: string[] = [];
+  for (const it of items) {
+    const isIncome = it.type === "income";
+    const key = `${isIncome ? "ing" : "gas"}-${it.categoryId ?? "none"}`;
+    let g = groupMap.get(key);
+    if (!g) {
+      g = { categoryId: it.categoryId, isIncome, items: [] };
+      groupMap.set(key, g);
+      groupOrder.push(key);
+    }
+    g.items.push(it);
+  }
+  const pal =
+    opts.palette.length > 0 ? opts.palette : ["#00C2B5"];
+  const donutIndex = new Map<string, number>();
+  opts.donutCategoryIds.forEach((id, i) => {
+    const k = String(id ?? "none");
+    if (!donutIndex.has(k)) donutIndex.set(k, i);
+  });
+  const build = (key: string): HomeMovGroup => {
+    const g = groupMap.get(key)!;
+    const catName = opts.getCatName(g.categoryId);
+    const name = catName !== "—" ? catName : "Sin categoría";
+    let total = 0;
+    for (const it of g.items) {
+      if (countsAs(it, g.isIncome))
+        total = Math.round((total + it.amount) * 100) / 100;
+    }
+    const denom = g.isIncome ? totals.income : totals.expense;
+    const pct = denom > 0 ? Math.round((total / denom) * 100) : 0;
+    const subMap = new Map<
+      string,
+      { name: string; total: number; rows: HomeMovGroupRow[] }
+    >();
+    const subOrder: string[] = [];
+    const rows: HomeMovGroupRow[] = [];
+    for (const it of g.items) {
+      const sub = (it.subcategory ?? "").trim() || null;
+      if (sub == null) {
+        rows.push(it.row);
+        continue;
+      }
+      let sg = subMap.get(sub);
+      if (!sg) {
+        sg = { name: sub, total: 0, rows: [] };
+        subMap.set(sub, sg);
+        subOrder.push(sub);
+      }
+      sg.rows.push(it.row);
+      if (countsAs(it, g.isIncome))
+        sg.total = Math.round((sg.total + it.amount) * 100) / 100;
+    }
+    const subGroups = subOrder
+      .map((name) => ({ key: `${key}::${name}`, ...subMap.get(name)! }))
+      .sort((a, b) => b.total - a.total);
+    return {
+      key,
+      categoryId: g.categoryId,
+      name,
+      isIncome: g.isIncome,
+      total,
+      pct,
+      count: g.items.length,
+      color: "",
+      subGroups,
+      rows,
+    };
+  };
+  const incomeGroups = groupOrder
+    .filter((k) => groupMap.get(k)!.isIncome)
+    .map(build)
+    .sort((a, b) => b.total - a.total);
+  const expenseGroups = groupOrder
+    .filter((k) => !groupMap.get(k)!.isIncome)
+    .map(build)
+    .sort((a, b) => b.total - a.total);
+  expenseGroups.forEach((g, i) => {
+    const di = donutIndex.get(String(g.categoryId ?? "none"));
+    g.color =
+      di != null ? pal[di % pal.length]! : pal[i % pal.length]!;
+  });
+  incomeGroups.forEach((g) => {
+    g.color = "var(--green)";
+  });
+  return { groups: [...incomeGroups, ...expenseGroups], totals };
+}

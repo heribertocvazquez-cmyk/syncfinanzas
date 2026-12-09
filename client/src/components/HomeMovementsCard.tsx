@@ -1,19 +1,31 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CollapsibleCard } from "./CollapsibleCard";
 import { MonthPicker } from "./MonthPicker";
+import { money, money2 } from "../lib/format";
+import type { HomeMovGroup, HomeMovGroupRow } from "../lib/movementsList";
 
 // Tarjeta Movimientos de Inicio: título, selector de mes compacto (icono
-// pequeño de calendario + mes corto), lista del mes y el símbolo «+» / «−»
-// en blanco arriba a la derecha del título, dentro del encabezado fijo
-// (CollapsibleCard). La lista empieza TOTALMENTE oculta
-// (decisión de Heriberto 2026-11-18: las tarjetas con lista empiezan
-// cerradas); al tocar «+» se despliegan todos los movimientos del mes y
-// al tocar «−» se esconden por completo. Los botones + Gasto /
-// + Ingreso quedan como estaban, abajo de la tarjeta, siempre visibles.
-// Las filas ya vienen formateadas desde App.tsx (título, detalle, importe),
-// porque el título y los nombres de categoría y cuenta se resuelven allí.
-// Sin movimientos (o sin movimientos en el mes), la tarjeta es simple, sin
-// símbolo «+», para que no aparezca un control sin nada que mostrar.
+// pequeño de calendario + mes corto), lista del mes agrupada por
+// categoría y el símbolo «+» / «−» en blanco arriba a la derecha del
+// título, dentro del encabezado fijo (CollapsibleCard). La lista
+// empieza TOTALMENTE oculta (decisión de Heriberto 2026-11-18: las
+// tarjetas con lista empiezan cerradas); al tocar «+» se despliegan
+// los movimientos del mes y al tocar «−» se esconden por completo. Los
+// botones + Gasto / + Ingreso quedan como estaban, abajo de la
+// tarjeta, siempre visibles.
+//
+// Agrupación por categoría (decisión de Heriberto 2026-12-08): cada
+// categoría es un grupo plegable con su punto de color (el mismo que
+// su rebanada de la dona; verde para los ingresos), su total y su %;
+// dentro, las subcategorías con sus movimientos (fecha, concepto,
+// importe, cuenta). Solo aparecen las categorías con movimientos.
+// Por defecto abre el primer grupo de ingreso y el primer grupo de
+// gasto (ejemplo aprobado); los demás nacen cerrados y cada grupo abre
+// independiente de los demás. Al cambiar de mes se vuelve a ese
+// estado por defecto. La lista compacta NO muestra la etiqueta
+// «Deducible» (decisión abierta de Heriberto, preexistente).
+// Sin movimientos (o sin movimientos en el mes), la tarjeta es simple,
+// sin símbolo «+», para que no aparezca un control sin nada que mostrar.
 const btnPrimary =
   "rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-bold px-5 py-2.5 text-sm disabled:opacity-50";
 // Las dos acciones son principales (agregar gasto / agregar ingreso):
@@ -22,16 +34,15 @@ const btnPrimary =
 // heredaba marfil sobre la tarjeta marfil).
 const btnAccent = btnPrimary;
 
-export type HomeMovRow = {
-  key: number | string;
-  title: string;
-  detail: string;
-  amount: string;
-  isIncome: boolean;
-  struck: boolean;
-  /** Partes de un gasto dividido: se muestran al expandir la fila. */
-  subRows?: { title: string; amount: string }[];
-};
+/** Grupos abiertos por defecto: el primer grupo de ingreso y el primer grupo de gasto. */
+function defaultOpenKeys(groups: HomeMovGroup[]): Set<string> {
+  const keys = new Set<string>();
+  const firstIncome = groups.find((g) => g.isIncome);
+  if (firstIncome) keys.add(firstIncome.key);
+  const firstExpense = groups.find((g) => !g.isIncome);
+  if (firstExpense) keys.add(firstExpense.key);
+  return keys;
+}
 
 export function HomeMovementsCard(p: {
   month: string;
@@ -41,7 +52,8 @@ export function HomeMovementsCard(p: {
   monthsWithMovements?: Set<string> | null;
   /** Resumen visible sin abrir la tarjeta, p. ej. «Entradas $5,500 · Salidas $2,576». */
   summary?: string;
-  rows: HomeMovRow[];
+  /** Grupos por categoría del mes (ingresos primero, luego gastos de mayor a menor). */
+  groups: HomeMovGroup[];
   hasAnyMovements: boolean;
   showAll: boolean;
   onToggleShowAll: () => void;
@@ -77,60 +89,97 @@ export function HomeMovementsCard(p: {
       </button>
     </div>
   );
-  const [expanded, setExpanded] = useState<Set<number | string>>(new Set());
-  const rows = (
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() =>
+    defaultOpenKeys(p.groups),
+  );
+  useEffect(() => {
+    setOpenGroups(defaultOpenKeys(p.groups));
+  }, [p.month]);
+  const toggleGroup = (key: string) =>
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const renderRow = (r: HomeMovGroupRow) => (
+    <div
+      key={r.key}
+      className="py-2 border-b border-[var(--border)] last:border-0 text-sm"
+    >
+      <div className="flex justify-between gap-2">
+        <span className="min-w-0">
+          {r.title}
+          <span className="text-[var(--dim)] block text-[13px]">
+            {r.detail}
+          </span>
+        </span>
+        <b
+          className={`text-base whitespace-nowrap ${r.isIncome ? "text-[var(--green)]" : ""} ${r.struck ? "line-through opacity-60" : ""}`}
+        >
+          {r.isIncome ? "+" : "−"}
+          {money(r.amount)}
+        </b>
+      </div>
+    </div>
+  );
+  const groups = (
     <>
-      {p.rows.map((r) => {
-        const open = expanded.has(r.key);
+      {p.groups.map((g) => {
+        const open = openGroups.has(g.key);
         return (
-          <div key={r.key} className="py-2 border-b border-[var(--border)] last:border-0 text-sm">
-            <div className="flex justify-between gap-2">
+          <div
+            key={g.key}
+            className="py-2 border-b border-[var(--border)] last:border-0 text-sm"
+          >
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`${open ? "Ocultar" : "Ver"} los movimientos de ${g.name}`}
+              onClick={() => toggleGroup(g.key)}
+              className="w-full flex justify-between gap-2 text-left"
+            >
               <span className="min-w-0">
-                {r.title}
+                <span className="flex items-center gap-2">
+                  <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+                  <span
+                    className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ background: g.color }}
+                    aria-hidden="true"
+                  />
+                  <b>{g.name}</b>
+                </span>
                 <span className="text-[var(--dim)] block text-[13px]">
-                  {r.detail}
+                  {g.count} {g.count === 1 ? "movimiento" : "movimientos"}
                 </span>
               </span>
               <b
-                className={`text-base whitespace-nowrap ${r.isIncome ? "text-[var(--green)]" : ""} ${r.struck ? "line-through opacity-60" : ""}`}
+                className={`text-base whitespace-nowrap ${g.isIncome ? "text-[var(--green)]" : ""}`}
               >
-                {r.amount}
+                {g.isIncome ? "+" : "−"}
+                {money2(g.total)} · {g.pct}%
               </b>
-            </div>
-            {r.subRows && r.subRows.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-label={`${open ? "Ocultar" : "Ver"} las ${r.subRows.length} categorías de ${r.title}`}
-                  onClick={() => setExpanded((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(r.key)) next.delete(r.key);
-                    else next.add(r.key);
-                    return next;
-                  })}
-                  className="text-xs font-bold text-[var(--dim)] mt-1"
-                >
-                  {open ? "▾" : "▸"} {r.subRows.length} categorías
-                </button>
-                {open && (
-                  <div className="mt-1 pl-3 border-l-2 border-[var(--border)]">
-                    {r.subRows.map((s, i) => (
-                      <div key={i} className="flex justify-between gap-2 py-1 text-[13px]">
-                        <span>{s.title}</span>
-                        <b className="whitespace-nowrap">{s.amount}</b>
-                      </div>
-                    ))}
+            </button>
+            {open && (
+              <div className="mt-1 pl-3 border-l-2 border-[var(--border)]">
+                {g.subGroups.map((sg) => (
+                  <div key={sg.key}>
+                    <div className="flex justify-between gap-2 py-1 text-[13px]">
+                      <b>{sg.name}</b>
+                      <b className="whitespace-nowrap">{money(sg.total)}</b>
+                    </div>
+                    {sg.rows.map(renderRow)}
                   </div>
-                )}
-              </>
+                ))}
+                {g.rows.map(renderRow)}
+              </div>
             )}
           </div>
         );
       })}
     </>
   );
-  if (!p.hasAnyMovements || p.rows.length === 0) {
+  if (!p.hasAnyMovements || p.groups.length === 0) {
     return (
       <div className="mt-4 md:mt-6">
         {header}
@@ -154,7 +203,7 @@ export function HomeMovementsCard(p: {
       above={p.summary ? <p className="text-sm text-[var(--dim)] mt-1">{p.summary}</p> : undefined}
       below={buttons}
     >
-      {rows}
+      {groups}
     </CollapsibleCard>
   );
 }

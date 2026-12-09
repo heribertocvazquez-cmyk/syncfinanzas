@@ -14,7 +14,7 @@ import { HomeTandasCard } from "../HomeTandasCard";
 import { IvaPinnedCard } from "../IvaPinnedCard";
 import { fmtDate, getHouseholdCurrency, money, money2, todayISO } from "../../lib/format";
 import { fundNeedPerMonth, fundPct, planMonthShortfall } from "../../lib/goalMonth";
-import { fmtMonthShort, groupSplitMovements, isSplitGroup } from "../../lib/movementsList";
+import { fmtMonthShort, groupHomeMovementsByCategory, groupSplitMovements } from "../../lib/movementsList";
 import type { SplittableMovement } from "../../lib/movementsList";
 import { Label, btnGhost, btnPrimary, inputCls } from "../../lib/uiShared";
 export default function InicioView({ ctx }: { ctx: any }) {
@@ -219,7 +219,18 @@ export default function InicioView({ ctx }: { ctx: any }) {
               onMonthChange={setViewMonth}
               monthsWithMovements={monthsWithMovs}
               summary={homeMovSummary}
-              rows={groupSplitMovements(homeMovs as (SplittableMovement & { categoryId: number | null })[]).map((entry)=>{ if (isSplitGroup(entry)) { const g = entry; return {key:g.key,title:movTitle(g.parts[0]!),detail:`${fmtDate(g.date)} · Gasto · ${g.parts.length} categorías · ${getAccName(g.accountId)}${g.allReversed?" · Reversado (fuera de los totales)":""}`,amount:`−${money(g.total)}`,isIncome:false,struck:g.allReversed,subRows:[...g.parts].reverse().map(p=>({title:getCatName(p.categoryId),amount:money(p.amount)}))}; } const m = entry; return {key:m.id,title:movTitle(m),detail:`${fmtDate(m.date)} · ${TYPE_LABEL[m.type]||m.type} · ${getCatName(m.categoryId)} · ${getAccName(m.accountId)}${m.isReversed?" · Reversado (fuera de los totales)":""}${m.reversalOfId?" · Reversión (fuera de los totales)":""}`,amount:`${m.type==="income"?"+":"−"}${money(m.amount)}`,isIncome:m.type==="income",struck:!!(m.isReversed||m.reversalOfId)}; })}
+              groups={groupHomeMovementsByCategory(
+                groupSplitMovements(homeMovs as (SplittableMovement & { categoryId: number | null; subcategory?: string | null })[]),
+                {
+                  getCatName,
+                  getAccName,
+                  movTitle,
+                  fmtDate,
+                  typeLabel: (t: string) => TYPE_LABEL[t] || t,
+                  palette: DONUT_PALETTE_INICIO,
+                  donutCategoryIds: (data.personal?.byCategory ?? []).map((c: any) => c.categoryId ?? null),
+                },
+              ).groups}
               hasAnyMovements={data.totalMovements>0}
               showAll={showAllHomeMovs}
               onToggleShowAll={()=>setShowAllHomeMovs((v: any)=>!v)}
