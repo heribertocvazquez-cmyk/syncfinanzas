@@ -7,7 +7,7 @@ import { checkReceiptDate, matchRule, normText, parseReceiptText, parseVoiceText
 import type { ReceiptDateCheck } from "./lib/smart";
 import type { ReceiptItem, ReceiptRead } from "./lib/smart";
 import { conceptFallback, conceptFromReceipt, editedItemsSum } from "./lib/receiptConcept";
-import { readReceiptText, ocrStatusText, OcrError, warmUpOcr } from "./lib/ocr";
+import { readReceiptText, ocrStatusText, OcrError, warmUpOcr, fileToFullResDataUrl } from "./lib/ocr";
 import { downloadTextFile, parseCsv, toCsv } from "./lib/csv";
 import { pinCheck, pinIsSet, pinLock, pinMarkUnlocked, pinRemove, pinSet, pinUnlocked } from "./lib/pin";
 import { canSeeMovementRow,  groupMovementsByAccount, groupSplitMovements, isSplitGroup, monthMovements, movementTitle, requiredAccountNotice, requiredGoalAccountNotice,   sortMovementsByDate, type IncExpDetailView } from "./lib/movementsList";
@@ -1886,8 +1886,13 @@ export function App(){
     let firstDetail: ReceiptRead | null = null;
     for(let i=0;i<items.length;i++){
       try{
-        const jpeg=await imageFileToJpeg(items[i]!.file);
-        const text=await readReceiptText(`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`);
+        // M04: el lector recibe la foto a resolución completa (hasta
+        // 3200 px); si el dispositivo no puede con ella, se reintenta
+        // con la copia de 1600 px. La foto que se guarda sigue siendo
+        // la de 1600 px (uploadProof la comprime aparte).
+        let src:string;
+        try{ src=await fileToFullResDataUrl(items[i]!.file); }catch{ const jpeg=await imageFileToJpeg(items[i]!.file); src=`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`; }
+        const text=await readReceiptText(src);
         const parsed=parseReceiptText(text);
         if(parsed.total==null){ setTandaProofReview(r=>r?{...r,items:r.items.map((it,j)=>j===i?{...it,error:"No se pudo leer el total del comprobante. Puede confirmar el pago con la foto; el organizador lo verifica."}:it)}:r); continue; }
         // La fecha leída solo se aplica si es verosímil (de este año y no
@@ -2006,9 +2011,14 @@ export function App(){
     const setErrDetail=target==="mv"?setOcrErrDetailMv:setOcrErrDetailPers;
     setBusy(true); setError(""); setNotice(""); setDetail(null); if(target==="mv") setMvEditedItems(null); setErrDetail(""); setProgress("Preparando la lectura…");
     try{
-      const jpeg=await imageFileToJpeg(file);
+      // M04: el lector recibe la foto a resolución completa (hasta 3200
+      // px); si el dispositivo no puede con ella, se reintenta con la
+      // copia de 1600 px. La foto que se guarda sigue siendo la de
+      // 1600 px (pickReceipt la comprime aparte).
+      let src:string;
+      try{ src=await fileToFullResDataUrl(file); }catch{ const jpeg=await imageFileToJpeg(file); src=`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`; }
       setProgress("Leyendo el comprobante en su dispositivo…");
-      const text=await readReceiptText(`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`,(p)=>{ setProgress(ocrStatusText(p.status,p.progress||0,p.downloadedMB,p.totalMB)); });
+      const text=await readReceiptText(src,(p)=>{ setProgress(ocrStatusText(p.status,p.progress||0,p.downloadedMB,p.totalMB)); });
       const parsed=parseReceiptText(text);
       if(parsed.total==null){ setError("No se pudo leer el total del comprobante. Verifique que la foto sea nítida o escriba el importe."); return; }
       setDetail(parsed);

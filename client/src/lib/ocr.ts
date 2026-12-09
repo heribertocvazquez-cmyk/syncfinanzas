@@ -291,6 +291,13 @@ export type CropRect = { x: number; y: number; w: number; h: number };
 export const CROP_LEFT_MIDDLE: CropRect = { x: 0, y: 0.33, w: 0.45, h: 0.34 };
 export const CROP_RIGHT_MIDDLE: CropRect = { x: 0.55, y: 0.33, w: 0.45, h: 0.34 };
 
+// Zona central del ticket (M04, intento de la tabla): ahí vive la tabla
+// de artículos de un ticket térmico (y 0,15–0,70, ancho casi completo).
+// Se lee ampliada 2x con PSM 6, porque en la página completa PSM 3
+// separa nombres e importes en dos bloques y PSM 6 mezcla las columnas
+// estrechas.
+export const CROP_TABLE_CENTER: CropRect = { x: 0.02, y: 0.15, w: 0.96, h: 0.55 };
+
 // Recorta los píxeles de un canvas a un rectángulo en fracciones.
 // Función pura sobre los datos RGBA, para probarla sin navegador.
 export function cropPixels(
@@ -369,9 +376,148 @@ export function scoreReceiptAnalysis(parsed: ReceiptRead): number {
   return score;
 }
 
+// Foto a resolución completa para el lector (M04): la letra chica de
+// un ticket térmico necesita el detalle que la copia de 1600 px
+// destruye. Solo para leer: la foto que se GUARDA como comprobante
+// sigue comprimida a 1600 px (imageFileToJpeg, en App.tsx). Lado mayor
+// máximo 3200 px, JPEG 0,92; el preprocesado ya limita a 3200 px, así
+// que una foto de 4032 px baja a 3200 px (2,5x más píxeles por glifo
+// que hoy). Si el dispositivo no puede con el canvas (memoria), lanza
+// el error y quien llama reintenta con la copia de 1600 px.
+export async function fileToFullResDataUrl(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  try {
+    await new Promise<void>((res, rej) => {
+      img.onload = () => res();
+      img.onerror = () => rej(new Error("No se pudo leer la imagen seleccionada."));
+      img.src = url;
+    });
+    const max = 3200;
+    const scale = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+    canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+    const cx = canvas.getContext("2d");
+    if (!cx) throw new Error("No fue posible procesar la imagen en este dispositivo.");
+    cx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.92);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 // Un texto sirve para analizarlo: trae varias palabras o un importe.
 export function isUsableOcrText(text: string): boolean {
   return scoreOcrText(text) >= 20;
+}
+
+// Palabras con caja de la página leída (M04): tesseract.js 6 solo
+// devuelve las coordenadas si se piden con `output: { blocks: true }`
+// en recognize; sin eso, data.blocks es null y no hay de dónde
+// reagrupar. Camina blocks → paragraphs → lines → words (la forma
+// tipada de la página) y devuelve las palabras en el orden en que
+// vienen, sin ordenarlas: eso lo hace regroupWordsByLine.
+export function wordsFromPage(data: {
+  blocks?: Array<{
+    paragraphs?: Array<{ lines?: Array<{ words?: OcrWord[] }> }>;
+  }> | null;
+}): OcrWord[] {
+  const out: OcrWord[] = [];
+  for (const b of data.blocks ?? []) {
+    for (const p of b.paragraphs ?? []) {
+      for (const l of p.lines ?? []) {
+        for (const w of l.words ?? []) {
+          if (w != null && w.bbox != null && typeof w.text === "string") {
+            out.push({ bbox: w.bbox, text: w.text, confidence: w.confidence });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+// Palabra leída por Tesseract, con su caja (x0,y0,x1,y1 en píxeles de
+// la imagen que se leyó) y su confianza. Es la forma mínima de las
+// palabras de la página (blocks → paragraphs → lines → words) que usa
+// el reagrupado.
+export type OcrWord = {
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  text: string;
+  confidence?: number;
+};
+
+// Reagrupa las palabras leídas en líneas por su posición vertical
+// (M04): en un ticket térmico PSM 3 separa nombres e importes en dos
+// bloques y PSM 6 mezcla las columnas estrechas, así que el texto tal
+// como lo devuelve Tesseract no pone nombre + importe del mismo
+// artículo en la misma línea, que es lo que el analizador exige. Con
+// las coordenadas, las palabras de la misma fila se vuelven a juntar y
+// el analizador recibe el texto reconstruido. Función pura, para
+// probarla sin navegador con palabras reales.
+//
+// Criterio de unión (medido con palabras reales, no supuesto): cada
+// línea es una banda fija de altura media de palabra centrada en la
+// media de los centros de sus palabras; una palabra se une a la línea
+// si su intervalo vertical solapa la banda al menos el 30% de su propia
+// altura. La banda NO crece con las palabras (un rango-unión se traga
+// las filas vecinas en texto denso: 61 líneas → 16 con solape del 30%
+// sobre rango-unión en el PSM 6 del BON PANE). Y NO es distancia de
+// centros con tolerancia de media altura: una línea de foto torcida
+// (la fecha «sábado 05 diciembre 2026» cae 34 px de centro a centro
+// con tolerancia 17) se parte en dos y la fecha se pierde; con solape
+// la fecha sobrevive y el WALMART sigue dando sus 4 artículos. Sin
+// filtrar por confianza: en letra chica térmica la confianza del modelo
+// rápido baja y filtrar borraría palabras reales; el comercio basura
+// (F5) queda para el analizador. Si no hay palabras útiles, devuelve
+// "" y quien llama usa data.text.
+export function regroupWordsByLine(words: OcrWord[]): string {
+  const ws = words.filter(
+    (w) =>
+      w != null &&
+      typeof w.text === "string" &&
+      w.text.trim() !== "" &&
+      w.bbox != null &&
+      Number.isFinite(w.bbox.x0) &&
+      Number.isFinite(w.bbox.y0) &&
+      Number.isFinite(w.bbox.x1) &&
+      Number.isFinite(w.bbox.y1) &&
+      w.bbox.x1 > w.bbox.x0 &&
+      w.bbox.y1 > w.bbox.y0,
+  );
+  if (ws.length === 0) return "";
+  const meanH = ws.reduce((acc, w) => acc + (w.bbox.y1 - w.bbox.y0), 0) / ws.length;
+  const half = Math.max(1, meanH / 2);
+  const sorted = [...ws].sort((a, b) => (a.bbox.y0 + a.bbox.y1) / 2 - (b.bbox.y0 + b.bbox.y1) / 2);
+  const lines: { cy: number; sumCy: number; count: number; words: OcrWord[] }[] = [];
+  for (const w of sorted) {
+    const cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    const h = w.bbox.y1 - w.bbox.y0;
+    let line: (typeof lines)[number] | null = null;
+    for (const l of lines) {
+      const overlap = Math.min(w.bbox.y1, l.cy + half) - Math.max(w.bbox.y0, l.cy - half);
+      if (overlap >= 0.3 * h) { line = l; break; }
+    }
+    if (line == null) {
+      line = { cy, sumCy: cy, count: 1, words: [w] };
+      lines.push(line);
+    } else {
+      line.words.push(w);
+      line.sumCy += cy;
+      line.count += 1;
+      line.cy = line.sumCy / line.count;
+    }
+  }
+  lines.sort((a, b) => a.cy - b.cy);
+  return lines
+    .map((l) =>
+      l.words
+        .slice()
+        .sort((a, b) => a.bbox.x0 - b.bbox.x0)
+        .map((w) => w.text)
+        .join(" "),
+    )
+    .join("\n");
 }
 
 type PsmMode = NonNullable<Parameters<TesseractWorker["setParameters"]>[0]["tessedit_pageseg_mode"]>;
@@ -389,10 +535,17 @@ type PsmMode = NonNullable<Parameters<TesseractWorker["setParameters"]>[0]["tess
 // artículos) — si el intento 1 ya da total leído con artículos, se
 // detiene ahí como hoy (la mayoría de los tickets se lee en el intento
 // 1) y la vía rápida no cambia. Si no hay total
-// original PSM 3, preparada PSM 6 y PSM 11, preparada girada 90° en
-// ambos sentidos en PSM 6 y, al final, recortes de las bandas centrales
-// de los lados girados 90° en PSM 11 (el sello vertical de un ticket no
-// se segmenta en la página completa: solo aislado se lee «$108.5»).
+// original PSM 3, preparada PSM 6, PSM 11 y PSM 4, recorte central de
+// la tabla ampliado 2x en PSM 6, preparada girada 90° en ambos sentidos
+// en PSM 6 y, al final, recortes de las bandas centrales de los lados
+// girados 90° en PSM 11 (el sello vertical de un ticket no se segmenta
+// en la página completa: solo aislado se lee «$108.5»). Los recortes
+// salen de la foto preparada, no de la original. El texto de cada
+// intento se reconstruye con las coordenadas de las palabras
+// (regroupWordsByLine). Además del paro temprano (total leído +
+// artículos), el tope M04 detiene el ciclo cuando ya hay total leído y
+// dos intentos seguidos no añaden artículos, solo después de que un
+// recorte de banda haya corrido.
 // Al final, si el texto ganador trae total pero no fecha y otro intento
 // sí trae fecha, se juntan ambos textos para que el formulario prellene
 // importe y fecha. Si un intento falla, se sigue con el siguiente; solo
@@ -422,14 +575,28 @@ export async function recognizeWithRetries(
     const prepared = await prepare();
     return rotateReceiptImage(prepared, direction);
   };
+  // M04: los recortes salen de la foto PREPARADA (gris, contraste,
+  // ampliada), no de la original: el sello tenue es el que más
+  // necesitaría el preprocesado y era el que no lo recibía.
   const cropRotated = async (rect: CropRect, direction: "cw" | "ccw"): Promise<string> => {
-    const cropped = await cropReceiptImage(imageSrc, rect);
+    const prepared = await prepare();
+    const cropped = await cropReceiptImage(prepared, rect);
     return rotateReceiptImage(cropped, direction);
+  };
+  // M04: recorte de la zona central del ticket (la tabla) ampliado 2x:
+  // se recorta de la preparada y se vuelve a preparar, que es lo que lo
+  // amplía hasta 2x y le estira el contraste.
+  const cropTable = async (): Promise<string> => {
+    const prepared = await prepare();
+    const cropped = await cropReceiptImage(prepared, CROP_TABLE_CENTER);
+    return preprocessReceiptImage(cropped);
   };
   const attempts: { label: string; psm: PsmMode; src: () => Promise<string> }[] = [
     { label: "original PSM 3", psm: psmEnum.AUTO, src: async () => imageSrc },
     { label: "preparada PSM 6", psm: psmEnum.SINGLE_BLOCK, src: prepare },
     { label: "preparada PSM 11", psm: psmEnum.SPARSE_TEXT, src: prepare },
+    { label: "preparada PSM 4", psm: psmEnum.SINGLE_COLUMN, src: prepare },
+    { label: "tabla central 2x PSM 6", psm: psmEnum.SINGLE_BLOCK, src: cropTable },
     { label: "preparada girada 90° horario PSM 6", psm: psmEnum.SINGLE_BLOCK, src: () => rotatePrepared("cw") },
     { label: "preparada girada 90° antihorario PSM 6", psm: psmEnum.SINGLE_BLOCK, src: () => rotatePrepared("ccw") },
     { label: "banda izquierda-central girada 90° antihorario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_LEFT_MIDDLE, "ccw") },
@@ -437,6 +604,17 @@ export async function recognizeWithRetries(
     { label: "banda izquierda-central girada 90° horario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_LEFT_MIDDLE, "cw") },
     { label: "banda derecha-central girada 90° horario PSM 11", psm: psmEnum.SPARSE_TEXT, src: () => cropRotated(CROP_RIGHT_MIDDLE, "cw") },
   ];
+  // M04, tope del ciclo (opción E): índice del primer intento de banda.
+  // El tope solo actúa después de que al menos un recorte de banda haya
+  // corrido: el total vertical solo sale de ahí y cortarlo antes lo
+  // perdería. (En el orden anterior a M04 el primer recorte era el
+  // intento 6; con los dos intentos nuevos de C antes de los giros, el
+  // primer recorte es el intento 8. La regla es la misma: un recorte
+  // antes del tope.)
+  const bandStartIndex = attempts.findIndex((a) => a.label.startsWith("banda"));
+  // Artículos que añadió cada intento ya corrido (0 si falló): el tope
+  // mira los dos últimos.
+  const attemptItems: number[] = [];
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i]!;
     if (i > 0) {
@@ -449,6 +627,26 @@ export async function recognizeWithRetries(
       // artículos aunque el total se lea por respaldo; PSM 6 lee las
       // líneas juntas y trae los artículos).
       if (best != null && best.parsed.total != null && !best.parsed.totalFromItems && best.parsed.items.length > 0) break;
+      // M04, tope del ciclo (opción E): si el mejor análisis ya trae
+      // total LEÍDO y los dos últimos intentos no añadieron artículos,
+      // parar: los recortes que quedan ya no aportan nada (BON PANE: los
+      // intentos 7–9 daban análisis 0) y cada uno cuesta segundos. Solo
+      // después de que un recorte de banda haya corrido (ver
+      // bandStartIndex): antes de ahí el total vertical aún no ha tenido
+      // su oportunidad. Un total derivado no activa el tope.
+      if (
+        bandStartIndex >= 0 &&
+        i > bandStartIndex &&
+        best != null &&
+        best.parsed.total != null &&
+        !best.parsed.totalFromItems &&
+        attemptItems.length >= 2 &&
+        attemptItems[attemptItems.length - 1] === 0 &&
+        attemptItems[attemptItems.length - 2] === 0
+      ) {
+        attemptLog.push(`tope del ciclo: total leído y dos intentos seguidos sin artículos; se detiene en el intento ${i}`);
+        break;
+      }
       emit({ status: "retry-read", progress: 0 });
     }
     let src: string;
@@ -456,20 +654,32 @@ export async function recognizeWithRetries(
       src = await attempt.src();
     } catch (err) {
       attemptLog.push(`${attempt.label}: no se pudo preparar la imagen (${serializeErr(err)})`);
+      attemptItems.push(0);
       continue;
     }
     try {
       await worker.setParameters({ tessedit_pageseg_mode: attempt.psm });
-      const { data } = await worker.recognize(src);
-      const text = data.text || "";
+      // M04: se piden las coordenadas (output.blocks) para reagrupar
+      // las palabras por línea; sin eso data.blocks es null.
+      const { data } = await worker.recognize(src, {}, { text: true, blocks: true });
+      // M04: el texto se reconstruye con las coordenadas de las palabras
+      // (regroupWordsByLine), no con el texto tal como lo devuelve
+      // Tesseract: en la tabla térmica las líneas del motor separan o
+      // mezclan nombre e importe del mismo artículo. Si no hay palabras
+      // (o el reagrupado sale vacío), se usa data.text como antes.
+      const pageWords = wordsFromPage(data);
+      const regrouped = pageWords.length > 0 ? regroupWordsByLine(pageWords) : "";
+      const text = regrouped.trim() !== "" ? regrouped : data.text || "";
       const c = consider(text, i);
       candidates.push(c);
+      attemptItems.push(c.parsed.items.length);
       if (!best || c.analysis > best.analysis || (c.analysis === best.analysis && c.ocrScore > best.ocrScore)) best = c;
       attemptLog.push(
         `${attempt.label}: ${text.trim().length} caracteres, puntaje ${c.ocrScore}, análisis ${c.analysis} (total ${c.parsed.total ?? "null"}, fecha ${c.parsed.date ?? "null"}, artículos ${c.parsed.items.length})`,
       );
     } catch (err) {
       attemptLog.push(`${attempt.label}: falló (${serializeErr(err)})`);
+      attemptItems.push(0);
     }
   }
   if (best == null || !best.text.trim()) {
