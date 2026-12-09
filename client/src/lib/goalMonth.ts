@@ -128,16 +128,14 @@ export function planMonthShortfall(
   );
 }
 
-/** Total aportado al fondo desde que existe el plan, sin el saldo
- *  inicial: lo que se lleva ahorrado por aportes. */
+/** Total aportado al fondo desde que existe el plan, INCLUIDO el saldo
+ *  inicial (M02, 2026-12-09): lo que se lleva ahorrado por aportes. */
 export function planCumulativeContributed(
   plan: GoalPlanLike,
   movs: FundMovementLike[],
 ): number {
   if (plan.fundId == null) return 0;
-  return netOf(
-    movs.filter((f) => f.fundId === plan.fundId && !isInitialBalance(f)),
-  );
+  return netOf(movs.filter((f) => f.fundId === plan.fundId));
 }
 
 // ---- Devolución al eliminar una meta (2026-12-07) ----

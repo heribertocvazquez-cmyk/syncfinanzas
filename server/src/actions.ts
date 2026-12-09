@@ -1881,13 +1881,12 @@ async function checkGoalPlanAlerts(ctx: Ctx, householdId: number, preloaded?: { 
       }
       if (plan.status === "cumplido") continue;
       // Aportes netos del fondo por mes (aportes menos retiros). El «Saldo
-      // inicial de la meta» no es un aporte del mes (ver contributedThisMonth
-      // en getOverview): tampoco cuenta aquí, para que el aviso de
-      // aportación del mes no se calle solo porque la meta nació con ahorro.
+      // inicial de la meta» SÍ cuenta como aporte del mes (M02,
+      // 2026-12-09; ver contributedThisMonth en getOverview): es dinero
+      // que salió de la cuenta el día que se creó el plan.
       const byMonth = new Map<string, number>();
       for (const fm of fundMovs) {
         if (fm.fundId !== plan.fundId) continue;
-        if (fm.note === "Saldo inicial de la meta") continue;
         const ym = fm.date.slice(0, 7);
         byMonth.set(ym, (byMonth.get(ym) ?? 0) + (fm.type === "contribution" ? fm.amount : -fm.amount));
       }
@@ -3910,10 +3909,11 @@ export const Actions = {
       const totalIncome = activeMovs.filter(m=>m.type==="income").reduce((s,m)=>s+m.amount,0) + openingBalance;
       const totalExpense = activeMovs.filter(m=>m.type==="expense"||m.type==="debt_payment").reduce((s,m)=>s+m.amount,0);
       // Apartado del mes visible: aportes netos a metas/fondos con fecha
-      // del mes que muestra el tablero, sin el «Saldo inicial de la meta»
-      // (misma regla que contributedThisMonth). Es lo que se descuenta del
-      // saldo del mes en Inicio y en Personal («Te queda del mes»).
-      const monthSetAside = Math.round(fundMovsR.filter(f=>f.date.startsWith(currentMonth) && f.note!=="Saldo inicial de la meta").reduce((s,f)=> s + (f.type==="contribution"? f.amount : -f.amount),0)*100)/100;
+      // del mes que muestra el tablero, INCLUIDO el «Saldo inicial de la
+      // meta» (M02, 2026-12-09; misma regla que contributedThisMonth).
+      // Es lo que se descuenta del saldo del mes en Inicio y en Personal
+      // («Te queda del mes»).
+      const monthSetAside = Math.round(fundMovsR.filter(f=>f.date.startsWith(currentMonth)).reduce((s,f)=> s + (f.type==="contribution"? f.amount : -f.amount),0)*100)/100;
       // Conciliación Disponible vs Neto del mes. El Total ya no suma el
       // saldo inicial aparte: desde 2026-12-01 el saldo inicial cuenta
       // como ingreso del mes en que se creó cada cuenta, así que ya vive
@@ -4099,12 +4099,11 @@ export const Actions = {
         const goal = goalsR.find(g => g.id === plan.goalId);
         const fms = fundMovsR.filter(f => f.fundId === plan.fundId);
         const fundBalance = Math.round(fms.reduce((s, f) => s + (f.type === "contribution" ? f.amount : -f.amount), 0) * 100) / 100;
-        // El «Saldo inicial de la meta» es dinero que ya estaba ahorrado
-        // antes de existir el fondo, no un apartado de este mes: si se
-        // contara aquí, una meta creada hoy con ya ahorrado parecería al
-        // corriente sin haber aportado nada este mes. Sigue contando en
-        // fundBalance (y por tanto en savedAmount y en la conciliación).
-        const contributedThisMonth = Math.round(fms.filter(f => f.date.startsWith(curYm) && f.note !== "Saldo inicial de la meta").reduce((s, f) => s + (f.type === "contribution" ? f.amount : -f.amount), 0) * 100) / 100;
+        // El «Saldo inicial de la meta» SÍ cuenta como apartado del mes
+        // (M02, 2026-12-09): es dinero que salió de la cuenta el día
+        // que se creó el plan, y la fecha ya limita el mes. Antes se
+        // excluía y el mes decía $0 aunque el dinero sí existía.
+        const contributedThisMonth = Math.round(fms.filter(f => f.date.startsWith(curYm)).reduce((s, f) => s + (f.type === "contribution" ? f.amount : -f.amount), 0) * 100) / 100;
         const monthsElapsed = Math.max(0, monthDiff(plan.startMonth, curYm));
         const dueThisMonth = curDay >= plan.dueDay ? 1 : 0;
         const expectedByNow = Math.round(plan.monthlyAmount * (monthsElapsed + dueThisMonth) * 100) / 100;
