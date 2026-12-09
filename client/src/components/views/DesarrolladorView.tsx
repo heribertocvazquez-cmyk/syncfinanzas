@@ -8,22 +8,28 @@
 import { CollapsibleCard } from "../CollapsibleCard";
 import { FeedbackReviewList } from "../FeedbackReview";
 import { fmtDate } from "../../lib/format";
+import { SWITCHABLE_MODULES } from "../../lib/moduleSwitch";
 import { usageActionLabel, usageModuleLabel } from "../../lib/usageLog";
 export default function DesarrolladorView({ ctx }: { ctx: any }) {
   const {
   appUsersQuery,
   data,
   devFeedbackOpen,
+  devModulesOpen,
   devUsageOpen,
   devUsersOpen,
+  disabledModules,
   fbQuery,
   fbSaveError,
   markOpinionNotifRead,
+  moduleSwitchError,
   setDevFeedbackOpen,
+  setDevModulesOpen,
   setDevUsageOpen,
   setDevUsersOpen,
   setFbSaveError,
   setFbStatus,
+  setModuleDisabled,
   setUsageDetailUser,
   usageDetailUser,
   usageQuery,
@@ -35,6 +41,37 @@ export default function DesarrolladorView({ ctx }: { ctx: any }) {
               <p className="text-[13px] text-[var(--dim)]">Herramientas del dueño de la app: opiniones de los testers y registro de usuarios.</p>
             </div>
             <div className="divide-y divide-[var(--border)]">
+            {/* Paso 3 de los dos seguros: el interruptor para apagar módulos.
+                Solo lo ve el dueño de la app. Al apagar un módulo se esconde
+                para todos los hogares y el servidor rechaza sus acciones;
+                los datos no se borran y al volver a encenderlo todo sigue
+                como estaba. Si falta correr supabase/add-disabled-modules.sql,
+                el error del servidor lo dice. */}
+            <CollapsibleCard flat
+              open={devModulesOpen ?? false}
+              onToggle={()=>setDevModulesOpen?.((v: any)=>!v)}
+              toggleLabel="los módulos de la app"
+              title={<span><span className="font-display font-bold text-lg">Módulos de la app</span><span className="block text-xs text-[var(--dim)] mt-0.5">{(disabledModules ?? []).length === 0 ? "Todos encendidos" : `${(disabledModules ?? []).length} apagado${(disabledModules ?? []).length===1?"":"s"}`}</span></span>}
+            >
+                <p className="text-xs text-[var(--dim)] mt-2">Solo lo ve el dueño de la app. Al apagar un módulo se esconde para todos los hogares y nadie puede usarlo. Los datos no se borran: al volver a encenderlo todo sigue como estaba.</p>
+                {moduleSwitchError && <p className="text-sm text-[var(--red)] mt-2">{moduleSwitchError}</p>}
+                <div className="divide-y divide-[var(--border)] mt-2">
+                  {SWITCHABLE_MODULES.map((m) => {
+                    const off = (disabledModules ?? []).includes(m.id);
+                    return (
+                      <div key={m.id} className="py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold text-sm">{m.label}</p>
+                          <button type="button" role="switch" aria-checked={!off} aria-label={`${off ? "Encender" : "Apagar"} el módulo ${m.label}`} disabled={setModuleDisabled?.isPending} onClick={()=>setModuleDisabled?.mutate({ module: m.id, disabled: !off })} className={`shrink-0 w-11 h-6 rounded-full p-0.5 flex ${!off ? "bg-[var(--accent)] justify-end" : "bg-[var(--surface2)] justify-start"}`}><span className="block w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)]" /></button>
+                        </div>
+                        <p className="text-[13px] text-[var(--dim)]">{m.what}</p>
+                        <p className={`text-[13px] mt-1 ${off ? "font-semibold" : "text-[var(--dim)]"}`}>{off ? "Apagado: " : "Al apagarlo: "}{m.cascade}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-[var(--dim)] mt-3">Inicio, Seguridad y Desarrollador no se pueden apagar: Inicio es la pantalla principal, Seguridad guarda el borrado de cuenta y el respaldo, y aquí vive este interruptor.</p>
+            </CollapsibleCard>
             <CollapsibleCard flat
               open={devFeedbackOpen}
               onToggle={()=>setDevFeedbackOpen((v: any)=>!v)}

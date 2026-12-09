@@ -24,6 +24,7 @@ export default function GuiaView({ ctx }: { ctx: any }) {
   handleInstallClick,
   hh,
   inv,
+  isModuleOff,
   openGuideSegments,
   setFeedbackOpen,
   setGuidePdf,
@@ -77,9 +78,9 @@ export default function GuiaView({ ctx }: { ctx: any }) {
               <div className="flex gap-2 mt-3"><button type="button" aria-label="Confirmar la carga de la demo" className={btnPrimary} disabled={demo.isPending} onClick={()=>demo.mutate(undefined,{onSuccess:()=>{inv();setShowDemoPreview(false);}})}>{demo.isPending?"Cargando…":"Cargar demo"}</button><button type="button" aria-label="Cancelar la carga de la demo" className={btnGhost} onClick={()=>setShowDemoPreview(false)}>Cancelar</button></div>
             </div>}
             <div className="divide-y divide-[var(--border)]">
-              <div className="py-2.5"><p className="font-display font-bold text-lg">Gastos del día con comprobante</p><p className="text-sm text-[var(--dim)] mt-1">Suba la foto al empezar el gasto: la app lee el total en su dispositivo y llena el gasto.</p><button type="button" aria-label="Ir a Personal para probar la lectura del comprobante" className={btnGhost+" mt-2"} onClick={()=>{setPersStep(1); goTab("personal");}}>Probar en Personal</button></div>
+              <div className="py-2.5"><p className="font-display font-bold text-lg">Gastos del día con comprobante</p><p className="text-sm text-[var(--dim)] mt-1">Suba la foto al empezar el gasto: la app lee el total en su dispositivo y llena el gasto.</p>{!isModuleOff("personal") && !isModuleOff("movimientos") && <button type="button" aria-label="Ir a Personal para probar la lectura del comprobante" className={btnGhost+" mt-2"} onClick={()=>{setPersStep(1); goTab("personal");}}>Probar en Personal</button>}</div>
               <div className="py-2.5"><p className="font-display font-bold text-lg">Gráficas ingresos vs gastos</p><p className="text-sm text-[var(--dim)] mt-1">Por mes y por categoría.</p><button type="button" aria-label="Ir a Inicio para ver las gráficas" className={btnGhost+" mt-2"} onClick={()=>goTab("inicio")}>Ver gráficas</button></div>
-              <div className="py-2.5"><p className="font-display font-bold text-lg">Tandas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su tanda e invite por correo.</p><button type="button" aria-label="Ir a Tandas desde la guía" className={btnGhost+" mt-2"} onClick={()=>goTab("tandas")}>Ir a Tandas</button></div>
+              <div className="py-2.5"><p className="font-display font-bold text-lg">Tandas</p><p className="text-sm text-[var(--dim)] mt-1">Cree su tanda e invite por correo.</p>{!isModuleOff("tandas") && <button type="button" aria-label="Ir a Tandas desde la guía" className={btnGhost+" mt-2"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>}</div>
             </div>
             <CollapsibleCard
               flat
@@ -89,7 +90,7 @@ export default function GuiaView({ ctx }: { ctx: any }) {
               </>}
             >
               <div className="divide-y divide-[var(--border)] mt-3">
-                {MODULE_GROUPS.map((g: any)=>{ const segOpen=openGuideSegments[g.title] ?? false; return (
+                {MODULE_GROUPS.map((g: any)=>{ const segOpen=openGuideSegments[g.title] ?? false; const visibleTabs=g.tabs.filter((tid: any)=>!isModuleOff(tid)); if(visibleTabs.length===0) return null; return (
                   <div key={g.title} className="py-2">
                     <div className="flex items-start justify-between gap-2">
                       <button type="button" aria-expanded={segOpen} aria-label={`Ver los módulos del segmento ${g.title}`} className="min-w-0 flex-1 text-left [touch-action:manipulation]" onClick={()=>setOpenGuideSegments((o: any)=>({...o,[g.title]:!segOpen}))}>
@@ -97,13 +98,13 @@ export default function GuiaView({ ctx }: { ctx: any }) {
                           <span className="text-[11px] font-bold tracking-wide text-[var(--dim)]">{g.title.toUpperCase()}</span>
                           <span aria-hidden="true" className={`text-lg leading-none transition-transform shrink-0 ${segOpen ? "rotate-90 text-[var(--accent)]" : "text-[var(--dim)]"}`}>›</span>
                         </span>
-                        <span className="block text-[13px] text-[var(--dim)] mt-0.5">{g.tabs.length} {g.tabs.length===1?"módulo":"módulos"}</span>
+                        <span className="block text-[13px] text-[var(--dim)] mt-0.5">{visibleTabs.length} {visibleTabs.length===1?"módulo":"módulos"}</span>
                       </button>
                       <button type="button" aria-label={`Leer la guía en PDF del segmento ${g.title}`} className={btnGhost+" shrink-0 self-end"} onClick={()=>setGuidePdf({title:g.title,src:GUIDE_PDF_BY_GROUP[g.title as Tab]||""})}>Guía en PDF</button>
                     </div>
                     {segOpen && (
                     <div className="divide-y divide-[var(--border)]">
-                      {g.tabs.map((tid: any)=>{ const t=TABS.find((x: any)=>x.id===tid)!; const desc: Partial<Record<Tab,string>> = { inicio:"Disponible, gráficas y movimientos.", personal:"Su sueldo y sus gastos del día.", movimientos:"Registro con filtros y comprobantes.", analisis:"Análisis financiero con IVA por mes y categoría.", cuentas:"Cuentas con saldo automático y arqueo de cuentas.", presupuestos:"Límites mensuales por categoría.", fondos:"Apartados en sus cuentas.", aportaciones:"Reparto del gasto compartido.", metas:"Ahorro con fecha.", acuerdos:"Votos de gastos mayores.", patrimonio:"Activos, pasivos y neto.", tandas:"Reunión, pase de lista y saldos.", categorias:"Categorías y subcategorías.", recurrentes:"Gastos que se repiten cada semana, quincena o mes.", perfiles:"Personas del hogar.", hogar:"Nombre, modo y reglas.", seguridad:"Seguridad de su información y bloqueo con PIN.", guia:"Instalación y guías.", legales:"Aviso de privacidad, términos, reembolsos y versión de prueba." }; return <div key={tid} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{t.label}</p><p className="text-[13px] text-[var(--dim)]">{desc[tid as Tab]||""}</p></div><button type="button" aria-label={`Abrir el módulo ${t.label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goTab(tid)}>Abrir</button></div>; })}
+                      {visibleTabs.map((tid: any)=>{ const t=TABS.find((x: any)=>x.id===tid)!; const desc: Partial<Record<Tab,string>> = { inicio:"Disponible, gráficas y movimientos.", personal:"Su sueldo y sus gastos del día.", movimientos:"Registro con filtros y comprobantes.", analisis:"Análisis financiero con IVA por mes y categoría.", cuentas:"Cuentas con saldo automático y arqueo de cuentas.", presupuestos:"Límites mensuales por categoría.", fondos:"Apartados en sus cuentas.", aportaciones:"Reparto del gasto compartido.", metas:"Ahorro con fecha.", acuerdos:"Votos de gastos mayores.", patrimonio:"Activos, pasivos y neto.", tandas:"Reunión, pase de lista y saldos.", categorias:"Categorías y subcategorías.", recurrentes:"Gastos que se repiten cada semana, quincena o mes.", perfiles:"Personas del hogar.", hogar:"Nombre, modo y reglas.", seguridad:"Seguridad de su información y bloqueo con PIN.", guia:"Instalación y guías.", legales:"Aviso de privacidad, términos, reembolsos y versión de prueba." }; return <div key={tid} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{t.label}</p><p className="text-[13px] text-[var(--dim)]">{desc[tid as Tab]||""}</p></div><button type="button" aria-label={`Abrir el módulo ${t.label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goTab(tid)}>Abrir</button></div>; })}
                     </div>
                     )}
                   </div>
@@ -115,7 +116,9 @@ export default function GuiaView({ ctx }: { ctx: any }) {
                     fila («Análisis financiero»); lo contable vive en la
                     sección nueva «IMPUESTOS», con el mismo filtro del
                     cajón (DIOT y Biblioteca solo con premium). */}
-                <div>
+                {/* Paso 3: Finanzas e Impuestos son vistas de Análisis; con
+                    Análisis apagado no se muestran. */}
+                {!isModuleOff("analisis") && (<div>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">FINANZAS</p>
                   </div>
@@ -126,8 +129,8 @@ export default function GuiaView({ ctx }: { ctx: any }) {
                       <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
                     ))}
                   </div>
-                </div>
-                <div>
+                </div>)}
+                {!isModuleOff("analisis") && (<div>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <p className="text-[11px] font-bold tracking-wide text-[var(--dim)]">IMPUESTOS</p>
                   </div>
@@ -143,7 +146,7 @@ export default function GuiaView({ ctx }: { ctx: any }) {
                       <div key={row} className="py-2.5 flex items-start justify-between gap-2"><div><p className="font-semibold text-sm">{label}</p><p className="text-[13px] text-[var(--dim)]">{desc}</p></div><button type="button" aria-label={`Abrir ${label} desde la guía`} className={btnGhost+" shrink-0"} onClick={()=>goFinanzas(row)}>Abrir</button></div>
                     ))}
                   </div>
-                </div>
+                </div>)}
               </div>
             </CollapsibleCard>
           </section>

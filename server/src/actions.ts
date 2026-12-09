@@ -1,4 +1,5 @@
 import { defineAction, rateLimitDb, z, type ActionsModule, type Ctx } from "./space-shim.js";
+import { MODULE_LABELS, SWITCHABLE_MODULE_IDS, isModuleDisabled, readDisabledModules, setModuleDisabled, type ModuleId } from "./moduleSwitch.js";
 import {
   mpCreateOrder,
   mpExternalReference,
@@ -1474,6 +1475,9 @@ async function checkPeriodicAlerts(ctx: Ctx, householdId: number): Promise<{ cre
   let created = 0;
   try {
     const db = ctx.db;
+    // Paso 3 de los dos seguros: con Cuentas apagado no se crean avisos
+    // de corte de tarjeta.
+    if (await isModuleDisabled(db, "cuentas")) return { created: 0 };
     const now = new Date();
     const curMonth = ymOf(now);
     const day = now.getDate();
@@ -1798,6 +1802,9 @@ async function unreadAlertExists(ctx: Ctx, householdId: number, type: string, bo
 async function checkGoalPlanAlerts(ctx: Ctx, householdId: number, preloaded?: { plans: (typeof schema.goalPlans.$inferSelect)[]; goals: (typeof schema.goals.$inferSelect)[]; fundMovs: (typeof schema.fundMovements.$inferSelect)[] }): Promise<(typeof schema.goalPlans.$inferSelect)[] | undefined> {
   try {
     const db = ctx.db;
+    // Paso 3 de los dos seguros: con Metas apagado no se crean avisos de
+    // planes de ahorro (getOverview llama aquí en cada carga).
+    if (await isModuleDisabled(db, "metas")) return preloaded?.plans;
     const plans = preloaded?.plans ?? await db.select().from(schema.goalPlans).where(eq(schema.goalPlans.householdId, householdId));
     if (plans.length === 0) return plans;
     const goals = preloaded?.goals ?? await db.select().from(schema.goals).where(eq(schema.goals.householdId, householdId));
@@ -3364,9 +3371,18 @@ export const Actions = {
       }),
       activity: z.array(z.object({ id: z.number(), action: z.string(), detail: z.string(), createdAt: z.string() })),
       exchangeRates: z.array(z.object({ base: z.string(), target: z.string(), rate: z.number(), date: z.string() })),
+      // Paso 3 de los dos seguros: módulos apagados por el dueño (lista
+      // global; sin la tabla app_settings, lista vacía).
+      disabledModules: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const db = ctx.db;
+      // Paso 3 de los dos seguros: módulos apagados por el dueño (lista
+      // global; sin la tabla app_settings, lista vacía). Se lee aquí, al
+      // principio, para que también la reciba quien aún no tiene hogar
+      // (el invitado solo de tanda): sin hogar, la lista no es vacía por
+      // defecto, es la global de verdad.
+      const disabledModules = await readDisabledModules(db);
       // Mes que muestra el tablero: por defecto el mes en curso; el cliente
       // puede pedir otro mes con el selector de mes y año. Todas las cifras
       // del mes (dona, gráfica, movimientos del mes, presupuestos, reparto)
@@ -3400,7 +3416,7 @@ export const Actions = {
       if (!hh) {
         return {
           household: null, households: [], profiles: [], myProfileId: null, invitations: [], accounts: [], categories: [], movements: [], totalMovements: 0, monthsWithMovements: [], defaultCashAccountId: null, categoryMonthlyTotals: [], frequentMovements: [], budgets: [], funds: [], fundMovements: [], accountSummaries: [], goals: [], goalPlans: [], spendingAdjustments: [], agreements: [], patrimony: [],
-          personal: { salary: 0, monthSpent: 0, remaining: 0, todaySpent: 0, todayCount: 0, byCategory: [], todayMovements: [] }, tandas: [], activity: [], exchangeRates: [], summary: { totalBalance: 0, totalInFunds: 0, availableFree: 0, openingBalance: 0, priorMonthsNet: 0, fundsFromAccounts: 0, fundsReserved: 0, monthIncome: 0, monthExpense: 0, monthNet: 0, monthSetAside: 0, totalIncome: 0, totalExpense: 0, monthInitialIncome: 0, priorInitialIncome: 0, sharedExpenseMonth: 0, unassignedNet: 0, totalAssets: 0, totalLiabilities: 0, netWorth: 0, salaryIncome: 0, salarySpent: 0, salaryRemaining: 0, hasSalaryIncome: 0, currentMonth, contributions: [], contributionsNote: "Crea tu hogar para empezar.", monthlySeries: [] },
+          personal: { salary: 0, monthSpent: 0, remaining: 0, todaySpent: 0, todayCount: 0, byCategory: [], todayMovements: [] }, tandas: [], activity: [], exchangeRates: [], disabledModules, summary: { totalBalance: 0, totalInFunds: 0, availableFree: 0, openingBalance: 0, priorMonthsNet: 0, fundsFromAccounts: 0, fundsReserved: 0, monthIncome: 0, monthExpense: 0, monthNet: 0, monthSetAside: 0, totalIncome: 0, totalExpense: 0, monthInitialIncome: 0, priorInitialIncome: 0, sharedExpenseMonth: 0, unassignedNet: 0, totalAssets: 0, totalLiabilities: 0, netWorth: 0, salaryIncome: 0, salarySpent: 0, salaryRemaining: 0, hasSalaryIncome: 0, currentMonth, contributions: [], contributionsNote: "Crea tu hogar para empezar.", monthlySeries: [] },
         };
       }
       const hid = hh.id;
@@ -4010,6 +4026,7 @@ export const Actions = {
         // (ExchangeRateInfo: base, target, rate, date); listStoredRates
         // devuelve rateDate/fetchedAt y hay que mapear la fecha.
         exchangeRates: storedRates.map((r) => ({ base: r.base, target: r.target, rate: r.rate, date: r.rateDate ?? (r.fetchedAt ? r.fetchedAt.slice(0, 10) : "") })),
+        disabledModules,
         households,
         profiles: memberProfilesR.map(p=>({ id: p.id, name: p.name, lastName: p.lastName ?? null, role: p.role, email: p.email ?? null, kind: p.kind, dependentType: p.dependentType ?? null, monthlyIncome: p.monthlyIncome, fixedCommitments: p.fixedCommitments, capacity: Math.max(0, p.monthlyIncome - p.fixedCommitments) })),
         myProfileId,
@@ -9518,6 +9535,30 @@ export const Actions = {
     response: z.object({ created: z.number() }),
     async handler(ctx, args) {
       return checkIvaReminderInternal(ctx, args.householdId);
+    },
+  }),
+
+  // ---- Interruptor de módulos (seguro 1, paso 3) ----
+  // Solo el dueño de la app puede apagar o encender un módulo, y el cambio
+  // vale para todos los hogares. Inicio, Seguridad y Desarrollador no se
+  // pueden apagar. La lista vive en app_settings (clave
+  // disabled_modules); si la tabla aún no existe, el error dice que falta
+  // correr supabase/add-disabled-modules.sql. El despachador rechaza con
+  // 400 las acciones del módulo apagado; getOverview devuelve la lista
+  // para que el cliente esconda el módulo y sus accesos.
+  setModuleDisabled: defineAction({
+    description: "Turns a module off or back on for every household (owner only). The global list lives in app_settings under the key disabled_modules. Inicio, Seguridad and Desarrollador cannot be turned off.",
+    request: z.object({ householdId: z.number().int().positive(), module: z.string(), disabled: z.boolean() }),
+    response: z.object({ ok: z.literal(true), disabledModules: z.array(z.string()) }),
+    async handler(ctx, args) {
+      if (!isAppOwner(ctx)) throw new Error("Solo el dueño de la app puede apagar o encender módulos.");
+      const module = args.module as ModuleId;
+      if (!(SWITCHABLE_MODULE_IDS as readonly string[]).includes(module)) {
+        throw new Error(`El módulo ${MODULE_LABELS[module] ?? args.module} no se puede apagar.`);
+      }
+      const disabledModules = await setModuleDisabled(ctx.db, module, args.disabled);
+      ctx.invalidateQueries();
+      return { ok: true as const, disabledModules };
     },
   }),
 } satisfies ActionsModule;

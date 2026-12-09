@@ -36,6 +36,7 @@ export default function PersonalView({ ctx }: { ctx: any }) {
   getCatName,
   goTab,
   hhCur,
+  isModuleOff,
   micIcon,
   monthSetAside,
   monthShortfall,
@@ -104,7 +105,7 @@ export default function PersonalView({ ctx }: { ctx: any }) {
               <p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Restante de su sueldo · {fmtMonth(s.currentMonth).toUpperCase()}</p>
               <p className="font-display text-4xl font-extrabold leading-tight mt-1 whitespace-nowrap">{money2(data.personal.remaining)}</p>
               <p className="text-sm text-[var(--dim)] mt-1">Sueldo {money2(data.personal.salary)} − gastado {money2(data.personal.monthSpent)}.</p>
-              {activeGoalPlans.length>0 && <p className="text-sm mt-2">Te queda del mes: <b className="whitespace-nowrap">{money(Math.round((data.personal.remaining - monthSetAside)*100)/100)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</p>}
+              {activeGoalPlans.length>0 && !isModuleOff("metas") && <p className="text-sm mt-2">Te queda del mes: <b className="whitespace-nowrap">{money(Math.round((data.personal.remaining - monthSetAside)*100)/100)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</p>}
               <div className="grid grid-cols-3 mt-3 text-center divide-x divide-[var(--border)]">
                 <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Sueldo mensual</p><p className="font-display font-bold whitespace-nowrap text-[var(--green)]">{money(data.personal.salary)}</p></div>
                 <div className="py-2"><p className="text-[11px] font-semibold tracking-wide uppercase text-[var(--dim)]">Total gastado</p><p className="font-display font-bold whitespace-nowrap text-[var(--red)]">{money(data.personal.monthSpent)}</p></div>
@@ -119,7 +120,9 @@ export default function PersonalView({ ctx }: { ctx: any }) {
                   <button className={btnPrimary+" w-full"} disabled={saveSalary.isPending || !salaryInput}>Guardar sueldo</button>
                   {data.personal.salary===0 && <Help>Registre su sueldo para ver su saldo restante.</Help>}
                 </form>
-                <form id="pers-exp-form" className="space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(persStep<3){ if(persStep===1 && !persAmt) return; setPersStep(persStep+1); scrollFormTop("pers-exp-form"); } else { const notice=requiredAccountNotice("expense",persAccount); if(notice){ setPersAccountError(notice); return; } savePersExp.mutate(); }}}>
+                {/* Paso 3: el gasto del día es un movimiento; con Movimientos
+                    apagado no se muestra el formulario (el sueldo sigue). */}
+                {!isModuleOff("movimientos") && (<form id="pers-exp-form" className="space-y-2 scroll-mt-28" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(persStep<3){ if(persStep===1 && !persAmt) return; setPersStep(persStep+1); scrollFormTop("pers-exp-form"); } else { const notice=requiredAccountNotice("expense",persAccount); if(notice){ setPersAccountError(notice); return; } savePersExp.mutate(); }}}>
                   <h2 className="font-display font-bold text-lg">Gasto del día</h2>
                   <p className="text-xs text-[var(--dim)]">Paso {persStep} de 3</p>
                   <div className="h-1.5 bg-[var(--surface2)] rounded-full overflow-hidden" aria-hidden="true"><div className="h-full bg-[var(--gold)] rounded-full" style={{width:`${persStep*33.33}%`}} /></div>
@@ -142,14 +145,14 @@ export default function PersonalView({ ctx }: { ctx: any }) {
                   <button type="button" className={btnPrimary+" w-full"} disabled={!persAmt} onClick={()=>{setPersStep(2); scrollFormTop("pers-exp-form");}}>Siguiente</button>
                   </>}
                   {persStep===2 && <>
-                  <div><Label htmlFor="pers-cat">Tipo de gasto</Label><select id="pers-cat" aria-label="Tipo de gasto del día" className={inputCls} value={persCat} onChange={e=>{setPersCat(e.target.value);setAppliedRulePers(null);}}><option value="">Sin categoría</option>{data.categories.filter((c: any)=>c.kind==="expense"&&c.isActive===1).map((c: any)=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="__new__">+ Nueva categoría…</option></select></div>
+                  <div><Label htmlFor="pers-cat">Tipo de gasto</Label><select id="pers-cat" aria-label="Tipo de gasto del día" className={inputCls} value={persCat} onChange={e=>{setPersCat(e.target.value);setAppliedRulePers(null);}}><option value="">Sin categoría</option>{data.categories.filter((c: any)=>c.kind==="expense"&&c.isActive===1).map((c: any)=><option key={c.id} value={c.id}>{c.name}</option>)}{!isModuleOff("categorias") && <option value="__new__">+ Nueva categoría…</option>}</select></div>
                   {persCat==="__new__" && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
                     <p className="text-sm">Escriba el nombre de la categoría nueva.</p>
                     <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" placeholder="Ej. Barbería" maxLength={40} className={inputCls} value={newCatName} onChange={e=>setNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría y usarla" className={btnPrimary} disabled={!newCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"pers",name:newCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
                     <button type="button" className="text-xs underline mt-2" onClick={()=>{setPersCat("");setNewCatName("");}}>Cancelar</button>
                     {createCat.error && <p className="text-xs text-[var(--red)] mt-1">{String(createCat.error)}</p>}
                   </div>}
-                  {ocrLabelPers && persCat==="" && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+                  {ocrLabelPers && persCat==="" && !isModuleOff("categorias") && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
                     <p className="text-sm">La categoría sugerida «{ocrLabelPers}» no está en su hogar. Puede crearla ya ajustada a este ticket.</p>
                     <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" className={inputCls} value={ocrNewCatName} onChange={e=>setOcrNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría sugerida y usarla" className={btnPrimary} disabled={!ocrNewCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"pers",name:ocrNewCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
                     <button type="button" className="text-xs underline mt-2" onClick={()=>setOcrLabelPers("")}>Omitir, elegiré otra</button>
@@ -188,7 +191,7 @@ export default function PersonalView({ ctx }: { ctx: any }) {
                   <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setPersStep(2); scrollFormTop("pers-exp-form");}}>Atrás</button><button className={btnPrimary+" flex-1"} disabled={savePersExp.isPending || !persAmt}>Finalizar</button></div>
                   <p className="text-xs text-[var(--dim)]">Se guarda hoy, en privado.</p>
                   </>}
-                </form>
+                </form>)}
               </div>
               <div className="space-y-3">
                 <div>
@@ -200,7 +203,8 @@ export default function PersonalView({ ctx }: { ctx: any }) {
                   <h2 className="font-display font-bold text-lg">Ingresos vs gastos · 3 meses atrás</h2>
                   <Suspense fallback={BarsFallback}><MonthlyChart series={s.monthlySeries} currentMonth={s.currentMonth} todayMonth={todayISO().slice(0,7)} inicio onSelect={(kind: any,month: any,label: any)=>setIncExpDetail({kind,month,label})} /></Suspense>
                 </div>
-                <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
+                {/* Paso 3: con Tandas apagado no se muestra la tarjeta. */}
+                {!isModuleOff("tandas") && <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />}
                 {data.personal.todayMovements.length===0 ? (
                 <div>
                   <h2 className="font-display font-bold text-lg">Gastos del día ({data.personal.todayCount})</h2>
@@ -214,7 +218,7 @@ export default function PersonalView({ ctx }: { ctx: any }) {
                   below={<>                  <p className="text-sm mt-2">Total de hoy: <b className="whitespace-nowrap">{money2(data.personal.todaySpent)}</b></p></>}
                 >
                   {data.personal.todayMovements.map((m: any)=>{ const full=data.movements.find((x: any)=>x.id===m.id); return (
-                    <div key={m.id} className="flex justify-between gap-2 py-2 border-b border-[var(--border)] last:border-0 text-sm"><span className="min-w-0">{m.concept}<span className="block text-xs text-[var(--dim)]">{getCatName(m.categoryId)}{full?` · ${getAccName(full.accountId)}`:""}</span>{full?.receiptUrl && <button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>setReceiptView(full.receiptUrl)}>Ver comprobante</button>}<button aria-label={`Reversar el gasto ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>{setConfirmReverseId(m.id);setMvFilters(DEFAULT_MOVEMENTS_FILTER);goTab("movimientos");}}>Reversar</button></span><span className="flex items-center gap-2">{full?.receiptUrl && <img loading="lazy" decoding="async" src={full.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-8 h-8 object-cover rounded-lg border border-[var(--border)]" />}<b className="whitespace-nowrap shrink-0">−{fxLabel(full?.originalAmount, full?.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</b></span></div>
+                    <div key={m.id} className="flex justify-between gap-2 py-2 border-b border-[var(--border)] last:border-0 text-sm"><span className="min-w-0">{m.concept}<span className="block text-xs text-[var(--dim)]">{getCatName(m.categoryId)}{full?` · ${getAccName(full.accountId)}`:""}</span>{full?.receiptUrl && <button aria-label={`Ver foto del comprobante de ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>setReceiptView(full.receiptUrl)}>Ver comprobante</button>}{!isModuleOff("movimientos") && <button aria-label={`Reversar el gasto ${m.concept}`} className="text-xs underline font-bold block" onClick={()=>{setConfirmReverseId(m.id);setMvFilters(DEFAULT_MOVEMENTS_FILTER);goTab("movimientos");}}>Reversar</button>}</span><span className="flex items-center gap-2">{full?.receiptUrl && <img loading="lazy" decoding="async" src={full.receiptUrl} alt={`Foto del comprobante de ${m.concept}`} className="w-8 h-8 object-cover rounded-lg border border-[var(--border)]" />}<b className="whitespace-nowrap shrink-0">−{fxLabel(full?.originalAmount, full?.originalCurrency, m.amount, hhCur) ?? money2(m.amount)}</b></span></div>
                   ); })}
                 </CollapsibleCard>
                 )}

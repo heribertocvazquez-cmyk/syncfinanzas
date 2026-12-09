@@ -519,7 +519,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   );
 }
 
-export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, initialMonth, onViewChange }: { householdId: number; isAdmin: boolean; onGoMovements?: () => void; initialView?: AnalysisView; initialMonth?: string; onViewChange?: (view: AnalysisView) => void }) {
+export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, initialMonth, onViewChange, isModuleOff }: { householdId: number; isAdmin: boolean; onGoMovements?: () => void; initialView?: AnalysisView; initialMonth?: string; onViewChange?: (view: AnalysisView) => void; isModuleOff?: (m: string) => boolean }) {
   const [month, setMonth] = useState(initialMonth ?? todayMonth);
   const [view, setView] = useState<AnalysisView>(initialView ?? "resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
@@ -537,7 +537,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [viewMenuOpen]);
-  const currentViewLabel = VIEWS.find((v) => v.id === view)?.label ?? "Resumen del mes";
+  const currentViewLabel = view === "presupuestos" && isModuleOff?.("presupuestos") ? "Resumen del mes" : (VIEWS.find((v) => v.id === view)?.label ?? "Resumen del mes");
   const [exporting, setExporting] = useState<"pdf" | "xlsx" | "copy" | null>(null);
   const [exportError, setExportError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -557,7 +557,10 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   // (fail-closed): nunca se muestran las 3 premium antes de que el
   // servidor confirme el plan.
   const FREE_VIEW_IDS: AnalysisView[] = ["resumen", "iva", "tendencias", "presupuestos"];
-  const visibleViews = VIEWS.filter((v) => FREE_VIEW_IDS.includes(v.id) || d?.isrPremium === true);
+  // Paso 3: con Presupuestos apagado no se muestra su vista (ni en el
+  // desplegable ni por sugerencia).
+  const budgetsOff = isModuleOff?.("presupuestos") ?? false;
+  const visibleViews = VIEWS.filter((v) => (FREE_VIEW_IDS.includes(v.id) || d?.isrPremium === true) && !(v.id === "presupuestos" && budgetsOff));
   const top3 = d ? d.byCategory.slice(0, 3) : [];
   const last3 = d ? d.series.slice(-3) : [];
   const maxSeries = d ? Math.max(1, ...d.series.map((m) => Math.max(m.income, m.expense))) : 1;
@@ -572,7 +575,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   const handleSuggestion = (sg: AnalysisSuggestion) => {
     switch (sg.target.kind) {
       case "presupuestos":
-        changeView("presupuestos");
+        if (!budgetsOff) changeView("presupuestos");
         break;
       case "iva-facturas":
         changeView("iva");
@@ -929,7 +932,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         />
       )}
 
-      {d && view === "presupuestos" && (
+      {d && view === "presupuestos" && !budgetsOff && (
         <div className="divide-y divide-[var(--border)]">
           {d.budgets.length === 0 && <p className="text-sm text-[var(--dim)]">Sin presupuestos en el mes.</p>}
           {d.budgets.map((b) => (

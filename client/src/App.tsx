@@ -54,6 +54,8 @@ import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from 
 import { readIvaReminderChoice, readIvaReminderOn, writeIvaReminderOn } from "./lib/ivaReminderPref";
 import { logUsageEvent } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
+// Paso 3 de los dos seguros (2026-12-08): el switch para apagar módulos.
+import { isModuleOff as isModuleOffFn } from "./lib/moduleSwitch";
 import { applicableBudget, HELP_FAQS, dynamicHelpFaqs, findHelpAnswer, frequentQuestions, loadHelpLearning, loadNudgeShown, markNudgeShown, matchSavingsWizard, pickHelpNudge, pickOpeningMessage, predictHelp, recordHelpLearning, recordHelpQuestion, reviewMovement, wizardMotive, wizardResultText, wizardStep, type HelpFaq, type HelpMsg, type HelpNudge, type OverviewData, type WizardState } from "./lib/helpDynamic";
 import { applyMovementChange, type MovementChange, type SavedMovement } from "./lib/optimisticOverview";
 import { api, fetchSession, signOut } from "./api";
@@ -666,6 +668,9 @@ export function App(){
   const [devFeedbackOpen,setDevFeedbackOpen]=useState(false);
   const [devUsersOpen,setDevUsersOpen]=useState(false);
   const [devUsageOpen,setDevUsageOpen]=useState(false);
+  // Paso 3 de los dos seguros: la tarjeta del interruptor de módulos en
+  // Desarrollador (plegada por defecto, como las demás tarjetas).
+  const [devModulesOpen,setDevModulesOpen]=useState(false);
   const [usageDetailUser,setUsageDetailUser]=useState<Record<string,boolean>>({});
   const checkUpdatesManually=async()=>{
     setUpdateChecking(true); setUpdateCheckMsg(null);
@@ -720,6 +725,13 @@ export function App(){
   const myTandasQuery=useQuery({queryKey:["myTandas"],queryFn:()=>api.listMyTandas({}),enabled:!!myEmail});
   const guestTandas=myTandasQuery.data?.tandas ?? [];
   const data=q.data;
+  // Paso 3 de los dos seguros: módulos apagados por el dueño (lista global
+  // que trae getOverview). Va aquí, antes de las ramas de invitado y de
+  // hogar, para que ambas la usen. Un módulo apagado nunca se pinta: si la
+  // pestaña actual se apaga, la vista vuelve a Inicio; navegar a él también
+  // cae en Inicio. El servidor es el control real (rechaza sus acciones).
+  const disabledModules: string[] = (data as { disabledModules?: string[] } | undefined)?.disabledModules ?? [];
+  const isModuleOff = (m: string) => isModuleOffFn(disabledModules, m);
   const allTandas=sortTandasByImportance(data?[...data.tandas,...guestTandas.filter(g=>!data.tandas.some(t=>t.id===g.id))]:guestTandas);
   // El hogar que recibe una acción de tanda es el hogar DE LA TANDA (no
   // el activo): para una tanda invitada, el activo es el Personal y el
@@ -750,6 +762,13 @@ export function App(){
   // Solo la ve el dueño de la app; el servidor vuelve a verificar el correo.
   // Si falta correr supabase/add-usage-events.sql, tableMissing:true.
   const usageQuery=useQuery({queryKey:["usageAnalytics"],queryFn:()=>api.listUsage({householdId:data!.household!.id}),enabled:!!data?.household && isAppOwner});
+  // Paso 3 de los dos seguros: el interruptor de módulos. Solo el dueño
+  // de la app lo ve (la tarjeta vive en Desarrollador) y el servidor
+  // vuelve a verificar el correo. Al guardar bien se invalida el resumen
+  // para que el cajón y las tarjetas se actualicen en el acto; si falta
+  // correr supabase/add-disabled-modules.sql, el error del servidor lo dice.
+  const [moduleSwitchError,setModuleSwitchError]=useState("");
+  const setModuleDisabled=useMutation({mutationFn:async(v:{module:string;disabled:boolean})=>await api.setModuleDisabled({householdId:data!.household!.id,module:v.module,disabled:v.disabled}),onSuccess:()=>{ setModuleSwitchError(""); qc.invalidateQueries({queryKey:["overview"]}); },onError:(e)=>{ setModuleSwitchError(String(e)); }});
   // Primera vista de la sesión: la analítica también cuenta el módulo en
   // el que se abre la app (goTab solo registra los cambios de módulo).
   // Va aquí, junto a los demás hooks: después de un retorno temprano
@@ -2048,7 +2067,7 @@ export function App(){
   // para que el onSuccess de saveMv (definido antes) lo vea al guardar.
   const [inicioMvOpen,setInicioMvOpen]=useState(false);
   const inicioMvOpenRef=useRef(false);
-  const openInicioMovement=(t:"income"|"expense")=>{ resetMvForm(); setMvType(t); inicioMvOpenRef.current=true; setInicioMvOpen(true); };
+  const openInicioMovement=(t:"income"|"expense")=>{ if(isModuleOff("movimientos")) return; resetMvForm(); setMvType(t); inicioMvOpenRef.current=true; setInicioMvOpen(true); };
   const closeInicioMovement=()=>{ inicioMvOpenRef.current=false; setInicioMvOpen(false); resetMvForm(); };
   // Precarga del lector de comprobantes: al abrir un formulario con
   // comprobante (Movimientos, Gasto del día o el pop-up de Inicio), los
@@ -2413,7 +2432,9 @@ export function App(){
   const onTandaFormChange = (patch: Partial<TandaFormValues>) => { if(patch.name!==undefined)setTandaName(patch.name); if(patch.count!==undefined)setTandaCount(patch.count); if(patch.amount!==undefined)setTandaAmount(patch.amount); if(patch.start!==undefined)setTandaStart(patch.start); if(patch.freq!==undefined)setTandaFreq(patch.freq); if(patch.drawMode!==undefined)setTandaDrawMode(patch.drawMode); if(patch.coverage!==undefined)setTandaCoverage(patch.coverage); if(patch.fine!==undefined)setTandaFine(patch.fine); if(patch.meeting!==undefined)setTandaMeeting(patch.meeting); if(patch.treasurer!==undefined)setTandaTreasurer(patch.treasurer); if(patch.substitute!==undefined)setTandaSubstitute(patch.substitute); if(patch.kind!==undefined)setTandaKind(patch.kind); };
   // Cajón del invitado sin hogar (2026-11-26): solo «Mis tandas»; al
   // final y visible va «Cerrar sesión» (prop onSignOut del cajón).
-  const guestDrawerSections: DrawerMenuSection[] = [
+  // Paso 3: con Tandas apagado no hay fila (el servidor también rechaza
+  // listMyTandas con 400).
+  const guestDrawerSections: DrawerMenuSection[] = isModuleOff("tandas") ? [] : [
     { title: "Planes y tandas", tabs: [{ id: "tandas", label: "Mis tandas" }] },
   ];
   // Cerrar sesión: la misma acción que Seguridad → «Cerrar sesión en este
@@ -2673,12 +2694,16 @@ export function App(){
   // La primera pantalla es siempre Inicio: al abrir la app, al entrar después
   // de iniciar sesión y al reabrirla, se ven saldo, gráficas, movimientos y las
   // tarjetas principales, sin abrir el menú ni ir a otra pestaña.
-  const s=data.summary; const hh=data.household; setHouseholdCurrency(hh?.currency); const effTab:Tab = tab; const goTab=(x:Tab)=>{setTab(x); logUsageEvent(data?.household?.id, x, "ver_modulo"); if(x==="inicio"){ setChartsSeen(true); try{ localStorage.setItem("sf-guide-charts-seen","1"); }catch{} }};
+  const s=data.summary; const hh=data.household; setHouseholdCurrency(hh?.currency);
+  const effTab:Tab = (tab !== "inicio" && isModuleOff(tab)) ? "inicio" : tab; const goTab=(x:Tab)=>{ if(x!=="inicio" && isModuleOff(x)){ setTab("inicio"); return; } setTab(x); logUsageEvent(data?.household?.id, x, "ver_modulo"); if(x==="inicio"){ setChartsSeen(true); try{ localStorage.setItem("sf-guide-charts-seen","1"); }catch{} }};
   // Filas de Finanzas (pista #7): navegan a Análisis con una vista y un
   // mes dados, sin crear módulos nuevos (la analítica cuenta `analisis`).
   // «Declaración de IVA» abre el mes declarado si hoy es día 1–17 del
   // mes de la fecha límite; si no, el mes en curso.
   const goFinanzas=(row:FinanzasRowId)=>{
+    // Paso 3: las filas de Finanzas e Impuestos son vistas de Análisis; con
+    // Análisis apagado caen en Inicio.
+    if (isModuleOff("analisis")) { goTab("inicio"); return; }
     const cur=monthNow();
     if(row==="analisis-financiero"){ setAnalisisNav({view:"resumen",month:cur}); setAnalisisView("resumen"); }
     else if(row==="declaracion-iva"){ const m=new Date().getDate()<=17 ? declaredMonthOf(cur) : cur; setAnalisisNav({view:"iva",month:m}); setAnalisisView("iva"); }
@@ -2713,26 +2738,33 @@ export function App(){
   // nuevo «Impuestos» (Declaración de IVA e ISR siempre; DIOT y
   // Biblioteca solo con premium).
   const drawerSections: DrawerMenuSection[] = [
-    ...drawerGroups.map((g) => {
+    ...drawerGroups.map((g): DrawerMenuSection | null => {
+      // Paso 3 de los dos seguros: los módulos apagados no aparecen en el
+      // cajón. Finanzas e Impuestos son vistas de Análisis: sin Análisis
+      // no hay grupo. «Nuevo» es el formulario de gasto: sin Movimientos
+      // no hay fila. Los grupos que quedan vacíos se quitan.
       if (g.title === "Finanzas") {
+        if (isModuleOff("analisis")) return null;
         const rows = orderFinanzasRows(FINANZAS_ROWS_BUILT).map((rid) => ({ finanzas: rid as FinanzasRowId, label: FINANZAS_ROW_LABELS[rid] }));
         return { title: g.title, tabs: rows };
       }
       if (g.title === "Impuestos") {
+        if (isModuleOff("analisis")) return null;
         const premium = hh.isPremium ?? false;
         const rows = orderImpuestosRows(IMPUESTOS_ROWS_BUILT)
           .filter((rid) => rid === "declaracion-iva" || rid === "isr" || premium)
           .map((rid) => ({ finanzas: rid as FinanzasRowId, label: IMPUESTOS_ROW_LABELS[rid] }));
         return { title: g.title, tabs: rows };
       }
-      const tabs = orderDrawerTabs(g.title, g.tabs, tabLabel).map((tid) => ({ id: tid, label: tabLabel(tid) }));
+      const tabs = orderDrawerTabs(g.title, g.tabs, tabLabel).filter((tid) => !isModuleOff(tid)).map((tid) => ({ id: tid, label: tabLabel(tid) }));
       // «Nuevo» abre el formulario desde el cajón y lleva su propia
       // estrella, para fijarlo o quitarlo como los demás atajos. Va AL
       // FINAL de Mi dinero (corrección de Heriberto 2026-11-24 ~12:06),
       // después de Movimientos.
-      const rows = g.title === "Mi dinero" ? [...tabs, { action: "nuevo-gasto" as const, label: "Nuevo" }] : tabs;
+      const rows = g.title === "Mi dinero" && !isModuleOff("movimientos") ? [...tabs, { action: "nuevo-gasto" as const, label: "Nuevo" }] : tabs;
+      if (rows.length === 0) return null;
       return { title: g.title, tabs: rows };
-    }),
+    }).filter((g): g is DrawerMenuSection => g !== null),
     { title: "Configuración", tabs: [], config: true },
   ];
   // Ir a un módulo y dejar el campo del importe a la vista con el cursor listo:
@@ -2746,7 +2778,7 @@ export function App(){
   // «Nuevo» sin cuentas (A1, 2026-11-27): sin cuenta no se puede
   // registrar ningún gasto, así que «Nuevo» abre Cuentas en lugar del
   // formulario, donde el bloqueo solo se descubriría al final.
-  const openNewMovement=(t:"income"|"expense")=>{ if(data.accounts.length===0){ goToForm("cuentas","acc-name"); return; } setEditingMv(null); setMvType(t); setMvCat(""); setMvSub(""); setMvStep(1); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); goToForm("movimientos","mv-amount"); };
+  const openNewMovement=(t:"income"|"expense")=>{ if(isModuleOff("movimientos")) return; if(data.accounts.length===0){ goToForm("cuentas","acc-name"); return; } setEditingMv(null); setMvType(t); setMvCat(""); setMvSub(""); setMvStep(1); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); goToForm("movimientos","mv-amount"); };
   // Guía «Empiece aquí» (2026-11-27): el paso 1 es la cuenta en los dos
   // modos — sin cuenta no se puede registrar ningún gasto. Personal tiene
   // 4 pasos (cuenta, sueldo, gasto, gráficas); Familiar, 3.
@@ -3108,7 +3140,7 @@ export function App(){
   </>}
   {mvStep===2 && <>
   {mvType!=="transfer" && !mvSplit && <>
-    <div><Label htmlFor="mv-cat">{mvType==="income"?"Tipo de ingreso":"Tipo de gasto"}</Label><select id="mv-cat" aria-label="Categoría del movimiento" className={inputCls} value={mvCat} onChange={e=>{setMvCat(e.target.value);setMvSub("");setAppliedRuleMv(null);}}><option value="">Sin categoría</option>{catsForType.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="__new__">+ Nueva categoría…</option></select></div>
+    <div><Label htmlFor="mv-cat">{mvType==="income"?"Tipo de ingreso":"Tipo de gasto"}</Label><select id="mv-cat" aria-label="Categoría del movimiento" className={inputCls} value={mvCat} onChange={e=>{setMvCat(e.target.value);setMvSub("");setAppliedRuleMv(null);}}><option value="">Sin categoría</option>{catsForType.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}{!isModuleOff("categorias") && <option value="__new__">+ Nueva categoría…</option>}</select></div>
     {mvCat==="__new__" && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
     <p className="text-sm">Escriba el nombre de la categoría nueva.</p>
     <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" placeholder="Ej. Barbería" maxLength={40} className={inputCls} value={newCatName} onChange={e=>setNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría y usarla" className={btnPrimary} disabled={!newCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"mv",name:newCatName.trim(),kind:mvType==="income"?"income":"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
@@ -3119,7 +3151,7 @@ export function App(){
     </div>
   </>}
   {mvType==="transfer" && <p className="text-sm text-[var(--dim)]">Las transferencias no llevan categoría.</p>}
-  {ocrLabelMv && mvCat==="" && mvType!=="transfer" && !mvSplit && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+  {ocrLabelMv && mvCat==="" && mvType!=="transfer" && !mvSplit && !isModuleOff("categorias") && <div className="mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
     <p className="text-sm">La categoría sugerida «{ocrLabelMv}» no está en su hogar. Puede crearla ya ajustada a este ticket.</p>
     <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" className={inputCls} value={ocrNewCatName} onChange={e=>setOcrNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría sugerida y usarla" className={btnPrimary} disabled={!ocrNewCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"mv",name:ocrNewCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
     <button type="button" className="text-xs underline mt-2" onClick={()=>setOcrLabelMv("")}>Omitir, elegiré otra</button>
@@ -3147,7 +3179,7 @@ export function App(){
       {mvSplitDupCat && <p className="text-xs text-[var(--red)] mt-1">No repita la misma categoría en la división.</p>}
     </>}
   </div>}
-  {mvType==="expense" && editingMv==null && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
+  {mvType==="expense" && editingMv==null && !isModuleOff("recurrentes") && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
     <div className="flex items-center justify-between gap-2">
       <p className="text-sm font-bold">Repetir este gasto</p>
       <button type="button" role="switch" aria-checked={mvRepeat} aria-label="Repetir este gasto" disabled={mvSplit} onClick={()=>{ if(!mvRepeat){ setMvRepeatDay(String(mvDate?Number(mvDate.slice(8,10)):1)); setMvRepeatWeekday(String(mvDate?new Date(mvDate+"T12:00:00").getDay():1)); } setMvRepeat(!mvRepeat); }} className={`shrink-0 w-12 h-7 rounded-full ${mvRepeat?"bg-[var(--accent)]":"bg-[var(--border)]"} relative disabled:opacity-50`}><span className={`absolute top-0.5 ${mvRepeat?"right-0.5":"left-0.5"} w-6 h-6 rounded-full bg-[var(--bg)]`} /></button>
@@ -3176,7 +3208,7 @@ export function App(){
   <div><Label htmlFor="mv-account">{mvType==="income"?"¿A qué cuenta entra?":mvType==="transfer"?"¿De qué cuenta sale?":"¿De dónde se descuenta?"}</Label><select id="mv-account" aria-label="Cuenta del movimiento" className={inputCls} value={mvAccount} onChange={e=>{setMvAccount(e.target.value); setMvAccountError(""); setMvCurrency("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
   {mvShowCurrency && <div><Label htmlFor="mv-currency">Moneda del movimiento</Label><select id="mv-currency" aria-label="Moneda del movimiento" className={inputCls} value={mvCurrencyEffective} onChange={e=>setMvCurrency(e.target.value)}>{CURRENCIES.map(c=><option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</select>{mvFxLabel && <p className="text-sm font-bold mt-1">{mvFxLabel}</p>}{mvRateNotice && <p className="text-xs text-[var(--dim)] mt-1">{mvRateNotice}</p>}</div>}
   {mvAccountError && <p className="text-sm text-[var(--red)]">{mvAccountError}</p>}
-  {!mvSplit && mvBudgetQuestion && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
+  {!mvSplit && mvBudgetQuestion && !isModuleOff("presupuestos") && <div className="border border-[var(--gold)] rounded-2xl p-3 bg-[var(--surface2)]">
     <p className="text-sm font-bold">{mvBudgetQuestion.kind === "both" ? `¿Al presupuesto general o al de ${mvBudgetQuestion.sub.subcategory}?` : `¿Aplica al presupuesto de ${mvBudgetQuestion.budget.subcategory ? `${getCatName(mvBudgetQuestion.budget.categoryId)} · ${mvBudgetQuestion.budget.subcategory}` : getCatName(mvBudgetQuestion.budget.categoryId)} o a gastos generales?`}</p>
     <p className="text-xs text-[var(--dim)]">{mvBudgetQuestion.kind === "both" ? `Este gasto coincide con el presupuesto general de ${getCatName(mvBudgetQuestion.general.categoryId)} y con el de ${mvBudgetQuestion.sub.subcategory}. Elija dónde se descuenta: solo cuenta en uno, no en los dos.` : `Este gasto coincide con el presupuesto de ${mvBudgetQuestion.budget.subcategory ? `${getCatName(mvBudgetQuestion.budget.categoryId)} · ${mvBudgetQuestion.budget.subcategory}` : getCatName(mvBudgetQuestion.budget.categoryId)}. Si no aplica, va a gastos generales.`}</p>
     <div className="grid grid-cols-2 gap-1.5 mt-2" role="group" aria-label="Presupuesto al que aplica el gasto">
@@ -3407,6 +3439,12 @@ export function App(){
     devFeedbackOpen,
     devUsageOpen,
     devUsersOpen,
+    // Paso 3 de los dos seguros: el interruptor de módulos.
+    devModulesOpen,
+    disabledModules,
+    isModuleOff,
+    moduleSwitchError,
+    setModuleDisabled,
     dupPat,
     editCurrency,
     editName,
@@ -3707,6 +3745,8 @@ export function App(){
     setDevFeedbackOpen,
     setDevUsageOpen,
     setDevUsersOpen,
+    setDevModulesOpen,
+    setModuleSwitchError,
     setDupPat,
     setEditApproval,
     setEditContrib,
@@ -3930,6 +3970,10 @@ export function App(){
         <DrawerMenu
           sections={drawerSections}
           currentTab={effTab}
+          // Paso 3: el cajón esconde las filas de Configuración de los
+          // módulos apagados (Guía de uso, Documentos legales); las demás
+          // filas ya vienen filtradas en drawerSections.
+          disabledTabs={disabledModules as Tab[]}
           onNavigate={(t)=>{goTab(t);setMenuOpen(false);}}
           currentFinanzasRow={effTab === "analisis" ? finanzasRowForView(analisisView) : null}
           onNavigateFinanzas={(row)=>{goFinanzas(row);setMenuOpen(false);}}
@@ -4046,7 +4090,7 @@ export function App(){
             <ol className="mt-3 space-y-2">
               <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep1?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep1?"✓":"1"}</span><div className="flex-1"><p className="text-sm font-bold">Agregue su primera cuenta</p><p className="text-sm text-[var(--dim)]">Sin cuenta no se puede registrar ningún gasto.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goToForm("cuentas","acc-name")}>Ir a Cuentas</button></li>
               {hh.mode==="personal" && <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep2?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep2?"✓":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su sueldo</p><p className="text-sm text-[var(--dim)]">Escriba su sueldo en Personal.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>{setPersStep(1); goTab("personal");}}>Ir a Personal</button></li>}
-              <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep3?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep3?"✓":hh.mode==="personal"?"3":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su primer gasto</p><p className="text-sm text-[var(--dim)]">{hh.mode==="personal"?"Registre su gasto del día en Personal.":"Escriba el importe en Movimientos."}</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>{ if(hh.mode==="personal"){ setPersStep(1); goToForm("personal","pers-amt"); } else { openNewMovement("expense"); } }}>{hh.mode==="personal"?"Ir a Personal":"Ir a Movimientos"}</button></li>
+              <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep3?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep3?"✓":hh.mode==="personal"?"3":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su primer gasto</p><p className="text-sm text-[var(--dim)]">{hh.mode==="personal"?"Registre su gasto del día en Personal.":"Escriba el importe en Movimientos."}</p></div>{!isModuleOff("movimientos") && <button type="button" className={btnGhost+" shrink-0"} onClick={()=>{ if(hh.mode==="personal"){ setPersStep(1); goToForm("personal","pers-amt"); } else { openNewMovement("expense"); } }}>{hh.mode==="personal"?"Ir a Personal":"Ir a Movimientos"}</button>}</li>
               <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep4?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep4?"✓":hh.mode==="personal"?"4":"3"}</span><div className="flex-1"><p className="text-sm font-bold">Revise sus gráficas</p><p className="text-sm text-[var(--dim)]">{data.totalMovements>0?"Vea su gasto por categoría en Inicio.":"Cuando registre su primer movimiento o gasto, las gráficas se verán aquí."}</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goTab("inicio")}>Ir a Inicio</button></li>
             </ol>
             <button type="button" className={btnPrimary+" mt-3"} onClick={dismissFirstGuide}>Entendido</button>
@@ -4096,7 +4140,7 @@ export function App(){
 
         {effTab==="analisis" && data?.household && (<ModuleBoundary module="analisis" moduleLabel="Análisis" onGoHome={() => goTab("inicio")} render={() => (
           <section>
-            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household!.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} /></Suspense>
+            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household!.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} isModuleOff={isModuleOff} /></Suspense>
           </section>
         )} />)}
 
@@ -4355,7 +4399,11 @@ export function App(){
         <QuickBar
           currentTab={effTab}
           menuOpen={menuOpen}
-          shortcuts={quickShortcuts}
+          // Paso 3: los atajos de módulos apagados no se muestran (el de
+          // Nuevo es el formulario de gasto: sin Movimientos no hay atajo).
+          // La lista fijada se conserva: al volver a encender el módulo,
+          // el atajo reaparece.
+          shortcuts={quickShortcuts.filter((id) => id === "nuevo-gasto" ? !isModuleOff("movimientos") : !isModuleOff(id))}
           tabLabel={tabLabel}
           onToggleMenu={() => setMenuOpen((o) => !o)}
           onNewExpense={() => openNewMovement("expense")}

@@ -42,6 +42,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
   homeMovs,
   impEditFundId,
   impEditGoalId,
+  isModuleOff,
   monthBudgetsSum,
   monthRemaining,
   monthShortfall,
@@ -109,14 +110,19 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 fila con borde turquesa grueso, arriba de todo; al
                 tocarlo se abre el pop-up con el detalle. La tarjeta
                 grande que vivía después del héroe deja de existir. */}
+            {/* Paso 3: el botón de Análisis y la tarjeta IVA son accesos a
+                Análisis; con Análisis apagado no se muestran. */}
+            {!isModuleOff("analisis") && (<>
             <div className="mb-4 md:mb-6">
               <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
             </div>
             <IvaPinnedCard householdId={data.household.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
+            </>)}
             {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
                 tarjeta persistente, sin botón de cierre, hasta crear la
-                primera cuenta. */}
-            {data.accounts.length===0 && (
+                primera cuenta. Paso 3: con Cuentas apagado no hay botón
+                que lleve a crearla. */}
+            {data.accounts.length===0 && !isModuleOff("cuentas") && (
               <div className="mb-4 md:mb-6">
                 <h2 className="font-display font-bold text-lg">Agregue su primera cuenta</h2>
                 <p className="text-sm text-[var(--dim)] mt-1">Sin cuenta no se puede registrar ningún gasto.</p>
@@ -127,7 +133,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 Inicio, arriba del total del ingreso, como tarjeta plegable
                 estilo app con su resumen de una línea; se abre dentro de
                 su propia viñeta y sale de «Metas y patrimonio». */}
-            {pinnedGoal && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+            {pinnedGoal && !isModuleOff("metas") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
               title={<h2 className="font-display font-bold text-lg">{pinnedGoal.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedGoal.pct}% · {money(pinnedGoal.savedAmount)} de {money(pinnedGoal.targetAmount)} · {pinnedGoal.targetAmount-pinnedGoal.savedAmount>0?`Restan ${money(pinnedGoal.targetAmount-pinnedGoal.savedAmount)} para la meta`:"Meta alcanzada"}</p>}
             >
@@ -146,7 +152,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
             </CollapsibleCard>}
             {/* Fondo fijado por importancia 5: igual que la meta fijada,
                 justo después de ella y arriba del total del ingreso. */}
-            {pinnedFund && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+            {pinnedFund && !isModuleOff("fondos") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
               title={<h2 className="font-display font-bold text-lg">{pinnedFund.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedFund.targetAmount ? `${fundPct(pinnedFund)}% · ${money(pinnedFund.balance)} de ${money(pinnedFund.targetAmount)} · ${pinnedFund.targetAmount-pinnedFund.balance>0?`Restan ${money(pinnedFund.targetAmount-pinnedFund.balance)} para el fondo`:"Meta alcanzada"}` : `${money(pinnedFund.balance)} · Sin meta`}</p>}
             >
@@ -164,7 +170,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
             </CollapsibleCard>}
             {/* Tanda fijada por importancia 5: igual que el fondo fijado,
                 justo después de él y arriba del total del ingreso. */}
-            {pinnedTanda && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+            {pinnedTanda && !isModuleOff("tandas") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
               title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
             >
@@ -188,7 +194,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(s.monthExpense)}</span></span>
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Neto</span><span className="block font-display text-base font-bold">{money(s.monthNet)}</span></span>
               </span>
-              {activeGoalPlans.length>0 && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
+              {activeGoalPlans.length>0 && !isModuleOff("metas") && <span className="block text-[13px] mt-3">Te queda del mes: <b className="whitespace-nowrap">{money(monthRemaining)}</b>{monthShortfall>0 && <> · Te falta ahorrar este mes: <b className="whitespace-nowrap">{money(monthShortfall)}</b></>}</span>}
               {netVar && <span className="block text-[13px] text-[var(--dim)] mt-3">{netVar.diff>0?`Neto ${money(netVar.diff)} más que en ${netVar.prevName}`:netVar.diff<0?`Neto ${money(-netVar.diff)} menos que en ${netVar.prevName}`:`Neto igual que en ${netVar.prevName}`}</span>}
             </button>
 
@@ -204,7 +210,10 @@ export default function InicioView({ ctx }: { ctx: any }) {
               </div>
             </div>
             )}
-            <HomeMovementsCard
+            {/* Paso 3: la tarjeta de movimientos es contenido de Movimientos;
+                con Movimientos apagado no se muestra (su botón Nuevo abre el
+                formulario de gasto). */}
+            {!isModuleOff("movimientos") && (<HomeMovementsCard
               month={s.currentMonth}
               monthLabel={fmtMonth(s.currentMonth)}
               onMonthChange={setViewMonth}
@@ -215,38 +224,41 @@ export default function InicioView({ ctx }: { ctx: any }) {
               showAll={showAllHomeMovs}
               onToggleShowAll={()=>setShowAllHomeMovs((v: any)=>!v)}
               onNewMovement={openInicioMovement}
-            />
+            />)}
             <div className="grid md:grid-cols-2 gap-4 md:gap-6 mt-4 md:mt-6">
-              {data.budgets.filter((b: any)=>b.month===s.currentMonth).length===0 ? null : (
+              {data.budgets.filter((b: any)=>b.month===s.currentMonth).length===0 || isModuleOff("presupuestos") ? null : (
               <CollapsibleCard flat title={<h2 className="font-display font-bold text-lg">Presupuestos</h2>} above={<p className="text-sm text-[var(--dim)] mt-1">Total {money(monthBudgetsSum.total)} · Gastado {money(monthBudgetsSum.spent)}</p>}>
                 {data.budgets.filter((b: any)=>b.month===s.currentMonth).map((b: any)=>(
-                  <div key={b.id} className="mt-3"><button type="button" aria-label={`Pagar del presupuesto de ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="w-full text-left" onClick={()=>{setQuickBud(quickBud===b.id?null:b.id);setQuickBudAmt("");setQuickBudAcc(cashDefaultId);setQuickBudAccError("");setPayBudAssignPendingSql(false);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""} · {b.visibility==="shared"?"Compartido":"Privado"}</span><span className="flex items-center gap-1 shrink-0"><b className="text-base whitespace-nowrap">{money(b.spent)} / {money(b.amount)}</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1 overflow-hidden"><div className={`h-full rounded-full ${b.pct>=100?"bg-[var(--red)]":"bg-[var(--accent)]"}`} style={{width:`${Math.min(100,b.pct)}%`}} /></div></button><div className="flex items-center justify-between gap-2 mt-1">{b.remaining<0?<p className="text-[13px] font-bold text-[var(--red)]">Sobrepasado por {money(-b.remaining)} · {b.pct}% usado</p>:<p className="text-[13px] text-[var(--dim)]">Restan {money(b.remaining)} · {b.pct}% usado</p>}{b.remaining!==0 && <button type="button" aria-label={`Consejo para ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center text-[var(--gold-text)]" onClick={()=>openCoquitoForBudget(b,b.remaining<0?"excedido":"sobrante")}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>}</div>{quickBud===b.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!quickBudAmt||Number(quickBudAmt)<=0) return; if(data.accounts.length>0 && !quickBudAcc){ setQuickBudAccError("Seleccione la cuenta de donde se descuenta."); return; } payBudget.mutate({categoryId:b.categoryId,categoryName:getCatName(b.categoryId),subcategory:b.subcategory??undefined,budgetId:todayISO().slice(0,7)===b.month?b.id:undefined,visibility:b.visibility,amount:Number(quickBudAmt),accountId:quickBudAcc?Number(quickBudAcc):null});}}><p className="font-display font-bold text-sm">Pagar · {getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""}</p><div><Label htmlFor={`qb-amt-${b.id}`}>Importe ($)</Label><input id={`qb-amt-${b.id}`} autoFocus aria-label={`Importe a pagar del presupuesto de ${getCatName(b.categoryId)}`} type="number" min="0.01" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickBudAmt} onChange={e=>setQuickBudAmt(e.target.value)} /></div><div><Label htmlFor={`qb-acc-${b.id}`}>¿De dónde se descuenta?</Label><select id={`qb-acc-${b.id}`} aria-label="Cuenta de donde se descuenta el pago del presupuesto" className={inputCls} value={quickBudAcc} onChange={e=>{setQuickBudAcc(e.target.value); setQuickBudAccError("");}}>{data.accounts.length>0?<option value="">Seleccione la cuenta</option>:<option value="">Efectivo</option>}{data.accounts.map((a: any)=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{quickBudAccError && <p className="text-sm text-[var(--red)]">{quickBudAccError}</p>}{payBudget.error && <p className="text-sm text-[var(--red)]">{String(payBudget.error)}</p>}{payBudAssignPendingSql && <p className="text-sm text-[var(--red)]">La asignación al presupuesto se guardará cuando se ejecute el SQL pendiente (supabase/add-movement-budget-assignment.sql).</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={payBudget.isPending||!quickBudAmt}>{payBudget.isPending?"Guardando…":"Guardar pago"}</button><button type="button" className={btnGhost} onClick={()=>setQuickBud(null)}>Cancelar</button></div></form>)}
+                  <div key={b.id} className="mt-3"><button type="button" aria-label={`Pagar del presupuesto de ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="w-full text-left" onClick={()=>{ if(isModuleOff("movimientos")) return; setQuickBud(quickBud===b.id?null:b.id);setQuickBudAmt("");setQuickBudAcc(cashDefaultId);setQuickBudAccError("");setPayBudAssignPendingSql(false);}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""} · {b.visibility==="shared"?"Compartido":"Privado"}</span><span className="flex items-center gap-1 shrink-0"><b className="text-base whitespace-nowrap">{money(b.spent)} / {money(b.amount)}</b>{!isModuleOff("movimientos") && <span aria-hidden="true" className="text-[var(--dim)]">›</span>}</span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1 overflow-hidden"><div className={`h-full rounded-full ${b.pct>=100?"bg-[var(--red)]":"bg-[var(--accent)]"}`} style={{width:`${Math.min(100,b.pct)}%`}} /></div></button><div className="flex items-center justify-between gap-2 mt-1">{b.remaining<0?<p className="text-[13px] font-bold text-[var(--red)]">Sobrepasado por {money(-b.remaining)} · {b.pct}% usado</p>:<p className="text-[13px] text-[var(--dim)]">Restan {money(b.remaining)} · {b.pct}% usado</p>}{b.remaining!==0 && <button type="button" aria-label={`Consejo para ${getCatName(b.categoryId)}${b.subcategory?` · ${b.subcategory}`:""}`} className="shrink-0 w-7 h-7 rounded-full bg-[var(--surface2)] border border-[var(--border)] flex items-center justify-center text-[var(--gold-text)]" onClick={()=>openCoquitoForBudget(b,b.remaining<0?"excedido":"sobrante")}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>}</div>{quickBud===b.id && !isModuleOff("movimientos") && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); if(!quickBudAmt||Number(quickBudAmt)<=0) return; if(data.accounts.length>0 && !quickBudAcc){ setQuickBudAccError("Seleccione la cuenta de donde se descuenta."); return; } payBudget.mutate({categoryId:b.categoryId,categoryName:getCatName(b.categoryId),subcategory:b.subcategory??undefined,budgetId:todayISO().slice(0,7)===b.month?b.id:undefined,visibility:b.visibility,amount:Number(quickBudAmt),accountId:quickBudAcc?Number(quickBudAcc):null});}}><p className="font-display font-bold text-sm">Pagar · {getCatName(b.categoryId)}{b.subcategory?` · ${b.subcategory}`:""}</p><div><Label htmlFor={`qb-amt-${b.id}`}>Importe ($)</Label><input id={`qb-amt-${b.id}`} autoFocus aria-label={`Importe a pagar del presupuesto de ${getCatName(b.categoryId)}`} type="number" min="0.01" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickBudAmt} onChange={e=>setQuickBudAmt(e.target.value)} /></div><div><Label htmlFor={`qb-acc-${b.id}`}>¿De dónde se descuenta?</Label><select id={`qb-acc-${b.id}`} aria-label="Cuenta de donde se descuenta el pago del presupuesto" className={inputCls} value={quickBudAcc} onChange={e=>{setQuickBudAcc(e.target.value); setQuickBudAccError("");}}>{data.accounts.length>0?<option value="">Seleccione la cuenta</option>:<option value="">Efectivo</option>}{data.accounts.map((a: any)=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>{quickBudAccError && <p className="text-sm text-[var(--red)]">{quickBudAccError}</p>}{payBudget.error && <p className="text-sm text-[var(--red)]">{String(payBudget.error)}</p>}{payBudAssignPendingSql && <p className="text-sm text-[var(--red)]">La asignación al presupuesto se guardará cuando se ejecute el SQL pendiente (supabase/add-movement-budget-assignment.sql).</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={payBudget.isPending||!quickBudAmt}>{payBudget.isPending?"Guardando…":"Guardar pago"}</button><button type="button" className={btnGhost} onClick={()=>setQuickBud(null)}>Cancelar</button></div></form>)}
                   </div>
                 ))}
               </CollapsibleCard>
               )}
-              {( 
+              {/* Paso 3: la tarjeta junta dos módulos. Si ambos están apagados
+                  no se muestra; si solo uno está apagado, se esconde su parte. */}
+              {(!isModuleOff("metas") || !isModuleOff("patrimonio")) && ( 
               <CollapsibleCard
                 flat
                 title={<h2 className="font-display font-bold text-lg">Metas y patrimonio</h2>}
                 above={<>
                 <div className="border-t border-[var(--border)] mt-3 pt-3 flex justify-between gap-2"><span className="text-sm">Patrimonio neto</span>{/* Un paso por encima de las cifras de Entradas, Salidas y Neto (font-display text-lg font-extrabold): con las mismas clases el cambio no se percibía (Heriberto 2026-11-18); shrink-0 es solo para que no se apriete en la fila. */}<b className="font-display text-lg font-extrabold whitespace-nowrap shrink-0">{money2(s.netWorth)}</b></div>
                 <p className="text-xs text-[var(--dim)]">Activos {money(s.totalAssets)} − Pasivos {money(s.totalLiabilities)}.</p>
-                {data.goals.length>0 && <p className="text-xs text-[var(--dim)]">Metas: {money(goalsSum.saved)} ahorrado de {money(goalsSum.target)} · {data.goals.length} {data.goals.length===1?"meta":"metas"}</p>}
+                {data.goals.length>0 && !isModuleOff("metas") && <p className="text-xs text-[var(--dim)]">Metas: {money(goalsSum.saved)} ahorrado de {money(goalsSum.target)} · {data.goals.length} {data.goals.length===1?"meta":"metas"}</p>}
                 </>}
                 below={<>
-                {data.patrimony.length>3 && <button type="button" aria-label="Ver todo el patrimonio" className="text-sm font-bold underline mt-2" onClick={()=>goTab("patrimonio")}>Ver todos</button>}
-                {data.patrimony.length===0 && <button type="button" aria-label="Agregar patrimonio" className={btnPrimary+" mt-2"} onClick={()=>goToForm("patrimonio","pat-value")}>+ Agregar patrimonio</button>}
-                {data.goals.length===0 && <button type="button" aria-label="Agregar meta" className={btnPrimary+" mt-2"} onClick={()=>goToForm("metas","goal-target")}>+ Agregar meta</button>}
+                {data.patrimony.length>3 && !isModuleOff("patrimonio") && <button type="button" aria-label="Ver todo el patrimonio" className="text-sm font-bold underline mt-2" onClick={()=>goTab("patrimonio")}>Ver todos</button>}
+                {data.patrimony.length===0 && !isModuleOff("patrimonio") && <button type="button" aria-label="Agregar patrimonio" className={btnPrimary+" mt-2"} onClick={()=>goToForm("patrimonio","pat-value")}>+ Agregar patrimonio</button>}
+                {data.goals.length===0 && !isModuleOff("metas") && <button type="button" aria-label="Agregar meta" className={btnPrimary+" mt-2"} onClick={()=>goToForm("metas","goal-target")}>+ Agregar meta</button>}
                 </>}
               >
-                {data.goals.filter((g: any)=>g.id!==pinnedGoal?.id).slice(0,3).map((g: any)=>{ const gPlan=data.goalPlans.find((p: any)=>p.goalId===g.id); return <div key={g.id} className="mt-3"><button type="button" aria-label={gPlan?`Aportar a la meta ${g.name}`:`La meta ${g.name} no tiene plan de ahorro`} className="w-full text-left" onClick={()=>{ if(!gPlan) return; setQuickGoal(quickGoal===g.id?null:g.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{g.name}{!gPlan && <span className="ml-2 text-xs font-semibold text-[var(--gold-text)]">Sin plan</span>}</span><span className="flex items-center gap-1 shrink-0"><b>{g.pct}%</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${g.pct}%`}} /></div><p className="text-[13px] text-[var(--dim)]">{money(g.savedAmount)} de {money(g.targetAmount)}{g.targetDate?` · meta ${fmtDate(g.targetDate)}`:""} · {g.targetAmount-g.savedAmount>0?`Restan ${money(g.targetAmount-g.savedAmount)} para la meta`:"Meta alcanzada"}{!gPlan && " · Arme el plan en Metas para aportar"}</p></button>{quickGoal===g.id && gPlan && renderQuickGoalForm(g)}
+                {!isModuleOff("metas") && data.goals.filter((g: any)=>g.id!==pinnedGoal?.id).slice(0,3).map((g: any)=>{ const gPlan=data.goalPlans.find((p: any)=>p.goalId===g.id); return <div key={g.id} className="mt-3"><button type="button" aria-label={gPlan?`Aportar a la meta ${g.name}`:`La meta ${g.name} no tiene plan de ahorro`} className="w-full text-left" onClick={()=>{ if(!gPlan) return; setQuickGoal(quickGoal===g.id?null:g.id);setQuickGoalAmt("");setQuickGoalAcc("");setQuickGoalAccError("");}}><div className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0">{g.name}{!gPlan && <span className="ml-2 text-xs font-semibold text-[var(--gold-text)]">Sin plan</span>}</span><span className="flex items-center gap-1 shrink-0"><b>{g.pct}%</b><span aria-hidden="true" className="text-[var(--dim)]">›</span></span></div><div className="h-2 bg-[var(--surface2)] rounded-full mt-1"><div className="h-full bg-[var(--green)] rounded-full" style={{width:`${g.pct}%`}} /></div><p className="text-[13px] text-[var(--dim)]">{money(g.savedAmount)} de {money(g.targetAmount)}{g.targetDate?` · meta ${fmtDate(g.targetDate)}`:""} · {g.targetAmount-g.savedAmount>0?`Restan ${money(g.targetAmount-g.savedAmount)} para la meta`:"Meta alcanzada"}{!gPlan && " · Arme el plan en Metas para aportar"}</p></button>{quickGoal===g.id && gPlan && renderQuickGoalForm(g)}
                 </div>; })}
-                {data.patrimony.slice(0,3).map((p: any)=><div key={p.id} className="mt-2"><button type="button" aria-label={`Actualizar el valor de ${p.name}`} className="w-full text-left flex justify-between gap-2 text-sm" onClick={()=>{setQuickPat(quickPat===p.id?null:p.id);setQuickPatVal(String(p.value));}}><span className="min-w-0">{p.name} · {p.kind==="asset"?"Activo":"Pasivo"}</span><b className="shrink-0 whitespace-nowrap">{money(p.value)}</b></button>{quickPat===p.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); updatePat.mutate({id:p.id,name:p.name,kind:p.kind,category:p.category,value:Number(quickPatVal)||0,owner:p.owner});}}><p className="font-display font-bold text-sm">Actualizar · {p.name}</p><div><Label htmlFor={`qp-val-${p.id}`}>Valor ($)</Label><input id={`qp-val-${p.id}`} autoFocus aria-label={`Nuevo valor de ${p.name}`} type="number" min="0" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickPatVal} onChange={e=>setQuickPatVal(e.target.value)} /></div>{updatePat.error && <p className="text-sm text-[var(--red)]">{String(updatePat.error)}</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={updatePat.isPending}>{updatePat.isPending?"Guardando…":"Guardar valor"}</button><button type="button" className={btnGhost} onClick={()=>setQuickPat(null)}>Cancelar</button></div></form>)}
+                {!isModuleOff("patrimonio") && data.patrimony.slice(0,3).map((p: any)=><div key={p.id} className="mt-2"><button type="button" aria-label={`Actualizar el valor de ${p.name}`} className="w-full text-left flex justify-between gap-2 text-sm" onClick={()=>{setQuickPat(quickPat===p.id?null:p.id);setQuickPatVal(String(p.value));}}><span className="min-w-0">{p.name} · {p.kind==="asset"?"Activo":"Pasivo"}</span><b className="shrink-0 whitespace-nowrap">{money(p.value)}</b></button>{quickPat===p.id && (<form className="mt-2 border border-[var(--gold)] rounded-2xl p-4 sm:p-5 bg-[var(--surface2)] space-y-2" onSubmit={(e:FormEvent)=>{e.preventDefault(); updatePat.mutate({id:p.id,name:p.name,kind:p.kind,category:p.category,value:Number(quickPatVal)||0,owner:p.owner});}}><p className="font-display font-bold text-sm">Actualizar · {p.name}</p><div><Label htmlFor={`qp-val-${p.id}`}>Valor ($)</Label><input id={`qp-val-${p.id}`} autoFocus aria-label={`Nuevo valor de ${p.name}`} type="number" min="0" step="0.01" required className={inputCls+" text-lg font-bold"} value={quickPatVal} onChange={e=>setQuickPatVal(e.target.value)} /></div>{updatePat.error && <p className="text-sm text-[var(--red)]">{String(updatePat.error)}</p>}<div className="flex gap-2"><button className={btnPrimary+" flex-1"} disabled={updatePat.isPending}>{updatePat.isPending?"Guardando…":"Guardar valor"}</button><button type="button" className={btnGhost} onClick={()=>setQuickPat(null)}>Cancelar</button></div></form>)}
                 </div>)}
               </CollapsibleCard>
               )}
-              {data.funds.length===0 ? null : (
+              {/* Paso 3: con Fondos apagado no se muestra la tarjeta. */}
+              {data.funds.length===0 || isModuleOff("fondos") ? null : (
               <CollapsibleCard
                 flat
                 title={<h2 className="font-display font-bold text-lg">Fondos</h2>}
@@ -258,7 +270,8 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 </div>; })}
               </CollapsibleCard>
               )}
-              <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />
+              {/* Paso 3: con Tandas apagado no se muestra la tarjeta. */}
+              {!isModuleOff("tandas") && <HomeTandasCard tandas={allTandas} onOpenDetail={openTandaDetail} onGoTandas={()=>goTab("tandas")} />}
             </div>
 
           </section>

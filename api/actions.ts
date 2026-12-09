@@ -21,6 +21,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { Actions, isTandaOnlyMember } from "../server/src/actions.js";
 import { getDb } from "../server/src/db.js";
 import * as schema from "../server/src/schema.js";
+import { MODULE_OF_ACTION, isModuleDisabled, moduleDisabledMessage } from "../server/src/moduleSwitch.js";
 import { buildCtx, rateLimitDb } from "../server/src/space-shim.js";
 import { resolveAppUrl } from "../server/src/appUrl.js";
 import { errorResponse } from "../server/src/error-response.js";
@@ -378,6 +379,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (ADMIN_ONLY.has(actionName) && role !== "admin") {
       return res.status(403).json({ error: "Solo el administrador del hogar puede realizar esta operación." });
+    }
+
+    // Paso 3 de los dos seguros (2026-12-08): el switch para apagar
+    // módulos. El control real vive aquí, no en la interfaz: si el módulo
+    // de la acción está apagado, se rechaza con 400 aunque el cliente la
+    // llame directo (mismo patrón que la DIOT sin premium). La lista es
+    // global (vale para todos los hogares) y se lee tolerante: sin la
+    // tabla app_settings ningún módulo está apagado. El propio switch
+    // (setModuleDisabled) y getOverview (que devuelve la lista) no están
+    // en el mapa y nunca se bloquean.
+    const disabledModule = MODULE_OF_ACTION[actionName];
+    if (disabledModule && (await isModuleDisabled(db, disabledModule))) {
+      return res.status(400).json({ error: moduleDisabledMessage(disabledModule) });
     }
 
     const args = action.request.parse(rawArgs);
