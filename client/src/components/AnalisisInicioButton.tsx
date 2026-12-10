@@ -35,9 +35,14 @@ interface Props {
   month: string;
   monthNet: number;
   onOpen: () => void;
+  // M07 (2026-12-09): el botón nace apagado mientras el hogar tenga
+  // menos de 10 movimientos; totalMovements es data.totalMovements de
+  // getOverview (el mismo conteo que usa la guía «Empiece aquí»).
+  disabled?: boolean;
+  totalMovements?: number;
 }
 
-export function AnalisisInicioButton({ householdId, month, monthNet, onOpen }: Props) {
+export function AnalisisInicioButton({ householdId, month, monthNet, onOpen, disabled, totalMovements }: Props) {
   const [open, setOpen] = useState(false);
   const q = useQuery({
     queryKey: ["analisis", householdId, month],
@@ -99,12 +104,19 @@ export function AnalisisInicioButton({ householdId, month, monthNet, onOpen }: P
       <button
         type="button"
         onClick={() => setOpen(true)}
+        disabled={disabled}
         aria-label="Ver el análisis financiero"
-        className="w-full text-left rounded-xl border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-2.5 flex items-center justify-between gap-2"
+        className="w-full text-left rounded-xl border-2 border-[var(--accent)] bg-[var(--surface)] px-3 py-2.5 flex items-center justify-between gap-2 disabled:opacity-50"
       >
         <span className="font-bold">Análisis financiero</span>
         <span aria-hidden="true" className="text-[var(--accent)] font-bold text-lg leading-none">›</span>
       </button>
+      {disabled && (
+        <div className="mt-2">
+          <p className="text-sm text-[var(--dim)]">Registre 10 movimientos para ver su análisis.</p>
+          <p className="text-sm text-[var(--dim)]">Lleva {totalMovements ?? 0} de 10 movimientos.</p>
+        </div>
+      )}
       {open && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3"

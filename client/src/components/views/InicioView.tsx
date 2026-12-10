@@ -31,6 +31,8 @@ export default function InicioView({ ctx }: { ctx: any }) {
   cashDefaultId,
   catDetail,
   data,
+  dismissFirstGuide,
+  firstGuideOpen,
   fmtMonth,
   getAccName,
   getCatName,
@@ -38,6 +40,11 @@ export default function InicioView({ ctx }: { ctx: any }) {
   goTab,
   goToForm,
   goalsSum,
+  guideStep1,
+  guideStep2,
+  guideStep3,
+  guideStep4,
+  hh,
   homeMovSummary,
   homeMovs,
   impEditFundId,
@@ -51,6 +58,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
   netVar,
   openCoquitoForBudget,
   openInicioMovement,
+  openNewMovement,
   openTandaDetail,
   openTandaImpEditor,
   payBudAssignPendingSql,
@@ -82,6 +90,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
   setImpEditValue,
   setIncExpDetail,
   setPayBudAssignPendingSql,
+  setPersStep,
   setQuickBud,
   setQuickBudAcc,
   setQuickBudAccError,
@@ -114,10 +123,40 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 Análisis; con Análisis apagado no se muestran. */}
             {!isModuleOff("analisis") && (<>
             <div className="mb-4 md:mb-6">
-              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} onOpen={() => goFinanzas("analisis-financiero")} />
+              {/* M07 (2026-12-09): el botón nace apagado mientras el hogar
+                  tenga menos de 10 movimientos (data.totalMovements de
+                  getOverview); al llegar a 10 se enciende solo al
+                  refrescarse getOverview. El candado es solo del botón
+                  de Inicio: el cajón sigue abriendo Análisis sin candado. */}
+              <AnalisisInicioButton householdId={data.household.id} month={s.currentMonth} monthNet={s.monthNet} disabled={data.totalMovements < 10} totalMovements={data.totalMovements} onOpen={() => goFinanzas("analisis-financiero")} />
             </div>
             <IvaPinnedCard householdId={data.household.id} onOpenDeclaration={() => goFinanzas("declaracion-iva")} />
             </>)}
+            {/* M07 (2026-12-09): la cáscara «Empiece aquí» vivía en App.tsx
+                antes de todas las ramas de módulo y se dibujaba encima de
+                cualquier módulo mientras estaba abierta, tapando el botón
+                Análisis en la primera pantalla. Ahora vive dentro de Inicio,
+                debajo del bloque de acceso a Análisis, y ya no aparece en
+                los demás módulos. Pasos, botones «Ir a …», ×, «Entendido» y
+                reglas de cierre intactos (viven en App.tsx). */}
+            {firstGuideOpen && (
+              <div className="mb-3 bg-[var(--surface)] border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5 sm:p-3.5" role="status">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-bold text-lg">Empiece aquí</h2>
+
+                  </div>
+                  <button type="button" aria-label="Cerrar la guía de inicio" onClick={dismissFirstGuide} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button>
+                </div>
+                <ol className="mt-3 space-y-2">
+                  <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep1?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep1?"✓":"1"}</span><div className="flex-1"><p className="text-sm font-bold">Agregue su primera cuenta</p><p className="text-sm text-[var(--dim)]">Sin cuenta no se puede registrar ningún gasto.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goToForm("cuentas","acc-name")}>Ir a Cuentas</button></li>
+                  {hh.mode==="personal" && <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep2?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep2?"✓":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su sueldo</p><p className="text-sm text-[var(--dim)]">Escriba su sueldo en Personal.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>{setPersStep(1); goTab("personal");}}>Ir a Personal</button></li>}
+                  <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep3?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep3?"✓":hh.mode==="personal"?"3":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su primer gasto</p><p className="text-sm text-[var(--dim)]">{hh.mode==="personal"?"Registre su gasto del día en Personal.":"Escriba el importe en Movimientos."}</p></div>{!isModuleOff("movimientos") && <button type="button" className={btnGhost+" shrink-0"} onClick={()=>{ if(hh.mode==="personal"){ setPersStep(1); goToForm("personal","pers-amt"); } else { openNewMovement("expense"); } }}>{hh.mode==="personal"?"Ir a Personal":"Ir a Movimientos"}</button>}</li>
+                  <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep4?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep4?"✓":hh.mode==="personal"?"4":"3"}</span><div className="flex-1"><p className="text-sm font-bold">Revise sus gráficas</p><p className="text-sm text-[var(--dim)]">{data.totalMovements>0?"Vea su gasto por categoría en Inicio.":"Cuando registre su primer movimiento o gasto, las gráficas se verán aquí."}</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goTab("inicio")}>Ir a Inicio</button></li>
+                </ol>
+                <button type="button" className={btnPrimary+" mt-3"} onClick={dismissFirstGuide}>Entendido</button>
+              </div>
+            )}
             {/* Sin cuentas no se puede registrar ningún gasto (2026-11-27):
                 tarjeta persistente, sin botón de cierre, hasta crear la
                 primera cuenta. Paso 3: con Cuentas apagado no hay botón

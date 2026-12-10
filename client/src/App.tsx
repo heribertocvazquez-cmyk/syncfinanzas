@@ -3722,6 +3722,7 @@ export function App(){
     // Paso 3 de los dos seguros: el interruptor de módulos.
     devModulesOpen,
     disabledModules,
+    dismissFirstGuide,
     isModuleOff,
     moduleSwitchError,
     setModuleDisabled,
@@ -3744,6 +3745,7 @@ export function App(){
     fbQuery,
     fbSaveError,
     filteredMovs,
+    firstGuideOpen,
     fmtMonth,
     focusField,
     fullName,
@@ -3793,6 +3795,10 @@ export function App(){
     goalTarget,
     goalWithdrawPreviewId,
     goalsSum,
+    guideStep1,
+    guideStep2,
+    guideStep3,
+    guideStep4,
     handleImportFile,
     handleInstallClick,
     hh,
@@ -3853,6 +3859,7 @@ export function App(){
     openGuideSegments,
     openInicioMovement,
     openLegalDoc,
+    openNewMovement,
     openRecForm,
     openTandaDetail,
     openTandaImpEditor,
@@ -4382,24 +4389,6 @@ export function App(){
       <main className="max-w-5xl mx-auto px-3 pt-4" style={{ paddingBottom: "calc(80px + env(safe-area-inset-bottom, 0px))" }}>
         {renderTokenInviteBanner()}
         {resetDone && <div className="mb-3 bg-[var(--surface)] border-2 border-[var(--green)] rounded-2xl p-4 sm:p-5 flex items-start gap-2" role="status"><p className="text-sm flex-1"><b>Datos eliminados.</b> Empiece de nuevo.</p><button type="button" aria-label="Cerrar el aviso de reinicio completado" onClick={()=>setResetDone(false)} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button></div>}
-        {firstGuideOpen && (
-          <div className="mb-3 bg-[var(--surface)] border-2 border-[var(--gold)] rounded-2xl p-4 sm:p-5 sm:p-3.5" role="status">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display font-bold text-lg">Empiece aquí</h2>
-                
-              </div>
-              <button type="button" aria-label="Cerrar la guía de inicio" onClick={dismissFirstGuide} className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold">×</button>
-            </div>
-            <ol className="mt-3 space-y-2">
-              <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep1?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep1?"✓":"1"}</span><div className="flex-1"><p className="text-sm font-bold">Agregue su primera cuenta</p><p className="text-sm text-[var(--dim)]">Sin cuenta no se puede registrar ningún gasto.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goToForm("cuentas","acc-name")}>Ir a Cuentas</button></li>
-              {hh.mode==="personal" && <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep2?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep2?"✓":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su sueldo</p><p className="text-sm text-[var(--dim)]">Escriba su sueldo en Personal.</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>{setPersStep(1); goTab("personal");}}>Ir a Personal</button></li>}
-              <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep3?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep3?"✓":hh.mode==="personal"?"3":"2"}</span><div className="flex-1"><p className="text-sm font-bold">Registre su primer gasto</p><p className="text-sm text-[var(--dim)]">{hh.mode==="personal"?"Registre su gasto del día en Personal.":"Escriba el importe en Movimientos."}</p></div>{!isModuleOff("movimientos") && <button type="button" className={btnGhost+" shrink-0"} onClick={()=>{ if(hh.mode==="personal"){ setPersStep(1); goToForm("personal","pers-amt"); } else { openNewMovement("expense"); } }}>{hh.mode==="personal"?"Ir a Personal":"Ir a Movimientos"}</button>}</li>
-              <li className="flex gap-2 items-start"><span className={`shrink-0 w-7 h-7 rounded-full ${guideStep4?"bg-[var(--green)] text-[var(--bg)]":"bg-[var(--accent)] text-[var(--accent-text)]"} font-bold flex items-center justify-center text-sm`}>{guideStep4?"✓":hh.mode==="personal"?"4":"3"}</span><div className="flex-1"><p className="text-sm font-bold">Revise sus gráficas</p><p className="text-sm text-[var(--dim)]">{data.totalMovements>0?"Vea su gasto por categoría en Inicio.":"Cuando registre su primer movimiento o gasto, las gráficas se verán aquí."}</p></div><button type="button" className={btnGhost+" shrink-0"} onClick={()=>goTab("inicio")}>Ir a Inicio</button></li>
-            </ol>
-            <button type="button" className={btnPrimary+" mt-3"} onClick={dismissFirstGuide}>Entendido</button>
-          </div>
-        )}
         {!appInstalled && !installDismissed && <div className="mb-3"><InstallCard installed={appInstalled} onInstall={handleInstallClick} onDismiss={dismissInstall} /></div>}
         {effTab==="inicio" && (<ModuleBoundary module="inicio" moduleLabel="Inicio" onGoHome={() => goTab("inicio")} render={() => (
           <Suspense fallback={InicioViewFallback}><InicioView ctx={moduleCtx} /></Suspense>
