@@ -5,7 +5,10 @@
 // los mismos que tenía en línea. Todo lo que la vista usaba del ámbito
 // de App llega en `ctx` (un solo objeto, construido en App.tsx); lo
 // demás se importa aquí como antes.
-import { signOut } from "../../api";
+import { useState } from "react";
+import { fetchSession, signOut } from "../../api";
+import { supabase } from "../../supabase";
+import { passwordChecks } from "../AuthGate";
 import { CollapsibleCard } from "../CollapsibleCard";
 import { PasskeySettings } from "../PasskeySettings";
 import { pinLock } from "../../lib/pin";
@@ -65,6 +68,71 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
     const d = Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / 86400000);
     return Number.isNaN(d) ? null : d;
   })();
+  // Cambiar contraseña (2026-12-09): la app no tenía cambio de contraseña
+  // para un usuario que ya entró — el único updateUser vivía en el modo
+  // recovery de AuthGate. La tarjeta pide la contraseña actual, la
+  // verifica y luego cambia la contraseña con el mismo llamado que usa
+  // recovery. El estado y la lógica viven aquí, en la vista, y no en
+  // App.tsx: así este cambio no se cruza con el trabajo paralelo de
+  // borradores del gasto (App.tsx + persDraftPref.ts). No se revocan las
+  // otras sesiones en esta versión.
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwNew2, setPwNew2] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [pwMsg, setPwMsg] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  async function changePassword() {
+    setPwError("");
+    setPwMsg("");
+    if (!pwCurrent || !pwNew || !pwNew2) {
+      setPwError("Escriba su contraseña actual y la nueva.");
+      return;
+    }
+    if (pwNew !== pwNew2) {
+      setPwError("La contraseña nueva no coincide con la repetición.");
+      return;
+    }
+    const check = passwordChecks(pwNew);
+    if (!check.ok) {
+      setPwError(check.message);
+      return;
+    }
+    setPwBusy(true);
+    try {
+      // El correo para verificar la contraseña actual sale de la sesión
+      // del servidor (fetchSession), como App hace para myEmail.
+      const sessionUser = await fetchSession().catch(() => null);
+      const email = (sessionUser?.email || "").trim().toLowerCase();
+      if (!email) throw new Error("No se pudo verificar su sesión. Inicie sesión de nuevo.");
+      // signInWithPassword verifica la contraseña actual Y deja la sesión
+      // en memoria en este cliente, que es la que updateUser necesita: el
+      // cliente no persiste la sesión (la sesión de la app vive en la
+      // cookie del servidor), así que sin este paso updateUser no tendría
+      // con qué llamar a Supabase.
+      // OJO: esta verificación va directa a Supabase Auth y no consulta la
+      // tabla auth_lockouts de la app (el borrado de cuenta y el registro
+      // de passkey sí la consultan, porque verifican en el servidor con
+      // checkCurrentPassword). Supabase Auth sí limita los intentos por su
+      // lado. Si se quiere el mismo bloqueo de 5 intentos de la app, la
+      // verificación tendría que pasar por una acción del servidor.
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password: pwCurrent });
+      if (signInError) {
+        setPwError("La contraseña actual no es correcta.");
+        return;
+      }
+      const { error: updateError } = await supabase.auth.updateUser({ password: pwNew });
+      if (updateError) throw new Error("No se pudo cambiar su contraseña. Inténtelo de nuevo.");
+      setPwCurrent("");
+      setPwNew("");
+      setPwNew2("");
+      setPwMsg("Su contraseña se cambió.");
+    } catch (e) {
+      setPwError(e instanceof Error ? e.message : "No se pudo cambiar su contraseña. Inténtelo de nuevo.");
+    } finally {
+      setPwBusy(false);
+    }
+  }
   return (
           <section className="max-w-2xl space-y-6">
             <div>
@@ -88,6 +156,21 @@ export default function SeguridadView({ ctx }: { ctx: any }) {
                 <li>Acceso con Face ID o huella en este dispositivo (opcional).</li>
                 <li>Cierre de sesión en este dispositivo.</li>
               </ul>
+            </CollapsibleCard>
+            <CollapsibleCard flat
+              toggleLabel="la contraseña de su cuenta"
+              title={<h3 className="font-display font-bold text-lg">Cambiar contraseña</h3>}
+              above={<p className="text-sm text-[var(--dim)] mt-1">La contraseña con la que entra a la app</p>}
+            >
+              <p className="text-sm text-[var(--dim)] mt-1">Para cambiarla, escriba su contraseña actual y luego la nueva. La nueva debe tener mínimo 12 caracteres, con mayúscula, minúscula, número y símbolo.</p>
+              <div className="mt-3 space-y-2">
+                <div><Label htmlFor="change-password-current">Contraseña actual</Label><input id="change-password-current" aria-label="Contraseña actual" type="password" autoComplete="current-password" className={inputCls} value={pwCurrent} onChange={e=>setPwCurrent(e.target.value)} /></div>
+                <div><Label htmlFor="change-password-new">Contraseña nueva</Label><input id="change-password-new" aria-label="Contraseña nueva" type="password" autoComplete="new-password" className={inputCls} value={pwNew} onChange={e=>setPwNew(e.target.value)} /></div>
+                <div><Label htmlFor="change-password-new2">Repita la contraseña nueva</Label><input id="change-password-new2" aria-label="Repita la contraseña nueva" type="password" autoComplete="new-password" className={inputCls} value={pwNew2} onChange={e=>setPwNew2(e.target.value)} /></div>
+              </div>
+              {pwError && <p className="text-sm text-[var(--red)] mt-2" role="alert">{pwError}</p>}
+              {pwMsg && <p className="text-sm text-[var(--green)] mt-2">{pwMsg}</p>}
+              <button type="button" aria-label="Cambiar contraseña" className={btnPrimary + " mt-3"} disabled={pwBusy || !pwCurrent || !pwNew || !pwNew2} onClick={()=>void changePassword()}>{pwBusy ? "Cambiando…" : "Cambiar contraseña"}</button>
             </CollapsibleCard>
             <CollapsibleCard flat
               toggleLabel="el bloqueo con PIN"
