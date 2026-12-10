@@ -54,6 +54,7 @@ import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from 
 import { readIvaReminderChoice, readIvaReminderOn, writeIvaReminderOn } from "./lib/ivaReminderPref";
 import { decryptBackup, encryptBackup, isEncryptedBackup } from "./lib/backupCrypto";
 import { readBackupReminderOn, writeBackupReminderOn } from "./lib/backupReminderPref";
+import { PERS_DRAFT_MAX_PHOTO_BYTES, clearPersDraft, readPersDraft, writePersDraft, type PersDraft } from "./lib/persDraftPref";
 import { logUsageEvent } from "./lib/usageLog";
 import { readQuickShortcuts, toggleQuickShortcut, writeQuickShortcuts, type QuickShortcutId } from "./lib/quickBar";
 // Paso 3 de los dos seguros (2026-12-08): el switch para apagar módulos.
@@ -2126,7 +2127,66 @@ export function App(){
   // nombre leído) y la fecha leída se quedaban, así que el siguiente gasto
   // heredaba el anterior.
   const resetMvForm=()=>{ setMvType("expense"); setMvStep(1); setMvAmount(""); setMvCurrency(""); setMvConversionPendingSql(false); setMvConcept(""); setMvAccount(""); setMvAccountError(""); setMvToAccount(""); setMvCat(""); setMvSub(""); setMvBudget(null); setMvDate(todayISO()); setMvVis("shared"); setMvProfile(""); setMvMore(false); setEditingMv(null); setReceipt(null); setOcrDetailMv(null); setMvEditedItems(null); setOcrLabelMv(""); setOcrNewCatName(""); setOcrNoticeMv(""); setOcrErrorMv(""); setOcrErrDetailMv(""); setOcrProgressMv(""); setOcrBusyMv(false); setOcrDateCheckMv(null); setOcrDateErrorMv(""); setAppliedRuleMv(null); setVoiceNoticeMv(""); setVoiceErrorMv(""); setVoiceBusyMv(false); setNewSubName(""); setNewCatName(""); setMvRepeat(false); setMvRepeatFreq("monthly"); setMvRepeatDay(""); setMvRepeatWeekday(""); setMvRepeatError(""); setMvSplit(false); setMvSplitLines([]); setEditingSplitGroup(null); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); };
-  const resetPersForm=()=>{ setPersAmt(""); setPersConcept(""); setPersReceipt(null); setPersCat(""); setPersAccount(""); setPersAccountError(""); setAppliedRulePers(null); setPersStep(1); setPersMore(false); setOcrDetailPers(null); setOcrLabelPers(""); setOcrNewCatName(""); setOcrNoticePers(""); setOcrErrorPers(""); setOcrErrDetailPers(""); setOcrProgressPers(""); setOcrBusyPers(false); setVoiceNoticePers(""); setVoiceErrorPers(""); setVoiceBusyPers(false); setNewCatName(""); };
+  const resetPersForm=()=>{ clearPersDraft(); setPersAmt(""); setPersConcept(""); setPersReceipt(null); setPersCat(""); setPersAccount(""); setPersAccountError(""); setAppliedRulePers(null); setPersStep(1); setPersMore(false); setOcrDetailPers(null); setOcrLabelPers(""); setOcrNewCatName(""); setOcrNoticePers(""); setOcrErrorPers(""); setOcrErrDetailPers(""); setOcrProgressPers(""); setOcrBusyPers(false); setVoiceNoticePers(""); setVoiceErrorPers(""); setVoiceBusyPers(false); setNewCatName(""); };
+  // Borrador del gasto del día (M08, #6, 2026-12-09): vive en el
+  // dispositivo (localStorage, persDraftPref.ts, patrón del asistente del
+  // plan financiero). Al cambiar de módulo NO se pierde —todo el estado
+  // vive en App—; lo que lo pierde es que termine la sesión (recarga,
+  // PWA expulsada, actualización de versión). Por eso se persiste aquí.
+  // Se restaura solo si es del mismo hogar y de hoy; si no, se descarta
+  // (y se vacía el formulario, para no dejar el borrador rancio del
+  // hogar anterior). Si la categoría guardada ya no está activa
+  // (archivada por M28 o borrada), se deja «Sin categoría» y se conserva
+  // el resto. La foto se restaura como data URI, lista para guardar o
+  // para volver a leer.
+  const persDraftHydratedRef=useRef<number|null>(null);
+  const persDraftSkipWriteRef=useRef(false);
+  useEffect(()=>{
+    const hid=data?.household?.id;
+    if(hid==null) return;
+    if(persDraftHydratedRef.current===hid) return;
+    persDraftHydratedRef.current=hid;
+    persDraftSkipWriteRef.current=true;
+    const d=readPersDraft();
+    if(!d || d.householdId!==hid || d.date!==todayISO()){
+      clearPersDraft();
+      resetPersForm();
+      return;
+    }
+    const catOk=d.cat==="" || (data?.categories ?? []).some((c:any)=>String(c.id)===d.cat && c.isActive!==0);
+    setPersAmt(d.amt || "");
+    setPersConcept(d.concept || "");
+    setPersCat(catOk ? d.cat : "");
+    setPersAccount(d.account || "");
+    setPersStep(d.step>=1 && d.step<=3 ? d.step : 1);
+    if(d.receiptBase64 && d.receiptMime) setPersReceipt({dataBase64:d.receiptBase64, mimeType:d.receiptMime, preview:`data:${d.receiptMime};base64,${d.receiptBase64}`});
+  },[data?.household?.id]);
+  // Escritura del borrador (debounce corto): al cambiar cada campo y al
+  // elegir o quitar la foto. La foto solo se escribe al elegirla o
+  // quitarla, no con cada tecla (pesa cientos de KB); el debounce cubre
+  // el texto. Un formulario totalmente vacío BORRA el borrador guardado:
+  // si no, vaciar el formulario dejaría el borrador viejo y al recargar
+  // resucitaría; y tras descartar o guardar se re-creaba un borrador
+  // vacío. La cuenta NO cuenta como contenido: es el efectivo por
+  // defecto, no algo escrito; solo se guarda como parte de un borrador
+  // con importe, concepto, categoría o foto. El primer efecto tras
+  // restaurar se salta (el estado que lee es el anterior a la
+  // restauración, no el restaurado).
+  const persDraftTimerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
+  useEffect(()=>{
+    const hid=data?.household?.id;
+    if(hid==null) return;
+    if(persDraftHydratedRef.current!==hid) return;
+    if(persDraftSkipWriteRef.current){ persDraftSkipWriteRef.current=false; return; }
+    if(!persAmt && !persConcept && !persCat && !persReceipt){ clearPersDraft(); return; }
+    if(persDraftTimerRef.current) clearTimeout(persDraftTimerRef.current);
+    persDraftTimerRef.current=setTimeout(()=>{
+      const d:PersDraft={householdId:hid, date:todayISO(), amt:persAmt, concept:persConcept, cat:persCat, account:persAccount, step:persStep};
+      if(persReceipt && persReceipt.dataBase64.length<=PERS_DRAFT_MAX_PHOTO_BYTES){ d.receiptBase64=persReceipt.dataBase64; d.receiptMime=persReceipt.mimeType; }
+      writePersDraft(d);
+    },400);
+    return ()=>{ if(persDraftTimerRef.current) clearTimeout(persDraftTimerRef.current); };
+  },[persAmt,persConcept,persCat,persAccount,persStep,persReceipt,data?.household?.id]);
   // Registro rápido desde Inicio: se queda en Inicio y abre el formulario
   // de movimientos en un pop-up, sin ir a Movimientos. Al guardar, el
   // pop-up se cierra y el tablero se actualiza. El ref espeja el estado
@@ -2542,7 +2602,14 @@ export function App(){
   // el campo queda vacío y la regla de cuenta obligatoria pide elegir una.
   const cashDefaultId = useMemo(()=> data?.defaultCashAccountId!=null ? String(data.defaultCashAccountId) : "", [data]);
   useEffect(()=>{ if(!mvAccount && cashDefaultId) setMvAccount(cashDefaultId); },[mvAccount, cashDefaultId]);
-  useEffect(()=>{ if(!persAccount && cashDefaultId) setPersAccount(cashDefaultId); },[persAccount, cashDefaultId]);
+  // La cuenta por defecto es el efectivo. Pero si hay un borrador válido
+  // del gasto del día (mismo hogar, hoy) con cuenta guardada, la cuenta
+  // la pone la restauración, no este efecto: ambos corren en el mismo
+  // commit al llegar los datos y este ve persAccount vacío (el valor del
+  // render, anterior a la restauración), así que sin la guarda el
+  // efectivo pisaba la cuenta restaurada. Si el borrador no tiene cuenta
+  // (la persona la quitó), el efectivo sigue aplicando como hoy.
+  useEffect(()=>{ if(!persAccount && cashDefaultId){ const d=readPersDraft(); const hid=data?.household?.id; if(!(d && hid!=null && d.householdId===hid && d.date===todayISO() && d.account)) setPersAccount(cashDefaultId); } },[persAccount, cashDefaultId]);
   // Al cambiar el mes que muestra el tablero, la lista de Inicio vuelve a mostrar solo los 5 más recientes.
   useEffect(()=>{ setShowAllHomeMovs(false); },[data?.summary?.currentMonth]);
   // NAVIDAD 2026 (revertir en enero, ver REVERTIR-NAVIDAD-2026.md): el
@@ -2982,7 +3049,7 @@ export function App(){
   // «Nuevo» sin cuentas (A1, 2026-11-27): sin cuenta no se puede
   // registrar ningún gasto, así que «Nuevo» abre Cuentas en lugar del
   // formulario, donde el bloqueo solo se descubriría al final.
-  const openNewMovement=(t:"income"|"expense")=>{ if(isModuleOff("movimientos")) return; if(data.accounts.length===0){ goToForm("cuentas","acc-name"); return; } setEditingMv(null); setMvType(t); setMvCat(""); setMvSub(""); setMvStep(1); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); goToForm("movimientos","mv-amount"); };
+  const openNewMovement=(t:"income"|"expense")=>{ if(isModuleOff("movimientos")) return; if(data.accounts.length===0){ goToForm("cuentas","acc-name"); return; } resetMvForm(); setMvType(t); goToForm("movimientos","mv-amount"); };
   // Guía «Empiece aquí» (2026-11-27): el paso 1 es la cuenta en los dos
   // modos — sin cuenta no se puede registrar ningún gasto. Personal tiene
   // 4 pasos (cuenta, sueldo, gasto, gráficas); Familiar, 3.
@@ -3342,6 +3409,7 @@ export function App(){
     <p className="text-xs text-[var(--dim)] mt-1">La marca no cambia el IVA.</p>
   </div>}
   <button type="button" className={btnPrimary+" w-full"} disabled={!mvAmount} onClick={()=>{setMvStep(2); scrollFormTop("mv-form");}}>Siguiente</button>
+  {editingMv==null && <button type="button" aria-label="Limpiar formulario" className={btnGhost+" w-full"} onClick={()=>resetMvForm()}>Limpiar</button>}
   </>}
   {mvStep===2 && <>
   {mvType!=="transfer" && !mvSplit && <>
@@ -3494,7 +3562,7 @@ export function App(){
   {mvSplit && !mvSplitValid && <p className="text-sm text-[var(--red)]">{mvSplitDupCat ? "No repita la misma categoría en la división." : mvSplitLines.some(l=>l.categoryId==="" || !(Number(l.amount)>0)) ? "Cada parte necesita categoría e importe mayor que cero." : `Las partes deben sumar ${money(Number(mvAmount)||0)}: ${mvSplitDiff>0 ? `faltan ${money(mvSplitDiff)}` : `sobran ${money(-mvSplitDiff)}`}.`}</p>}
   {saveMv.error && <p className="text-sm text-[var(--red)]">{String(saveMv.error)}</p>}
   <div className="flex gap-2"><button type="button" className={btnGhost+" flex-1"} onClick={()=>{setMvStep(2); scrollFormTop("mv-form");}}>Atrás</button><button className={btnPrimary+" flex-1"} disabled={saveMv.isPending || !mvAmount || (mvSplit && !mvSplitValid)}>{saveMv.isPending?"Guardando…":editingMv?"Guardar cambios":"Finalizar"}</button></div>
-  {editingMv && <button type="button" className={btnGhost+" w-full"} onClick={()=>{setEditingMv(null);setEditingSplitGroup(null);setMvStep(1);}}>Cancelar edición</button>}
+  {editingMv && <button type="button" className={btnGhost+" w-full"} onClick={()=>{resetMvForm();}}>Cancelar edición</button>}
   {data.accounts.length===0 && <Help>Si no tiene cuentas, los movimientos se descuentan de Efectivo.</Help>}
   </>}
 </form>
