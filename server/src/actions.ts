@@ -2407,6 +2407,22 @@ async function readParticipantExtras(db: Ctx["db"], householdId: number): Promis
   } catch { /* columnas aún no creadas */ }
   return out;
 }
+// Receptor de un periodo de tanda: misma resolución que el calendario de
+// assembleTandaView (manda el turno extra por reasignación; si no, el
+// drawOrder del participante activo, nunca el excluido). Lo usan los
+// candados de pago de la regla «pagas 5, recibes 5» (2026-12-11): en su
+// propio periodo el receptor NO paga.
+function receiverIdOfPeriod(
+  parts: { id: number; drawOrder?: number | null; excluded?: number }[],
+  extras: Map<number, { extraDrawOrder: number | null; replacesParticipantId: number | null }>,
+  quincenaIndex: number,
+): number | null {
+  const extra = parts.find((x) => (extras.get(x.id)?.extraDrawOrder ?? null) === quincenaIndex + 1);
+  if (extra) return extra.id;
+  const holder = [...parts].sort((a, b) => (a.drawOrder ?? 999) - (b.drawOrder ?? 999)).find((x) => x.drawOrder === quincenaIndex + 1);
+  if (holder && holder.excluded !== 1) return holder.id;
+  return null;
+}
 // Comprobante y verificación de una multa (candado espejo del de pagos).
 async function readFineProofs(db: Ctx["db"], householdId: number): Promise<Map<number, { proofBlobKey: string | null; verified: number; fundEntryId: number | null }>> {
   const out = new Map<number, { proofBlobKey: string | null; verified: number; fundEntryId: number | null }>();
@@ -2488,7 +2504,7 @@ async function storeTandaProof(ctx: Ctx, householdId: number, proof: { dataBase6
 // Devuelve un mapa participantId → pendiente (solo reemplazos).
 function replacementPendingMap(
   td: { startDate: string; cadenceDays?: number | null; participantCount: number; amountPerQuincena: number },
-  parts: { id: number }[],
+  parts: { id: number; drawOrder?: number | null }[],
   paysForTanda: { participantId: number; quincenaIndex: number; status: string }[],
   extras: Map<number, { extraDrawOrder: number | null; replacesParticipantId: number | null }>,
   todayStr: string,
@@ -2498,8 +2514,13 @@ function replacementPendingMap(
   for (const pt of parts) {
     const replacedId = extras.get(pt.id)?.replacesParticipantId ?? null;
     if (replacedId == null) continue;
+    // Regla «pagas 5, recibes 5» (2026-12-11): el reemplazo hereda el
+    // drawOrder del excluido y con él la exención de ese periodo: no debe
+    // cubrir el periodo que el excluido no pagó por ser su turno.
+    const inheritedTurn = pt.drawOrder ?? null;
     let pending = 0;
     for (let i = 0; i < td.participantCount; i++) {
+      if (inheritedTurn != null && i + 1 === inheritedTurn) continue;
       const dueDate = addDays(td.startDate, i * cadence);
       if (dueDate >= todayStr) continue;
       const paidByEither = paysForTanda.some((pay) => pay.quincenaIndex === i && (pay.participantId === replacedId || pay.participantId === pt.id) && pay.status === "paid");
@@ -2795,6 +2816,30 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
       // los participantes que ya existen.
     }
   }
+  // Regla «pagas 5, recibes 5» (2026-12-11): en su propio periodo el receptor
+  // NO paga. Una celda (participante, periodo) es exenta cuando el
+  // participante es el receptor de ese periodo y no tiene un pago PAGADO
+  // registrado en él. El pago pagado ya registrado es historia (Periodo 1
+  // de Tanda Saul, cerrado con el receptor pagando): se conserva y el
+  // periodo sigue contando como debido y pagado para él; la regla aplica
+  // desde el Periodo 2 en adelante y la cuenta se ajusta de 11 a 10.
+  const paidByPartPeriod = new Set(tandaPaysR.filter((p) => p.status === "paid").map((p) => `${p.tandaId}:${p.participantId}:${p.quincenaIndex}`));
+  const isExemptCell = (tandaId: number, participantId: number, idx: number): boolean => {
+    if (receiverIdOfPeriod(tandaPartsR.filter((x) => x.tandaId === tandaId), participantExtras, idx) !== participantId) return false;
+    return !paidByPartPeriod.has(`${tandaId}:${participantId}:${idx}`);
+  };
+  // Variante «Fuerza 10 para todos» (2026-12-11 13:49 CST, decisión de
+  // Heriberto): el pago PAGADO del receptor en su propio periodo (Periodo 1
+  // de Tanda Saul) se EXCLUYE de las estadísticas de conteo, para que su
+  // cuenta lea 10/10 como todos. El pago pagado y la entrega de $11,000 del
+  // Periodo 1 SE QUEDAN como historia: nada se borra, ningún movimiento se
+  // reescribe, ningún monto cambia. Solo el conteo lo excluye — la vista
+  // mostrará $11,000 entregados contra $10,000 contados (inconsistencia
+  // aceptada por Heriberto). Solo se usa en dueCount/paidCount; la racha,
+  // la asistencia y el calendario siguen usando isExemptCell (la historia
+  // pagada sigue contando ahí).
+  const isCountExemptCell = (tandaId: number, participantId: number, idx: number): boolean =>
+    receiverIdOfPeriod(tandaPartsR.filter((x) => x.tandaId === tandaId), participantExtras, idx) === participantId;
   const statsForName = (name:string) => {
     const key = name.trim().toLowerCase();
     const myParts = tandaPartsR.filter(x=>x.name.trim().toLowerCase()===key);
@@ -2803,10 +2848,13 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
     let dueCount = 0; let paidCount = 0; let onTime = 0; let earlySum = 0; let earlyN = 0;
     for (const td2 of tandasR) {
       const cadence = td2.cadenceDays || 15;
-      for (let i=0;i<td2.participantCount;i++) { if (dueDateOf(td2.startDate, cadence, i) <= todayStr) dueCount += myParts.filter(x=>x.tandaId===td2.id).length; }
+      for (let i=0;i<td2.participantCount;i++) { if (dueDateOf(td2.startDate, cadence, i) <= todayStr) dueCount += myParts.filter(x=>x.tandaId===td2.id && !isCountExemptCell(td2.id, x.id, i)).length; }
     }
     for (const pay of myPays) {
       if (pay.status !== "paid") continue;
+      // Fuerza 10: el pago pagado del receptor en su propio periodo no
+      // cuenta (tampoco en puntualidad: el denominador es solo lo contado).
+      if (isCountExemptCell(pay.tandaId, pay.participantId, pay.quincenaIndex)) continue;
       paidCount++;
       const td2 = tandasR.find(x=>x.id===pay.tandaId); if (!td2 || !pay.paidDate) continue;
       const due = dueDateOf(td2.startDate, td2.cadenceDays || 15, pay.quincenaIndex);
@@ -2827,6 +2875,9 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
         for (let i=0;i<td2.participantCount;i++) {
           const due = dueDateOf(td2.startDate, cadence, i);
           if (due > todayStr) continue;
+          // En su turno no paga: el periodo exento no rompe la racha.
+          const myRowsHere = myParts.filter(x=>x.tandaId===td2.id);
+          if (myRowsHere.length > 0 && myRowsHere.every(x=>isExemptCell(td2.id, x.id, i))) continue;
           const pay = myPays.find(x=>x.tandaId===td2.id && x.quincenaIndex===i);
           rounds.push({ due, onTime: !!pay && pay.status==="paid" && !!pay.paidDate && dayDiff(due, pay.paidDate) >= 0 });
         }
@@ -2852,7 +2903,13 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
     const holder = ordered.find(x=>x.drawOrder===i+1) || null;
     const recv = extra ?? (holder && (holder as unknown as { excluded?: number }).excluded !== 1 ? holder : null);
     const turnNote = extra ? "reasignado" : holder && (holder as unknown as { excluded?: number }).excluded === 1 ? "por_asignar" : holder && (participantExtras.get(holder.id)?.replacesParticipantId ?? null) != null ? "reasignado" : null;
-    return { index: i, date: addDays(td.startDate, i*cadence), receiverName: recv? recv.name : null, receiverId: recv? recv.id : null, amount: Math.round(td.amountPerQuincena*td.participantCount*100)/100, turnNote };
+    // Regla «pagas 5, recibes 5» (2026-12-11): el pote de un periodo es lo
+    // que aportan quienes lo deben — todos menos el receptor (exento),
+    // salvo historia ya pagada por el receptor (Periodo 1 de Saul:
+    // 11 × monto; los demás periodos, 10 × monto; Pati, 5 × monto).
+    const grandfathered = recv != null && paidByPartPeriod.has(`${td.id}:${recv.id}:${i}`);
+    const payers = td.participantCount - 1 + (grandfathered ? 1 : 0);
+    return { index: i, date: addDays(td.startDate, i*cadence), receiverName: recv? recv.name : null, receiverId: recv? recv.id : null, amount: Math.round(td.amountPerQuincena*payers*100)/100, turnNote };
   });
   const orgName = td.organizerName || profilesR.find(p=>p.id===td.organizerProfileId)?.name || profilesR.find(p=>p.role==="admin")?.name || null;
   const orgKey = (orgName||"").trim().toLowerCase();
@@ -2892,13 +2949,16 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   };
   const elapsedDays = Math.max(0, dayDiff(todayStr, td.startDate));
   const attIndex = Math.min(td.participantCount - 1, Math.floor(elapsedDays / cadence));
-  const attCal = calendar[attIndex] || { index: 0, date: td.startDate, receiverName: null, receiverId: null, amount: Math.round(td.amountPerQuincena*td.participantCount*100)/100 };
+  const attCal = calendar[attIndex] || { index: 0, date: td.startDate, receiverName: null, receiverId: null, amount: Math.round(td.amountPerQuincena*Math.max(0, td.participantCount-1)*100)/100 };
   const attendance = {
     index: attIndex, date: attCal.date, receiverName: attCal.receiverName, receiverId: attCal.receiverId, amount: attCal.amount,
     items: parts.map(pt=>{
       const pay = paysOut.find(x=>x.participantId===pt.id && x.quincenaIndex===attIndex);
       let status = pay?.status || "pending";
       if (status === "pending" && attCal.date < todayStr) status = "late";
+      // Regla «pagas 5, recibes 5» (2026-12-11): el receptor no paga en su
+      // propio periodo — su fila es exenta, no «pendiente» ni «atrasado».
+      if (isExemptCell(td.id, pt.id, attIndex)) status = "exento";
       return { participantId: pt.id, name: pt.name, status, paidDate: pay?.paidDate ?? null, proofUrl: pay?.proofUrl ?? null, proofUrls: pay?.proofUrls ?? [], proofAmount: pay?.proofAmount ?? null, proofAmounts: pay?.proofAmounts ?? [], verified: pay?.verified ?? 0, reference: pay?.reference ?? null, verifiedByName: pay?.verifiedByName ?? null, verifiedAt: pay?.verifiedAt ?? null, fineAmount: pay?.fineAmount ?? 0 };
     }),
   };
@@ -2909,7 +2969,7 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
   const callerEmail = (ctx.user.email || "").trim().toLowerCase();
   const myPartRow = callerEmail ? parts.find(pp => (pp.email || "").trim().toLowerCase() === callerEmail) ?? null : null;
   const isOrganizerViewer = (myPartRow?.role === "organizador") || (opts.myProfileId != null && td.organizerProfileId === opts.myProfileId);
-  return { id: td.id, householdId: td.householdId, isAdmin: opts.isAdmin, myProfileId: opts.myProfileId, name: td.name, participantCount: td.participantCount, amountPerQuincena: td.amountPerQuincena, startDate: td.startDate, potPerQuincena: Math.round(td.amountPerQuincena*td.participantCount*100)/100, organizerName: orgName, organizerProfileId: td.organizerProfileId ?? null, frequency: td.frequency || "quincenal", cadenceDays: cadence, drawMode: td.drawMode || "random", coverageRule: (td as unknown as { coverageRule?: string }).coverageRule || "fondo", fineAmount: (td as unknown as { fineAmount?: number }).fineAmount ?? 0, meetingDay: (td as unknown as { meetingDay?: string }).meetingDay || "", treasurerProfileId: (td as unknown as { treasurerProfileId?: number | null }).treasurerProfileId ?? null, treasurerName, substituteProfileId: (td as unknown as { substituteProfileId?: number | null }).substituteProfileId ?? null, substituteName, turnsLocked: (td as unknown as { turnsLocked?: number }).turnsLocked ?? 0, importance: rows.tandaImportances.get(td.id) ?? 3, kind: tandaKinds.get(td.id) ?? "ordinaria", organizerRating, ratings: orgRatingsR.filter(r=>r.tandaId===td.id).map(r=>({ id: r.id, raterName: r.raterName, stars: r.stars, comment: r.comment ?? null })), invitations: tandaInvsR.filter(i=>i.tandaId===td.id).map(i=>({ id: i.id, email: i.email, invitedName: i.invitedName ?? null, status: i.status })), participants: parts.map(x=>{ const ex = participantExtras.get(x.id); const isOwnRow = callerEmail !== "" && (x.email || "").trim().toLowerCase() === callerEmail; return { id: x.id, name: x.name, email: x.email ?? null, drawOrder: x.drawOrder ?? null, fixedDrawOrder: rows.fixedDrawOrders.get(x.id) ?? null, cardLast4: (isOwnRow || opts.isAdmin || isOrganizerViewer) ? (x.cardLast4 ?? null) : null, joinedDate: x.joinedDate ?? null, role: (x as unknown as { role?: string }).role || "participante", excluded: (x as unknown as { excluded?: number }).excluded ?? 0, extraDrawOrder: ex?.extraDrawOrder ?? null, replacesParticipantId: ex?.replacesParticipantId ?? null, replacementPending: replacementPendingById.get(x.id) ?? 0, stats: statsForName(x.name) }; }), calendar, payments: paysOut, fines: finesOut, votes: votesOut, deliveries: deliveriesOut, fundEntries: fundEntriesOut, balances, attendance };
+  return { id: td.id, householdId: td.householdId, isAdmin: opts.isAdmin, myProfileId: opts.myProfileId, name: td.name, participantCount: td.participantCount, amountPerQuincena: td.amountPerQuincena, startDate: td.startDate, potPerQuincena: Math.round(td.amountPerQuincena*Math.max(0, td.participantCount-1)*100)/100, organizerName: orgName, organizerProfileId: td.organizerProfileId ?? null, frequency: td.frequency || "quincenal", cadenceDays: cadence, drawMode: td.drawMode || "random", coverageRule: (td as unknown as { coverageRule?: string }).coverageRule || "fondo", fineAmount: (td as unknown as { fineAmount?: number }).fineAmount ?? 0, meetingDay: (td as unknown as { meetingDay?: string }).meetingDay || "", treasurerProfileId: (td as unknown as { treasurerProfileId?: number | null }).treasurerProfileId ?? null, treasurerName, substituteProfileId: (td as unknown as { substituteProfileId?: number | null }).substituteProfileId ?? null, substituteName, turnsLocked: (td as unknown as { turnsLocked?: number }).turnsLocked ?? 0, importance: rows.tandaImportances.get(td.id) ?? 3, kind: tandaKinds.get(td.id) ?? "ordinaria", organizerRating, ratings: orgRatingsR.filter(r=>r.tandaId===td.id).map(r=>({ id: r.id, raterName: r.raterName, stars: r.stars, comment: r.comment ?? null })), invitations: tandaInvsR.filter(i=>i.tandaId===td.id).map(i=>({ id: i.id, email: i.email, invitedName: i.invitedName ?? null, status: i.status })), participants: parts.map(x=>{ const ex = participantExtras.get(x.id); const isOwnRow = callerEmail !== "" && (x.email || "").trim().toLowerCase() === callerEmail; return { id: x.id, name: x.name, email: x.email ?? null, drawOrder: x.drawOrder ?? null, fixedDrawOrder: rows.fixedDrawOrders.get(x.id) ?? null, cardLast4: (isOwnRow || opts.isAdmin || isOrganizerViewer) ? (x.cardLast4 ?? null) : null, joinedDate: x.joinedDate ?? null, role: (x as unknown as { role?: string }).role || "participante", excluded: (x as unknown as { excluded?: number }).excluded ?? 0, extraDrawOrder: ex?.extraDrawOrder ?? null, replacesParticipantId: ex?.replacesParticipantId ?? null, replacementPending: replacementPendingById.get(x.id) ?? 0, stats: statsForName(x.name) }; }), calendar, payments: paysOut, fines: finesOut, votes: votesOut, deliveries: deliveriesOut, fundEntries: fundEntriesOut, balances, attendance };
 }
 
 // El organizador de una tanda también participa en ella: paga cada
@@ -7917,6 +7977,16 @@ export const Actions = {
       // La cuenta elegida se valida ANTES de subir el comprobante: si no
       // vale, el pago no se guarda y no se sube nada.
       if (args.accountId != null) await resolveTandaPaymentAccount(db, ctx.user.id, ctx.user.email, args.accountId);
+      // Regla «pagas 5, recibes 5» (2026-12-11): en su propio periodo el
+      // receptor NO paga — el servidor es el candado, no solo el cliente.
+      // Se rechaza ANTES de subir el comprobante. Si ya existe un pago
+      // PAGADO del receptor en ese periodo es historia (Periodo 1 de
+      // Tanda Saul) y se permite actualizarlo (re-subir el comprobante).
+      const payParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+      const payExtras = await readParticipantExtras(db, args.householdId);
+      const rows = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
+      const mine = rows.find(r=>r.participantId===args.participantId && r.quincenaIndex===args.quincenaIndex);
+      if (receiverIdOfPeriod(payParts, payExtras, args.quincenaIndex) === args.participantId && mine?.status !== "paid") throw new Error(`En su turno no paga: en este periodo usted recibe $${Math.round(acc.tanda.amountPerQuincena*Math.max(0, acc.tanda.participantCount-1)*100)/100}.`);
       // Candado de pago (2026-11-26): pagado exige comprobante. Sin foto
       // solo se puede dejar pendiente o atrasado; el botón «Marcar pagado
       // sin comprobante» ya no existe en la pantalla.
@@ -7930,8 +8000,6 @@ export const Actions = {
       if (args.status === "paid" && proofList.length === 0) throw new Error("El pago requiere el comprobante.");
       const proofKeys: string[] = [];
       for (const p of proofList) proofKeys.push(await storeTandaProof(ctx, args.householdId, p));
-      const rows = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
-      const mine = rows.find(r=>r.participantId===args.participantId && r.quincenaIndex===args.quincenaIndex);
       const today = new Date(); const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
       // Fecha de pago leída del comprobante (opcional): si viene y es válida
       // se guarda; si no, se conserva la anterior o se usa hoy.
@@ -8007,6 +8075,10 @@ export const Actions = {
       const pays = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
       const mine = pays.find((r) => r.participantId === args.participantId && r.quincenaIndex === args.quincenaIndex);
       if (mine?.status === "paid") throw new Error("Ese pago ya está registrado como pagado.");
+      // Regla «pagas 5, recibes 5» (2026-12-11): en su propio periodo el
+      // receptor NO paga; tampoco por Mercado Pago.
+      const mpExtras = await readParticipantExtras(db, args.householdId);
+      if (receiverIdOfPeriod(parts, mpExtras, args.quincenaIndex) === args.participantId) throw new Error("En su turno no paga: en este periodo usted recibe.");
       const amount = td.amountPerQuincena;
       if (!(amount > 0)) throw new Error("La tanda no tiene un importe de pago válido.");
       const token = requireMpToken();
@@ -8081,6 +8153,18 @@ export const Actions = {
         throw new Error("Ese pago no tiene comprobante para verificar.");
       }
       if (args.verified && !mine.proofBlobKey) throw new Error("Ese pago no tiene comprobante para verificar.");
+      // Regla «pagas 5, recibes 5» (2026-12-11): no se verifica el pago del
+      // receptor en su propio periodo, salvo historia ya cerrada (periodo
+      // vencido, como el Periodo 1 de Tanda Saul). Retirar la verificación
+      // siempre se permite.
+      if (args.verified) {
+        const vParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+        const vExtras = await readParticipantExtras(db, args.householdId);
+        if (receiverIdOfPeriod(vParts, vExtras, args.quincenaIndex) === args.participantId) {
+          const due = dueDateOf(acc.tanda.startDate, acc.tanda.cadenceDays || 15, args.quincenaIndex);
+          if (due >= todayStr) throw new Error("En su turno no paga: ese pago no debió registrarse.");
+        }
+      }
       { await db.update(schema.tandaPayments).set({ verified: args.verified?1:0, ...(args.verified?{ status: "paid" as const, paidDate: mine.paidDate || todayStr }:{}) }).where(eq(schema.tandaPayments.id, mine.id));
         // Quién verificó y cuándo (columnas verified_by_profile_id /
         // verified_at, supabase/add-tanda-payment-verified-by.sql): se
@@ -8687,10 +8771,13 @@ export const Actions = {
       await db.update(schema.tandaParticipants).set({ drawOrder: null }).where(eq(schema.tandaParticipants.id, excluded.id));
       // Pendiente que debe cubrir el reemplazo: $1,000 por cada periodo
       // vencido que el excluido no pagó (las multas del excluido no entran:
-      // D4, siguen siendo deuda del excluido).
+      // D4, siguen siendo deuda del excluido). Regla «pagas 5, recibes 5»
+      // (2026-12-11): el periodo del turno heredado no se cobra — el
+      // reemplazo hereda la exención de ese periodo.
       const pays = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
       let pending = 0;
       for (let i = 0; i < td.participantCount; i++) {
+        if (i + 1 === drawOrder) continue;
         if (addDays(td.startDate, (td.cadenceDays || 15) * i) >= todayS) continue;
         if (!pays.some(p=>p.participantId===excluded.id && p.quincenaIndex===i && p.status==="paid")) pending += td.amountPerQuincena;
       }

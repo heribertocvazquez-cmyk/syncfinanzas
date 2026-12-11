@@ -118,7 +118,9 @@ export function tandaFinesSummary(
 }
 
 /** Pase de lista de la ronda actual: cuántos pagaron, van atrasados o
- * siguen pendientes. Los participantes excluidos no cuentan. */
+ * siguen pendientes. Los participantes excluidos no cuentan. La fila
+ * exenta («exento», regla «pagas 5, recibes 5»: el receptor no paga en su
+ * propio periodo) tampoco cuenta: no es un pendiente. */
 export function tandaMeetingSummary(
   items: { participantId: number; status: string }[],
   participants: { id: number; excluded?: number }[],
@@ -130,6 +132,7 @@ export function tandaMeetingSummary(
   for (const it of items) {
     const pt = participants.find((p) => p.id === it.participantId);
     if (pt?.excluded === 1) continue;
+    if (it.status === "exento") continue;
     total++;
     if (it.status === "paid") paid++;
     else if (it.status === "late") late++;
@@ -161,9 +164,12 @@ export function tandaCalendarSummary(
 
 /** Pagos por participante de una tanda, en todos los periodos: cuántos
  * pagos están verificados, cuántos pagados sin verificar y cuántos
- * pendientes. El total es periodos × participantes. */
+ * pendientes. El total es periodos × participantes menos las celdas
+ * exentas (regla «pagas 5, recibes 5»: el receptor no paga en su propio
+ * periodo; si tiene un pago pagado registrado —historia, Periodo 1 de
+ * Saul— la celda cuenta normal). */
 export function tandaPaymentsSummary(
-  calendar: { index: number }[],
+  calendar: { index: number; receiverId?: number | null }[],
   participants: { id: number }[],
   payments: {
     participantId: number;
@@ -175,17 +181,20 @@ export function tandaPaymentsSummary(
   let verified = 0;
   let unverified = 0;
   let pending = 0;
+  let total = 0;
   for (const c of calendar) {
     for (const pt of participants) {
       const pay = payments.find(
         (p) => p.participantId === pt.id && p.quincenaIndex === c.index,
       );
+      if (c.receiverId === pt.id && pay?.status !== "paid") continue;
+      total++;
       if (pay?.status === "paid" && pay.verified === 1) verified++;
       else if (pay?.status === "paid") unverified++;
       else pending++;
     }
   }
-  return { verified, unverified, pending, total: calendar.length * participants.length };
+  return { verified, unverified, pending, total };
 }
 
 /** Pagos pendientes en todas las tandas (para «Mis tandas» de Personal). */

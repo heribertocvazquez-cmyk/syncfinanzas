@@ -212,8 +212,10 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
   const view = manualView ?? anchor;
   // Próximo pago global (desde hoy): alimenta el botón «Subir
   // comprobante», una acción sobre el pago que toca, no una línea de la
-  // vista; por eso no sigue al mes visible.
-  const nextPay = upcoming[0] || null;
+  // vista; por eso no sigue al mes visible. Regla «pagas 5, recibes 5»
+  // (2026-12-11): salta mi propio turno — en ese periodo no pago.
+  const myTurnIdx = p.myParticipantId != null ? (td.calendar.find((c) => c.receiverId === p.myParticipantId)?.index ?? null) : null;
+  const nextPay = upcoming.find((c) => c.index !== myTurnIdx) || null;
   // Líneas de próximo pago/recibo: siguen a la fecha visible. La fecha
   // de referencia es hoy si se ve el mes actual, y el día 1 del mes si se
   // ve otro mes; si ese pago ya pasó, la línea lo dice.
@@ -287,7 +289,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
             <div>
               <p className="font-display font-bold text-sm">Periodo {sel.index+1} · {fmtDate(sel.date)}</p>
               <p className="text-sm mt-0.5">{sel.receiverName ? <>{fechaCobro(sel)} · <b className="whitespace-nowrap">{money(sel.amount)}</b></> : fechaCobro(sel)}</p>
-              <p className="text-sm">Cada participante paga <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
+              <p className="text-sm">Cada participante paga <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b>{sel.receiverName ? " · Quien recibe no paga este periodo" : ""}</p>
             </div>
             <button type="button" aria-label="Cerrar detalle del día" className={btnGhost} onClick={()=>setSelected(null)}>×</button>
           </div>
@@ -297,8 +299,11 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
               const st = pay?.status || "pending";
               // Candado de pago (2026-11-26): pagado sin verificar se muestra
               // «En revisión», no «Pagado»; «Pagado» solo tras la verificación.
-              const dst = st==="paid" ? (pay?.verified===1 ? "paid" : "review") : st;
-              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${dst==="paid"?"bg-green-100 text-green-900":dst==="late"?"bg-red-100 text-red-900":"bg-amber-100 text-amber-900"}`}>{dst==="paid"?"Pagado":dst==="late"?"Atrasado":dst==="review"?"En revisión":"Pendiente"}{pay?.verified===1?" · Verificado":""}{pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}</span></p>;
+              // Regla «pagas 5, recibes 5» (2026-12-11): el receptor no paga
+              // en su propio periodo — su fila dice «Recibe», no «Pendiente».
+              const isRecv = sel.receiverId === pt.id && pay?.status !== "paid";
+              const dst = isRecv ? "exempt" : st==="paid" ? (pay?.verified===1 ? "paid" : "review") : st;
+              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${dst==="paid"?"bg-green-100 text-green-900":dst==="late"?"bg-red-100 text-red-900":dst==="exempt"?"bg-[var(--blue)] text-[var(--blue-text)]":"bg-amber-100 text-amber-900"}`}>{dst==="paid"?"Pagado":dst==="late"?"Atrasado":dst==="review"?"En revisión":dst==="exempt"?"Recibe":"Pendiente"}{pay?.verified===1?" · Verificado":""}{pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}</span></p>;
             })}
             {activeParts.length===0 && <p className="text-sm text-[var(--dim)]">Agregue participantes.</p>}
           </div>
@@ -420,8 +425,15 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
   const myPaid = myPays.filter((x) => x.status === "paid");
   const myVerified = myPaid.filter((x) => x.verified === 1).length;
   const myReview = myPaid.length - myVerified;
-  const nextPay = td.calendar.find((c) => c.date >= todayISO()) ?? null;
+  // Regla «pagas 5, recibes 5» (2026-12-11): el próximo pago salta mi
+  // propio turno — en ese periodo no pago. nextRaw guarda el periodo
+  // próximo sin saltar, para avisar «En su turno no paga».
+  const nextRaw = td.calendar.find((c) => c.date >= todayISO()) ?? null;
+  const nextPay = td.calendar.find((c) => c.date >= todayISO() && c.index !== myIdx) ?? null;
   const myNextPay = nextPay ? td.payments.find((x) => x.participantId === me.id && x.quincenaIndex === nextPay.index) : null;
+  // El pote de MI periodo (no el uniforme): en historia ya pagada por el
+  // receptor (Periodo 1 de Saul) es N × monto; en los demás, (N−1) × monto.
+  const myPot = myEntry?.amount ?? td.potPerQuincena;
   const myDelivery = myIdx != null ? td.deliveries.find((x) => x.quincenaIndex === myIdx) : null;
   const arrived = myEntry != null && myDays != null && myDays <= 0;
   const brief = !myEntry
@@ -434,7 +446,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
   const activeParts = td.participants.filter((x) => x.excluded !== 1);
   const periodRows = myIdx != null ? activeParts.map((pt) => ({ pt, pay: td.payments.find((x) => x.participantId === pt.id && x.quincenaIndex === myIdx) })) : [];
   const recaudado = periodRows.filter(({ pay }) => pay?.status === "paid").length * td.amountPerQuincena;
-  const shortfall = Math.max(0, td.potPerQuincena - recaudado);
+  const shortfall = Math.max(0, myPot - recaudado);
   return (
     <CollapsibleCard
       flat
@@ -452,9 +464,14 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
         <>
           <p className="text-sm mt-2">Su turno · <b>n.º {me.drawOrder} de {td.participantCount}</b></p>
           <p className="text-sm mt-1">{myDays! > 0 ? <>Recibe el <b>{fmtDate(myEntry.date)}</b> · <b>Faltan {myDays} días</b></> : myDays === 0 ? <>Hoy recibe usted · <b>{fmtDate(myEntry.date)}</b></> : <>Recibió el <b>{fmtDate(myEntry.date)}</b></>}</p>
-          <p className="text-sm mt-1">Recibirá <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          <p className="text-sm mt-1">Recibirá <b className="whitespace-nowrap">{money(myPot)}</b></p>
           <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCount * td.amountPerQuincena)}</b> · {me.stats.paidCount} de {me.stats.dueCount} pagos ({myVerified} verificados, {myReview} en revisión).</p>
         </>
+      )}
+      {nextRaw && myIdx != null && nextRaw.index === myIdx && (
+        <div className="mt-2">
+          <p className="text-sm">Su turno: <b>{fmtDate(nextRaw.date)}</b> · <b>En su turno no paga</b></p>
+        </div>
       )}
       {nextPay && myNextPay?.status !== "paid" && (
         <div className="mt-2">
@@ -472,9 +489,9 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery }: {
               return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
             })}
           </div>
-          <p className="text-sm mt-2">Recaudado <b className="whitespace-nowrap">{money(recaudado)}</b> de <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          <p className="text-sm mt-2">Recaudado <b className="whitespace-nowrap">{money(recaudado)}</b> de <b className="whitespace-nowrap">{money(myPot)}</b></p>
           {shortfall > 0 && <p className="text-sm mt-1">Faltan <b className="whitespace-nowrap">{money(shortfall)}</b> por cubrir. La decisión de cubrir del fondo solidario es del organizador.</p>}
-          <p className="text-sm mt-1">Total a entregar <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+          <p className="text-sm mt-1">Total a entregar <b className="whitespace-nowrap">{money(myPot)}</b></p>
           {me.replacementPending > 0 && <p className="text-sm mt-1 text-[var(--red)]">Debe cubrir <b className="whitespace-nowrap">{money(me.replacementPending)}</b> pendiente antes de recibir el fondo.</p>}
           <p className="text-xs mt-2">Entrega: {myDelivery?.organizerConfirmed === 1 ? <b className="text-[var(--green)]">Confirmada por el organizador</b> : "Sin confirmar por el organizador"} · Recepción: {myDelivery?.receiverConfirmed === 1 ? <b className="text-[var(--green)]">Confirmada por quien recibe</b> : "Sin confirmar por quien recibe"}</p>
           <div className="flex flex-wrap gap-1 mt-2">
@@ -607,7 +624,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
               const itSum = tandaProofSumOf(proofAmountsOf(it));
               return (
               <div key={it.participantId} className="flex flex-wrap items-center gap-2 py-2">
-                <span className="text-sm flex-1 min-w-[120px]"><b>{it.name}</b> <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${it.status==="paid"?(it.verified===1?"bg-green-100 text-green-900":"bg-amber-100 text-amber-900"):it.status==="late"?"bg-red-100 text-red-900":"bg-amber-100 text-amber-900"}`}>{it.status==="paid"?(it.verified===1?"Pagado":"En revisión"):it.status==="late"?"Atrasado":"Pendiente"}</span>{it.paidDate && <span className="text-xs text-[var(--dim)]"> · pagó el {fmtDate(it.paidDate)}</span>}{it.verified===1 && <button type="button" aria-label={`Ver comprobante verificado de ${it.name} en la ronda ${td.attendance.index+1}`} className="text-xs text-[var(--green)] underline font-bold" onClick={()=>openVerifiedCard(it.participantId, it.name, td.attendance.index)}> · Verificado</button>}{it.fineAmount>0 && <span className="text-xs text-[var(--red)]"> · Multa {money(it.fineAmount)}</span>}{it.status==="paid" && itSum!=null && <span className="text-xs text-[var(--dim)]"> · Comprobante {money2(itSum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(itSum-td.amountPerQuincena)>0.51?" · No coincide":""}{itUrls.length>1?` · ${itUrls.length} fotos`:""}</span>}</span>
+                <span className="text-sm flex-1 min-w-[120px]"><b>{it.name}</b> <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${it.status==="paid"?(it.verified===1?"bg-green-100 text-green-900":"bg-amber-100 text-amber-900"):it.status==="late"?"bg-red-100 text-red-900":it.status==="exento"?"bg-[var(--blue)] text-[var(--blue-text)]":"bg-amber-100 text-amber-900"}`}>{it.status==="paid"?(it.verified===1?"Pagado":"En revisión"):it.status==="late"?"Atrasado":it.status==="exento"?"Recibe":"Pendiente"}</span>{it.paidDate && <span className="text-xs text-[var(--dim)]"> · pagó el {fmtDate(it.paidDate)}</span>}{it.verified===1 && <button type="button" aria-label={`Ver comprobante verificado de ${it.name} en la ronda ${td.attendance.index+1}`} className="text-xs text-[var(--green)] underline font-bold" onClick={()=>openVerifiedCard(it.participantId, it.name, td.attendance.index)}> · Verificado</button>}{it.fineAmount>0 && <span className="text-xs text-[var(--red)]"> · Multa {money(it.fineAmount)}</span>}{it.status==="paid" && itSum!=null && <span className="text-xs text-[var(--dim)]"> · Comprobante {money2(itSum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(itSum-td.amountPerQuincena)>0.51?" · No coincide":""}{itUrls.length>1?` · ${itUrls.length} fotos`:""}</span>}</span>
                 <span className="flex flex-wrap gap-1">
                   {it.status==="pending" && p.canTreasury && <button aria-label={`Marcar atrasado a ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>setPay.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,status:"late"})}>Marcar atrasado</button>}
                   {it.status==="late" && td.kind==="compartamos" && td.fineAmount>0 && p.canTreasury && <button aria-label={`Aplicar multa a ${it.name} en la ronda ${td.attendance.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 text-xs font-bold border border-[var(--border)]" onClick={()=>addFine.mutate({tandaId:td.id,participantId:it.participantId,quincenaIndex:td.attendance.index,reason:"retardo"})}>Aplicar multa {money(td.fineAmount)}</button>}
@@ -847,7 +864,9 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         >
           <div className="divide-y divide-[var(--border)] mt-2">
           {td.calendar.map(c=>{
-            const pendCount = td.participants.filter(pt=> (td.payments.find(pay=>pay.participantId===pt.id&&pay.quincenaIndex===c.index)?.status||"pending")!=="paid").length;
+            // Regla «pagas 5, recibes 5» (2026-12-11): el receptor no paga
+            // en su propio periodo — no cuenta como pendiente.
+            const pendCount = td.participants.filter(pt=> c.receiverId!==pt.id && (td.payments.find(pay=>pay.participantId===pt.id&&pay.quincenaIndex===c.index)?.status||"pending")!=="paid").length;
             const unverified = td.participants.filter(pt=>{ const pay=td.payments.find(pay=>pay.participantId===pt.id&&pay.quincenaIndex===c.index); return pay?.status==="paid" && pay.verified!==1; }).length;
             return (
             <div key={c.index} className="py-3">
@@ -857,20 +876,24 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                   const pay = td.payments.find(x=>x.participantId===pt.id&&x.quincenaIndex===c.index);
                   const paid = pay?.status==="paid";
                   const verified = paid && pay?.verified===1;
+                  // Regla «pagas 5, recibes 5» (2026-12-11): el receptor no
+                  // paga en su propio periodo — su fila dice «Recibe» y no
+                  // ofrece subir comprobante ni recordatorio.
+                  const isRecv = c.receiverId===pt.id && !paid;
                   const payUrls = proofUrlsOf(pay);
                   const paySum = tandaProofSumOf(proofAmountsOf(pay));
                   return (
                     <span key={pt.id} className={`block py-2 px-3 text-xs font-semibold ${verified?"bg-green-100 text-green-900":paid?"bg-amber-100 text-amber-900":"bg-[var(--surface2)]"}`}>
-                      {verified ? <button type="button" aria-label={`Ver comprobante verificado de ${pt.name} periodo ${c.index+1}`} className="block text-left underline font-bold" onClick={()=>openVerifiedCard(pt.id, pt.name, c.index)}>{pt.name}: Pago verificado{pay?.paidDate?` · pagó el ${fmtDate(pay.paidDate)}`:""}</button> : <span className="block">{pt.name}: {paid?`En revisión${pay?.proofUrl?" (con comprobante)":" (sin comprobante)"}${pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}`:"Pendiente"}</span>}
+                      {verified ? <button type="button" aria-label={`Ver comprobante verificado de ${pt.name} periodo ${c.index+1}`} className="block text-left underline font-bold" onClick={()=>openVerifiedCard(pt.id, pt.name, c.index)}>{pt.name}: Pago verificado{pay?.paidDate?` · pagó el ${fmtDate(pay.paidDate)}`:""}</button> : <span className="block">{pt.name}: {isRecv?"Recibe":paid?`En revisión${pay?.proofUrl?" (con comprobante)":" (sin comprobante)"}${pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}`:"Pendiente"}</span>}
                       {paid && payUrls.length > 0 && paySum != null && <span className="block">Comprobante {money2(paySum)} · Tanda {money(td.amountPerQuincena)}{Math.abs(paySum-td.amountPerQuincena)>0.51?" · No coincide con el monto":" · Coincide con el monto"}{payUrls.length>1?` · ${payUrls.length} fotos`:""}</span>}
                       <span className="flex flex-wrap gap-1 mt-1.5">
                         {payUrls.map((u, i) => <span key={i} className="flex items-center gap-1"><img loading="lazy" decoding="async" src={u} alt={`Comprobante de pago de ${pt.name} periodo ${c.index+1}`} className="w-8 h-8 object-cover rounded-md border border-[var(--border)]" /><button aria-label={`Ver comprobante${payUrls.length > 1 ? ` ${i + 1}` : ""} de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>setReceiptView(u)}>Ver comprobante</button></span>)}
-                        {(p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,files:fs,prevAccountId:pay?.movementAccountId ?? null}); e.target.value=""; }} /></label>}
-                        {!paid && (()=>{ const orderId=mpOrders[mpOrderKey(td.id,c.index)] || pay?.mpOrderId || null; if(orderId){ return (<>{p.canTreasury && <button aria-label={`Verificar pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={checkMpOrder.isPending} onClick={()=>checkMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,orderId})}>{checkMpOrder.isPending?"Verificando…":"Verificar en Mercado Pago"}</button>}{p.isOwn(pt.id) && <button aria-label={`Cancelar el pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>mpClearOrder(td.id,c.index)}>Cancelar</button>}<span className="text-[var(--dim)]">Pago abierto en Mercado Pago (PRUEBA).</span></>); } if(!p.isOwn(pt.id)) return null; return (<><button aria-label={`Pagar con Mercado Pago el periodo ${c.index+1} de ${pt.name} en ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={createMpOrder.isPending} onClick={()=>createMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{createMpOrder.isPending?"Abriendo pago…":"Pagar con Mercado Pago · PRUEBA"}</button><span className="text-[var(--dim)]">PRUEBA: pague con una cuenta compradora de prueba de Mercado Pago, no con su cuenta real.</span></>); })()}
+                        {!isRecv && (p.canTreasury || p.isOwn(pt.id)) && <label className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)] cursor-pointer" aria-label={`Subir comprobante de ${pt.name} periodo ${c.index+1} de ${td.name}`}>{pay?.proofUrl?"Cambiar comprobante":"Subir comprobante"}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de ${pt.name} periodo ${c.index+1}`} onChange={e=>{ const fs=Array.from(e.target.files ?? []).slice(0,3); if(fs.length>0) void pickTandaProof({tandaId:td.id,participantId:pt.id,participantName:pt.name,quincenaIndex:c.index,files:fs,prevAccountId:pay?.movementAccountId ?? null}); e.target.value=""; }} /></label>}
+                        {!paid && !isRecv && (()=>{ const orderId=mpOrders[mpOrderKey(td.id,c.index)] || pay?.mpOrderId || null; if(orderId){ return (<>{p.canTreasury && <button aria-label={`Verificar pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={checkMpOrder.isPending} onClick={()=>checkMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,orderId})}>{checkMpOrder.isPending?"Verificando…":"Verificar en Mercado Pago"}</button>}{p.isOwn(pt.id) && <button aria-label={`Cancelar el pago de Mercado Pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>mpClearOrder(td.id,c.index)}>Cancelar</button>}<span className="text-[var(--dim)]">Pago abierto en Mercado Pago (PRUEBA).</span></>); } if(!p.isOwn(pt.id)) return null; return (<><button aria-label={`Pagar con Mercado Pago el periodo ${c.index+1} de ${pt.name} en ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" disabled={createMpOrder.isPending} onClick={()=>createMpOrder.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{createMpOrder.isPending?"Abriendo pago…":"Pagar con Mercado Pago · PRUEBA"}</button><span className="text-[var(--dim)]">PRUEBA: pague con una cuenta compradora de prueba de Mercado Pago, no con su cuenta real.</span></>); })()}
                         {paid && !verified && p.canVerify && <button aria-label={`Verificar y confirmar el pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--green)] text-[var(--bg)] rounded-full px-2 py-1 font-bold" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:true})}>Verificar pago</button>}
                         {verified && p.canVerify && <button aria-label={`Retirar la verificación del pago de ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>verifyPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,verified:false})}>Retirar verificación</button>}
                         {paid && (p.canTreasury || p.isOwn(pt.id)) && <button aria-label={`Marcar pendiente a ${pt.name} periodo ${c.index+1} de ${td.name}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>setPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index,status:"pending"})}>Marcar pendiente</button>}
-                        {!paid && p.canTreasury && <button aria-label={`Enviar recordatorio a ${pt.name} periodo ${c.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>remindPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{pay?.reminderSent?"Recordatorio enviado":"Enviar recordatorio"}</button>}
+                        {!paid && !isRecv && p.canTreasury && <button aria-label={`Enviar recordatorio a ${pt.name} periodo ${c.index+1}`} className="bg-[var(--surface)] rounded-full px-2 py-1 font-bold border border-[var(--border)]" onClick={()=>remindPay.mutate({tandaId:td.id,participantId:pt.id,quincenaIndex:c.index})}>{pay?.reminderSent?"Recordatorio enviado":"Enviar recordatorio"}</button>}
                       </span>
                     </span>
                   );
