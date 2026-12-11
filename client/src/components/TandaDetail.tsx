@@ -178,6 +178,19 @@ function luhnOk(num: string): boolean {
   return sum % 10 === 0;
 }
 
+// Fecha de cobro (2026-12-11, petición de Heriberto): cada periodo del
+// calendario muestra su fecha de cobro con su número. Si el número tiene
+// usuario asignado, sale el nombre («número 3 Rebeca»); si no lo tiene,
+// solo el número («fecha de cobro número 5»). El nombre solo sale para
+// los agregados como usuarios; los cupos vacíos no inventan nombre.
+// Los montos no cambian aquí: siguen siendo el pote completo (la regla
+// «pagas 5, recibes 5» va aparte y no entra en este cambio).
+function fechaCobro(c: { index: number; receiverName: string | null }): string {
+  return c.receiverName
+    ? `Fecha de cobro número ${c.index + 1} ${c.receiverName}`
+    : `Fecha de cobro número ${c.index + 1}`;
+}
+
 function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pickTandaProof: TandaDetailDeps["pickTandaProof"]}){
   const now = new Date();
   const todayKey = todayISO();
@@ -258,12 +271,12 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
             <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-bold ${isToday?"bg-[var(--accent)] text-[var(--accent-text)]":""}`}>{d}</span>
             {c && <>
               <span className="block mt-0.5 text-xs leading-[1.15] font-bold rounded px-0.5 py-px bg-[var(--accent)] text-[var(--accent-text)]">Pagar {money(td.amountPerQuincena)}</span>
-              {c.receiverName && <span className="block mt-0.5 text-xs leading-[1.15] font-bold rounded px-0.5 py-px bg-[var(--blue)] text-[var(--blue-text)] truncate">Recibe: {c.receiverName}</span>}
+              <span className="block mt-0.5 text-xs leading-[1.15] font-bold rounded px-0.5 py-px bg-[var(--blue)] text-[var(--blue-text)] truncate">{c.receiverName ? `Recibe: n.º ${c.index+1} ${c.receiverName}` : `n.º ${c.index+1}`}</span>
             </>}
           </>);
           const cls = `min-h-[54px] rounded-lg border p-1 text-left align-top ${c ? "border-[var(--accent)] bg-[var(--surface2)]" : "border-[var(--border)]"} ${isPast && c ? "opacity-60" : ""} ${isToday && !c ? "ring-2 ring-[var(--accent)]" : ""} ${selected===key ? "ring-2 ring-[var(--accent)]" : ""}`;
           return c
-            ? <button key={key} type="button" aria-label={`Periodo ${c.index+1} el ${fmtDate(key)}${c.receiverName?`, recibe ${c.receiverName}`:""}`} className={cls} onClick={()=>setSelected(selected===key?null:key)}>{inner}</button>
+            ? <button key={key} type="button" aria-label={`${fechaCobro(c)} · ${fmtDate(key)}`} className={cls} onClick={()=>setSelected(selected===key?null:key)}>{inner}</button>
             : <div key={key} className={cls}>{inner}</div>;
         })}
       </div>
@@ -273,7 +286,7 @@ function TandaMonthCalendar({td, p, pickTandaProof}:{td:Tanda; p:TandaPerms; pic
           <div className="flex justify-between gap-2 items-start">
             <div>
               <p className="font-display font-bold text-sm">Periodo {sel.index+1} · {fmtDate(sel.date)}</p>
-              <p className="text-sm mt-0.5">{sel.receiverName ? <>Recibe <b>{sel.receiverName}</b> · <b className="whitespace-nowrap">{money(sel.amount)}</b></> : "Pendiente de sorteo"}</p>
+              <p className="text-sm mt-0.5">{sel.receiverName ? <>{fechaCobro(sel)} · <b className="whitespace-nowrap">{money(sel.amount)}</b></> : fechaCobro(sel)}</p>
               <p className="text-sm">Cada participante paga <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
             </div>
             <button type="button" aria-label="Cerrar detalle del día" className={btnGhost} onClick={()=>setSelected(null)}>×</button>
@@ -805,7 +818,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           {td.calendar.map(c=>(
             <div key={c.index} className="py-3">
               <p className="text-xs text-[var(--dim)]">Periodo {c.index+1} · {fmtDate(c.date)}</p>
-              <p className={c.receiverName ? "font-display font-bold text-lg" : "font-display text-lg text-[var(--dim)]"}>{c.receiverName?`Recibe ${c.receiverName}`:c.turnNote==="por_asignar"?"Turno por asignar":"Pendiente de sorteo"}</p>
+              <p className={c.receiverName ? "font-display font-bold text-lg" : "font-display text-lg text-[var(--dim)]"}>{fechaCobro(c)}</p>
               {c.turnNote==="reasignado" && <p className="text-xs text-[var(--dim)]">Turno reasignado.</p>}
               <p className="text-sm whitespace-nowrap">{money(c.amount)}</p>
               {c.receiverName && (()=>{ const dv = td.deliveries.find(x=>x.quincenaIndex===c.index); return (
