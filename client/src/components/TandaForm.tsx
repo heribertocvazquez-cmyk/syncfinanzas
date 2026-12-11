@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { type FormEvent } from "react";
 import { CollapsibleCard } from "./CollapsibleCard";
-import { isoToDMY, parseDMYToISO } from "../lib/format";
+import { parseDMYToISO } from "../lib/format";
 
 // Formulario de creación de tanda (decisión de Heriberto 2026-11-18,
 // opción C «Sencilla con avanzado opcional»): por defecto solo se ve el
@@ -17,15 +17,21 @@ import { isoToDMY, parseDMYToISO } from "../lib/format";
 // sección.
 //
 // Detalles 2026-11-27 (verificados en pantalla, 9e6ed0c):
-// - La fecha de inicio se teclea directa en dd/mm/aaaa: el input nativo
+// - La fecha de inicio se tecleaba directa en dd/mm/aaaa: el input nativo
 //   type="date" no aceptaba teclear «01/12/2026» ni el llenado normal.
-//   El texto vive local (no borra el tecleo parcial) y solo una fecha
-//   completa y válida actualiza el estado en ISO; una inválida vuelve a
+//   El texto vivía local (no borraba el tecleo parcial) y solo una fecha
+//   completa y válida actualizaba el estado en ISO; una inválida volvía a
 //   la fecha válida al salir del campo.
 // - El envío lee el formulario tal como se ve en pantalla (campos por
 //   nombre): un llenado que no disparó el evento de React (autollenado)
 //   igual se guarda con lo que el usuario ve, en lugar de mandar el
 //   estado viejo.
+// Cambio 2026-12-10 (petición de Heriberto): la fecha pasa al selector
+// nativo type="date" — al tocarlo aparece el calendario del sistema para
+// elegir la fecha. En su iPhone el teclado numérico del campo de texto no
+// tenía la tecla «/» y la fecha se regresaba sola a hoy, así que no podía
+// poner un día posterior. Se pierde el tecleo dd/mm/aaaa a cambio del
+// calendario; decisión suya.
 
 export type TandaFrequency = "semanal" | "quincenal" | "mensual";
 export type TandaKind = "ordinaria" | "compartamos";
@@ -65,21 +71,6 @@ export function TandaForm(p: {
 }) {
   const v = p.values;
   const set = p.onChange;
-  const [startText, setStartText] = useState(() => isoToDMY(v.start));
-  useEffect(() => {
-    if (parseDMYToISO(startText) !== v.start) setStartText(isoToDMY(v.start));
-    // Solo interesa el cambio externo (p. ej. limpieza tras crear); el
-    // tecleo parcial no se toca mientras no sea una fecha válida distinta.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v.start]);
-  const onStartChange = (raw: string) => {
-    setStartText(raw);
-    const iso = parseDMYToISO(raw);
-    if (iso) set({ start: iso });
-  };
-  const onStartBlur = () => {
-    if (!parseDMYToISO(startText)) setStartText(isoToDMY(v.start));
-  };
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     // El envío lee el formulario tal como se ve en pantalla (los campos
@@ -111,7 +102,7 @@ export function TandaForm(p: {
       <div><Label htmlFor="tanda-name">Nombre de la tanda</Label><input id="tanda-name" name="name" aria-label="Nombre de la tanda" required className={inputCls} value={v.name} onChange={e => set({ name: e.target.value })} placeholder="Ej. Tanda de la oficina" /></div>
       <div><Label htmlFor="tanda-count">Participantes</Label><input id="tanda-count" name="count" aria-label="Número de participantes de la tanda" type="number" min="2" max="30" required className={inputCls} value={v.count} onChange={e => set({ count: e.target.value })} /></div>
       <div><Label htmlFor="tanda-amount">Monto por periodo ($)</Label><input id="tanda-amount" name="amount" aria-label="Monto por periodo de la tanda" type="number" min="1" required className={inputCls} value={v.amount} onChange={e => set({ amount: e.target.value })} /></div>
-      <div><Label htmlFor="tanda-start">Fecha de inicio</Label><input id="tanda-start" name="start" aria-label="Fecha de inicio de la tanda" type="text" inputMode="numeric" autoComplete="off" placeholder="dd/mm/aaaa" required className={inputCls} value={startText} onChange={e => onStartChange(e.target.value)} onBlur={onStartBlur} /></div>
+      <div><Label htmlFor="tanda-start">Fecha de inicio</Label><input id="tanda-start" name="start" aria-label="Fecha de inicio de la tanda" type="date" required className={inputCls} value={v.start} onChange={e => set({ start: e.target.value })} /></div>
       <div><Label htmlFor="tanda-freq">Frecuencia de cobro</Label><select id="tanda-freq" name="freq" aria-label="Frecuencia de cobro de la tanda" className={inputCls} value={v.freq} onChange={e => set({ freq: e.target.value as TandaFrequency })}><option value="semanal">Semanal</option><option value="quincenal">Quincenal</option><option value="mensual">Mensual</option></select></div>
       <div><Label htmlFor="tanda-drawmode">Sorteo</Label><select id="tanda-drawmode" name="drawMode" aria-label="Modo de sorteo de la tanda" className={inputCls} value={v.drawMode} onChange={e => set({ drawMode: e.target.value as TandaDrawMode })}><option value="random">Al azar</option><option value="weighted">Por cumplimiento</option></select></div>
       <CollapsibleCard

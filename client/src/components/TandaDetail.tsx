@@ -3,7 +3,7 @@ import { warmUpOcr } from "../lib/ocr";
 import { CollapsibleCard } from "./CollapsibleCard";
 import { ComprobanteVerificado } from "./ComprobanteVerificado";
 import { OcrDetail } from "./OcrDetail";
-import { fmtDate, isoToDMY, money, money2, parseDMYToISO, todayISO } from "../lib/format";
+import { fmtDate, money, money2, todayISO } from "../lib/format";
 import { Stars, Label, inputCls, btnPrimary, btnGhost } from "../lib/uiShared";
 import { tandaCalendarSummary, tandaFinesSummary, tandaMeetingSummary, tandaPaymentsSummary } from "../lib/cardSummaries";
 import type { ReceiptDateCheck, ReceiptRead } from "../lib/smart";
@@ -317,28 +317,16 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm, ac
   // El título del panel («Revisar comprobante · nombre · Periodo n ·
   // fecha») lo lleva la tarjeta plegable que lo envuelve; aquí solo
   // queda el contenido de la revisión.
-  // Fecha del pago tecleable (2026-11-27): el input nativo type="date" no
-  // acepta teclear «01/12/2026» (verificado en pantalla en cc6ff27) y la
-  // tarjeta «Comprobante Verificado» mostraba la fecha de hoy aunque el
-  // comprobante fuera de otra fecha. Mismo patrón que «Fecha de inicio»
-  // del formulario de tanda (00297d1): el texto vive en estado local y
-  // solo una fecha completa y válida actualiza paidDate en ISO; una
-  // inválida vuelve a la fecha válida al salir del campo.
-  const [dateText, setDateText] = useState(() => isoToDMY(review.paidDate));
-  useEffect(() => {
-    if (parseDMYToISO(dateText) !== review.paidDate) setDateText(isoToDMY(review.paidDate));
-    // Solo interesa el cambio externo (botones «Usar la fecha leída» /
-    // «Usar hoy», nueva revisión); el tecleo parcial no se toca mientras
-    // no sea una fecha válida distinta.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [review.paidDate]);
-  const onDateChange = (raw: string) => {
-    setDateText(raw);
-    const iso = parseDMYToISO(raw);
-    if (iso) setReview(r => r ? { ...r, paidDate: iso, dateCheck: null } : r);
-  };
-  const onDateBlur = () => {
-    if (!parseDMYToISO(dateText)) setDateText(isoToDMY(review.paidDate));
+  // Fecha del pago con selector nativo (2026-12-10, petición de
+  // Heriberto): antes se tecleaba en dd/mm/aaaa (2026-11-27) porque el
+  // input nativo type="date" no aceptaba teclear «01/12/2026». En su
+  // iPhone el teclado numérico del campo de texto no tenía la tecla «/»
+  // y la fecha se regresaba sola a hoy. Ahora al tocar el campo aparece
+  // el calendario del sistema; paidDate vive en ISO directo y un cambio
+  // manual limpia el aviso de fecha leída (dateCheck), como antes.
+  const onDateChange = (iso: string) => {
+    if (!iso) return;
+    setReview(r => r ? { ...r, paidDate: iso, dateCheck: null } : r);
   };
   return (
     <div className="border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2">
@@ -371,7 +359,7 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm, ac
         ? <p className="text-xs font-bold text-[var(--red)]">{items.length > 1 ? "La suma de los comprobantes" : "El importe leído"} no coincide con el pago de la tanda ({money(td.amountPerQuincena)}). Revise antes de confirmar.</p>
         : <p className="text-xs text-[var(--green)]">{items.length > 1 ? "La suma de los comprobantes coincide con el pago de la tanda." : "El importe leído coincide con el pago de la tanda."}</p>)}
       {items.map((item, i) => item.detail ? <OcrDetail key={i} detail={item.detail} /> : null)}
-      <div><Label htmlFor="tanda-proof-date">Fecha del pago</Label><input id="tanda-proof-date" name="paidDate" aria-label="Fecha del pago de tanda" type="text" inputMode="numeric" autoComplete="off" placeholder="dd/mm/aaaa" required className={inputCls} value={dateText} onChange={e=>onDateChange(e.target.value)} onBlur={onDateBlur} /></div>
+      <div><Label htmlFor="tanda-proof-date">Fecha del pago</Label><input id="tanda-proof-date" name="paidDate" aria-label="Fecha del pago de tanda" type="date" required className={inputCls} value={review.paidDate} onChange={e=>onDateChange(e.target.value)} /></div>
       {/* Descuento desde una cuenta elegida (2026-12-02): por defecto no se
       descuenta nada. El importe a descontar es la suma de los comprobantes
       (o el monto del turno si aún no se leyó). */}
