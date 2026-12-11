@@ -20,6 +20,7 @@
 // por su cuenta solo revisa una vez cada 24 h; estas revisiones usan
 // registration.update() explícito, que salta ese límite, igual que el
 // botón manual "Buscar actualizaciones".
+import { APP_VERSION } from "./version";
 export const APP_UPDATE_EVENT = "sf-update-available";
 // Aviso de que la actualización en espera ya no existe (el worker se
 // volvió redundante o el navegador lo descartó): la app oculta el aviso
@@ -35,6 +36,7 @@ let updateApplied = false;
 let reloadScheduled = false;
 
 function notifyUpdateAvailable() {
+  if (updateNotified) return;
   updateNotified = true;
   window.dispatchEvent(new CustomEvent(APP_UPDATE_EVENT));
 }
@@ -57,18 +59,103 @@ function clearStaleNotice() {
   notifyUpdateGone();
 }
 
+// Marca en sessionStorage: la carga siguiente a una actualización
+// automática salta el mínimo de 5 s del splash (un solo intro, sin
+// segundo intro completo). Se pone ANTES de pedir la activación, porque
+// la recarga llega por controllerchange en cuanto el worker toma el
+// control. Solo la lleva la automática: la actualización manual de la
+// campanilla recarga con el intro normal.
+export const SPLASH_SKIP_MARK = "sf-update-splash-skip";
+
+// Comparación de versión (guarda clave, compartida por la campana y por
+// la automática). La campana NUNCA comparaba versiones: se encendía por
+// cualquier worker en espera, y como el worker viejo sirve las
+// navegaciones network-first, la página ya podía correr el bundle nuevo
+// mientras el worker nuevo seguía en espera (falso positivo: ofrecía una
+// «versión nueva» que la página ya tenía; ver
+// campana-version-intermitencia-diagnostico.md). La versión del worker en
+// espera no se expone directamente: se lee de /sw.js (fetch no-cache,
+// ~3,5 KB) y se compara con APP_VERSION. Solo si difieren hay algo que
+// actualizar. Sin prueba de diferencia (no se pudo leer /sw.js), se
+// responde que no: ni campana ni automática.
+let cachedWaitingVersion: { worker: ServiceWorker; version: string | null } | null = null;
+async function getWaitingVersion(): Promise<string | null> {
+  const waiting = registration?.waiting ?? null;
+  if (!waiting) return null;
+  if (cachedWaitingVersion && cachedWaitingVersion.worker === waiting) return cachedWaitingVersion.version;
+  let version: string | null = null;
+  try {
+    const res = await fetch("/sw.js", { cache: "no-cache" });
+    const text = await res.text();
+    const m = text.match(/const SW_VERSION\s*=\s*["']([^"']+)["']/);
+    version = m && m[1] ? m[1] : null;
+  } catch {
+    version = null;
+  }
+  cachedWaitingVersion = { worker: waiting, version };
+  return version;
+}
+
+export async function isWaitingVersionNew(): Promise<boolean> {
+  const waiting = registration?.waiting ?? null;
+  if (!waiting) return false;
+  const version = await getWaitingVersion();
+  if (version == null) return false;
+  return version !== APP_VERSION;
+}
+
+// HUNK CAMPANA (separable): avisar solo si la versión en espera difiere
+// de la que corre. Es el mismo comparador que usa la automática; sin este
+// hunk, la campana vuelve a avisar por cualquier worker en espera.
+async function notifyUpdateAvailableIfNew(): Promise<void> {
+  if (await isWaitingVersionNew()) notifyUpdateAvailable();
+}
+
+// Lee y consume la marca de salto del splash (una sola vez por carga:
+// la segunda lectura devuelve lo mismo sin volver a tocar el
+// almacenamiento, así el doble render no la pierde). La carga siguiente
+// a una actualización automática arranca con el mínimo de 5 s ya
+// cumplido y solo muestra el círculo de «Cargando…» hasta llenarse.
+let splashSkipConsumed: boolean | null = null;
+export function consumeSplashSkipMark(): boolean {
+  if (splashSkipConsumed !== null) return splashSkipConsumed;
+  let skip = false;
+  try {
+    skip = sessionStorage.getItem(SPLASH_SKIP_MARK) === "1";
+    if (skip) sessionStorage.removeItem(SPLASH_SKIP_MARK);
+  } catch {
+    skip = false;
+  }
+  splashSkipConsumed = skip;
+  return skip;
+}
+
 // Si el aviso ya se disparó antes de que la app montara su oyente (el
 // worker nuevo quedó en espera antes de que React montara), la app lo
 // puede consultar al arrancar en vez de esperar a que el evento llegue.
-export function isUpdateAvailable() {
-  return updateNotified || !!registration?.waiting;
+// HUNK CAMPANA (separable): con worker en espera se verifica la versión:
+// un worker en espera con la MISMA versión que la que corre no enciende
+// la campana (falso positivo). Sin worker en espera vale la bandera.
+export async function isUpdateAvailable(): Promise<boolean> {
+  if (!registration?.waiting) return updateNotified;
+  return isWaitingVersionNew();
 }
 
 function trackWorker(worker: ServiceWorker | null) {
   if (!worker) return;
-  if (worker.state === "installed" && registration?.waiting === worker) notifyUpdateAvailable();
+  if (worker.state === "installed" && registration?.waiting === worker) {
+    // HUNK CAMPANA (separable): el aviso solo si la versión difiere.
+    void notifyUpdateAvailableIfNew();
+    // Si el worker llegó durante el splash, aplicar detrás del intro.
+    void maybeAutoApplyUpdate();
+  }
   worker.addEventListener("statechange", () => {
-    if (worker.state === "installed" && registration?.waiting === worker) notifyUpdateAvailable();
+    if (worker.state === "installed" && registration?.waiting === worker) {
+      // HUNK CAMPANA (separable): el aviso solo si la versión difiere.
+      void notifyUpdateAvailableIfNew();
+      // Si el worker llegó durante el splash, aplicar detrás del intro.
+      void maybeAutoApplyUpdate();
+    }
     // El worker en espera se volvió redundante (otra revisión instaló
     // uno más nuevo, o el navegador lo descartó): el aviso ya no vale.
     if (worker.state === "redundant") clearStaleNotice();
@@ -98,12 +185,18 @@ export function registerAppServiceWorker() {
       .then((reg) => {
         registration = reg;
         if (reg.waiting) {
-          notifyUpdateAvailable();
+          // HUNK CAMPANA (separable): el aviso solo si la versión difiere.
+          void notifyUpdateAvailableIfNew();
           // Seguir también al worker que ya estaba en espera: si se
           // vuelve redundante, el aviso debe apagarse.
           trackWorker(reg.waiting);
         }
         reg.addEventListener("updatefound", () => trackWorker(reg.installing));
+        // La actualización automática detrás del splash también corre al
+        // completar el registro: en una apertura fría, el montaje de App
+        // puede correr antes de que el registro exista, así que la
+        // revisión del montaje sola no basta.
+        void maybeAutoApplyUpdate();
         // Revisar si hay versión nueva al volver a la app.
         document.addEventListener("visibilitychange", () => {
           if (!document.hidden) void checkForAppUpdate();
@@ -148,13 +241,26 @@ export async function checkForAppUpdate(): Promise<"update" | "latest" | "unavai
     return "unavailable";
   }
   if (registration.waiting) {
-    notifyUpdateAvailable();
-    return "update";
+    // HUNK CAMPANA (separable): solo hay actualización si la versión en
+    // espera difiere de la que corre; si es la misma, el aviso sería el
+    // falso positivo y se apaga como rancio.
+    if (await isWaitingVersionNew()) {
+      notifyUpdateAvailable();
+      return "update";
+    }
+    clearStaleNotice();
+    return "latest";
   }
   const found = await waitForWaiting(registration, 10000);
   if (found) {
-    notifyUpdateAvailable();
-    return "update";
+    // HUNK CAMPANA (separable): lo mismo para el worker que llegó
+    // durante la espera.
+    if (await isWaitingVersionNew()) {
+      notifyUpdateAvailable();
+      return "update";
+    }
+    clearStaleNotice();
+    return "latest";
   }
   // No hay worker en espera: si el aviso seguía prendido de una
   // revisión anterior, ya no vale y se apaga.
@@ -169,7 +275,11 @@ export async function checkForAppUpdate(): Promise<"update" | "latest" | "unavai
 // mientras la app ya había puesto el botón en «Actualizando…» y nunca
 // lo volvía a habilitar. Si no hay worker en espera, reintenta una
 // revisión antes de rendirse.
-export async function applyAppUpdate(): Promise<"applied" | "no-update"> {
+// Con skipSplashMin (solo la automática detrás del splash), la recarga
+// lleva la marca para que la carga siguiente salte el mínimo de 5 s del
+// splash (un solo intro). La actualización manual de la campanilla no
+// lleva marca: recarga con el intro normal.
+export async function applyAppUpdate(opts?: { skipSplashMin?: boolean }): Promise<"applied" | "no-update"> {
   let waiting = registration?.waiting ?? null;
   if (!waiting && registration) {
     try {
@@ -184,7 +294,55 @@ export async function applyAppUpdate(): Promise<"applied" | "no-update"> {
     clearStaleNotice();
     return "no-update";
   }
+  if (opts?.skipSplashMin) {
+    try {
+      sessionStorage.setItem(SPLASH_SKIP_MARK, "1");
+    } catch {
+      // Sin almacenamiento la recarga muestra el intro normal.
+    }
+  }
   updateApplied = true;
   waiting.postMessage({ type: "SKIP_WAITING" });
   return "applied";
+}
+
+// Predicado del splash (lo pone main.tsx): ¿sigue el intro en pantalla?
+// La automática solo aplica mientras el intro sigue mostrándose, es
+// decir, antes de la primera interacción: si el worker nuevo aparece
+// DESPUÉS del splash, queda solo la campana, sin recarga forzada a mitad
+// de uso (un formulario a medias se pierde con la recarga).
+let splashPredicate: (() => boolean) | null = null;
+export function setUpdateSplashPredicate(fn: () => boolean): void {
+  splashPredicate = fn;
+}
+
+let autoApplyRunning = false;
+
+// Actualización automática detrás del splash. Se llama al completar el
+// registro, cuando un worker nuevo queda en espera y al montar App (la
+// revisión explícita): los tres caminos se cubren entre sí, porque en
+// una apertura fría el registro puede no existir aún al montar App, y el
+// worker puede instalarse después del registro. Solo aplica si:
+//   1. el splash sigue en pantalla (predicado),
+//   2. la revisión encuentra un worker en espera, y
+//   3. su versión difiere de la que corre (guarda propia de la
+//      automática, independiente del hunk de la campana: aunque la
+//      campana volviera a avisar por cualquier worker en espera, la
+//      automática nunca recargaría la misma versión).
+// Una sola aplicación por apertura: updateApplied/reloadScheduled ya
+// impiden repetir la recarga, y autoApplyRunning serializa los intentos
+// concurrentes (registro + montaje + worker tardío).
+export async function maybeAutoApplyUpdate(): Promise<boolean> {
+  if (updateApplied || autoApplyRunning) return false;
+  autoApplyRunning = true;
+  try {
+    if (splashPredicate && !splashPredicate()) return false;
+    const result = await checkForAppUpdate();
+    if (result !== "update") return false;
+    if (splashPredicate && !splashPredicate()) return false;
+    if (!(await isWaitingVersionNew())) return false;
+    return (await applyAppUpdate({ skipSplashMin: true })) === "applied";
+  } finally {
+    autoApplyRunning = false;
+  }
 }

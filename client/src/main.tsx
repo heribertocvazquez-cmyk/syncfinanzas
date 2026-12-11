@@ -7,7 +7,7 @@ import { AuthGate } from "./components/AuthGate";
 import { LegalGate } from "./components/LegalGate";
 import "./theme.css";
 import appIcon192 from "./assets/app-icon-192.png";
-import { registerAppServiceWorker } from "./serviceWorkerUpdate";
+import { registerAppServiceWorker, setUpdateSplashPredicate } from "./serviceWorkerUpdate";
 import { captureInstallPromptEarly } from "./installPrompt";
 
 // Instalación (PWA): se captura el evento beforeinstallprompt en cuanto
@@ -99,6 +99,10 @@ try {
 // El módulo serviceWorkerUpdate avisa a la app cuando hay una versión
 // nueva, para que muestre el aviso con el botón Actualizar.
 registerAppServiceWorker();
+// La actualización automática detrás del splash solo aplica mientras el
+// intro sigue en pantalla: el predicado lee si el elemento del splash
+// (.sf-splash) sigue en el DOM. Sin intro en pantalla, solo la campana.
+setUpdateSplashPredicate(() => document.querySelector(".sf-splash") != null);
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },

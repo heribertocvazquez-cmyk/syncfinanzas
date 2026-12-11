@@ -70,7 +70,7 @@ import guiaDecisionesPdf from "./assets/guia-decisiones-patrimonio.pdf";
 import guiaTandasPdf from "./assets/guia-tandas.pdf";
 import guiaConfiguracionPdf from "./assets/guia-configuracion-ayuda.pdf";
 
-import { APP_UPDATE_EVENT, APP_UPDATE_GONE_EVENT, UPDATE_APPLY_TIMEOUT_MS, applyAppUpdate, checkForAppUpdate, isUpdateAvailable } from "./serviceWorkerUpdate";
+import { APP_UPDATE_EVENT, APP_UPDATE_GONE_EVENT, UPDATE_APPLY_TIMEOUT_MS, applyAppUpdate, checkForAppUpdate, consumeSplashSkipMark, isUpdateAvailable, maybeAutoApplyUpdate } from "./serviceWorkerUpdate";
 import { clearDeferredInstallPrompt, consumeDeferredInstallPrompt } from "./installPrompt";
 
 export type Tab = "inicio"|"personal"|"tandas"|"movimientos"|"cuentas"|"categorias"|"presupuestos"|"fondos"|"aportaciones"|"metas"|"acuerdos"|"patrimonio"|"perfiles"|"hogar"|"seguridad"|"guia"|"desarrollador"|"legales"|"recurrentes"|"analisis";
@@ -658,8 +658,16 @@ export function App(){
     // que este oyente se montara, el aviso no se pierde hasta la siguiente
     // revisión. También se revisa al abrir la app, por si hay una versión
     // nueva esperando desde antes.
-    if(isUpdateAvailable()) setUpdateAvailable(true);
-    void checkForAppUpdate();
+    // HUNK CAMPANA (separable): el aviso pegajoso también pasa por la
+    // comparación de versión (isUpdateAvailable ya la hace).
+    void (async()=>{ if(await isUpdateAvailable()) setUpdateAvailable(true); })();
+    // Actualización automática detrás del splash: la revisión corre
+    // durante el intro; si hay versión nueva en espera y el splash sigue
+    // en pantalla, se aplica sola (una vez, con marca para saltar el
+    // mínimo de 5 s en la carga siguiente). Si el splash ya terminó,
+    // queda solo la campana. Esta llamada hace la revisión explícita
+    // (antes aquí iba void checkForAppUpdate()).
+    void maybeAutoApplyUpdate();
     return ()=>{ window.removeEventListener(APP_UPDATE_EVENT,onUpdate); window.removeEventListener(APP_UPDATE_GONE_EVENT,onUpdateGone); };
   },[]);
   // Correo de la sesión actual: solo el dueño de la app (Heriberto) ve el
@@ -2621,8 +2629,12 @@ export function App(){
   // primera vez que la consulta está pendiente y no se reinicia en los
   // cambios de mes: ahí el splash se quita al terminar la carga, como
   // antes. Sin limpieza del temporizador: es de un solo disparo y en
-  // React 18+ el setState tras desmontar no hace nada.
-  const [splashMinElapsed, setSplashMinElapsed] = useState(false);
+  // React 18+ el setState tras desmontar no hace nada. Excepción: tras
+  // una actualización automática detrás del splash, la recarga lleva la
+  // marca sf-update-splash-skip y el mínimo nace ya cumplido
+  // (consumeSplashSkipMark), para que no se vea el intro dos veces: solo
+  // el círculo de «Cargando…» hasta llenarse con la versión nueva.
+  const [splashMinElapsed, setSplashMinElapsed] = useState(() => consumeSplashSkipMark());
   const splashShownRef = useRef(false);
   useEffect(() => {
     if (!q.isPending || splashShownRef.current) return;
