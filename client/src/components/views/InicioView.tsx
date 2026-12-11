@@ -66,7 +66,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
   pinnedFund,
   pinnedGoal,
   pinnedPlan,
-  pinnedTanda,
+  pinnedTandas,
   quickBud,
   quickBudAcc,
   quickBudAccError,
@@ -112,6 +112,9 @@ export default function InicioView({ ctx }: { ctx: any }) {
   tandaPerms,
   updatePat,
   } = ctx;
+  // La tarjeta sola de siempre solo cuando hay exactamente una tanda en 5;
+  // con 2 o más, la sección agrupada de abajo.
+  const pinnedTanda = pinnedTandas.length === 1 ? pinnedTandas[0] : null;
   return (
           <section>
             {/* Botón compacto «Análisis financiero» primero en Inicio
@@ -206,6 +209,33 @@ export default function InicioView({ ctx }: { ctx: any }) {
               </div>
               {quickFundId===pinnedFund.id && renderQuickFundForm(pinnedFund)}
               {renderFundPlan(pinnedFund, (amt: any, accId: any) => { setQuickFundId(pinnedFund.id); setQuickFundAmt(String(amt)); setQuickFundAcc(accId != null ? String(accId) : ""); setQuickFundAccError(""); })}
+            </CollapsibleCard>}
+            {/* Tandas fijadas por importancia 5 (2 o más): una sola sección
+                que las agrupa; nace cerrada y se abre con «+» (decisión de
+                Heriberto 2026-12-10). Con una sola en 5, la tarjeta sola
+                de abajo. */}
+            {pinnedTandas.length >= 2 && !isModuleOff("tandas") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
+              title={<h2 className="font-display font-bold text-lg">{pinnedTandas.length} tandas fijadas <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
+              above={<><p className="text-sm text-[var(--dim)] mt-1">{pinnedTandas.map((t: any) => t.name).join(" · ")}</p><p className="text-sm text-[var(--dim)]">{pinnedTandas.length} tandas con importancia 5 de 5</p></>}
+            >
+              {pinnedTandas.map((t: any) => (
+                <div key={t.id}>
+                  <button type="button" aria-label={`Ver el detalle de la tanda ${t.name}`} onClick={()=>openTandaDetail(t.id)} className="w-full text-left py-3">
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block font-display font-bold text-base">{t.name} <span className="text-sm">★★★★★ 5 de 5</span></span>
+                        <span className="block text-sm text-[var(--dim)] mt-0.5">{t.participantCount} participantes · {money(t.amountPerQuincena)} por {t.frequency==="semanal"?"semana":t.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(t.startDate)}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--dim)] text-xl leading-none shrink-0">›</span>
+                    </span>
+                  </button>
+                  <p className="text-sm mt-1">Importancia: {"★".repeat(t.importance ?? 3)}{"☆".repeat(5-(t.importance ?? 3))} {t.importance ?? 3} de 5 {tandaPerms(t).canManage && <button type="button" aria-label={`Cambiar la importancia de ${t.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(t)}>Cambiar</button>}</p>
+                  {renderTandaImpEditor(t)}
+                </div>
+              ))}
+              <div className="flex gap-2 mt-3">
+                <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
+              </div>
             </CollapsibleCard>}
             {/* Tanda fijada por importancia 5: igual que el fondo fijado,
                 justo después de él y arriba del total del ingreso. */}

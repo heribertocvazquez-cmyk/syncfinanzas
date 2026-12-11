@@ -271,9 +271,12 @@ export type TandaLike = { id: number; name: string; importance?: number; startDa
 export function sortTandasByImportance<T extends TandaLike>(tandas: T[]): T[] {
   return [...tandas].sort((a, b) => (b.importance ?? 3) - (a.importance ?? 3) || a.startDate.localeCompare(b.startDate) || a.id - b.id);
 }
-export function pickPinnedTanda<T extends TandaLike>(tandas: T[]): T | null {
-  const five = sortTandasByImportance(tandas).filter((t) => (t.importance ?? 3) === 5);
-  return five.length > 0 ? five[0] ?? null : null;
+// Tandas fijadas arriba de Inicio (importancia 5): todas, en el orden de
+// sortTandasByImportance (inicio más antiguo primero). Con 2 o más se
+// agrupan en una sola sección que se abre con «+» (decisión de Heriberto
+// 2026-12-10); con una sola, la tarjeta sola de siempre.
+export function pickPinnedTanda<T extends TandaLike>(tandas: T[]): T[] {
+  return sortTandasByImportance(tandas).filter((t) => (t.importance ?? 3) === 5);
 }
 
 // ---- Frecuencia del aporte al fondo (2026-11-21) ----

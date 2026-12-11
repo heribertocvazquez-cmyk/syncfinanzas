@@ -3098,8 +3098,9 @@ export function App(){
   const pinnedPlan = pinnedGoal ? data.goalPlans.find(p=>p.goalId===pinnedGoal.id) : undefined;
   // Fondo fijado arriba de Inicio (importancia 5, igual que la meta).
   const pinnedFund = pickPinnedFund(data.funds);
-  // Tanda fijada arriba de Inicio (importancia 5, igual que el fondo).
-  const pinnedTanda = pickPinnedTanda(allTandas);
+  // Tandas fijadas arriba de Inicio (importancia 5, igual que el fondo):
+  // con 2 o más se agrupan en una sola sección (decisión 2026-12-10).
+  const pinnedTandas = pickPinnedTanda(allTandas);
   const fundDetail = fundDetailId == null ? null : data.funds.find((f) => f.id === fundDetailId) ?? null;
   const accountSummaries = (data.accountSummaries ?? []) as AccountSummary[];
   // Lo apartado que no salió de ninguna cuenta (saldo inicial sin
@@ -3892,7 +3893,7 @@ export function App(){
     pinnedFund,
     pinnedGoal,
     pinnedPlan,
-    pinnedTanda,
+    pinnedTandas,
     planError,
     planGoalId,
     planInitialAcc,
