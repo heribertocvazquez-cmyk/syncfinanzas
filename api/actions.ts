@@ -60,7 +60,7 @@ async function firstMembership(db: ReturnType<typeof getDb>, userId: string, use
 // después la propia acción con tandaAccess. Las acciones de organizador
 // (rango 3: eliminar, sorteo, invitar, roles) NO están aquí: esas exigen
 // membresía del hogar.
-const TANDA_PARTICIPANT_ACTIONS = new Set(["setTandaPayment", "verifyTandaPayment", "rateOrganizer", "setParticipantCard", "createMercadoPagoOrder", "checkMercadoPagoOrder", "sendTandaReminder", "addTandaFine", "payTandaFine", "verifyTandaFine", "voteExcludeParticipant", "confirmTandaDelivery", "addTandaFundEntry", "markTandaParticipantNotificationsRead"]);
+const TANDA_PARTICIPANT_ACTIONS = new Set(["setTandaPayment", "verifyTandaPayment", "rateOrganizer", "setParticipantCard", "setTandaImportance", "createMercadoPagoOrder", "checkMercadoPagoOrder", "sendTandaReminder", "addTandaFine", "payTandaFine", "verifyTandaFine", "voteExcludeParticipant", "confirmTandaDelivery", "addTandaFundEntry", "markTandaParticipantNotificationsRead"]);
 
 // Acciones que se identifican solo por id: el hogar se resuelve desde la
 // fila correspondiente antes de ejecutarlas.
@@ -312,6 +312,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       else if (actionName === "setParticipantCard" && typeof rawArgs.id === "number") {
         const rows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id, rawArgs.id)).limit(1);
         tandaId = rows[0]?.tandaId ?? null;
+      } else if (actionName === "setTandaImportance" && typeof rawArgs.id === "number") {
+        // setTandaImportance manda {id} = el id de la tanda (el cliente no
+        // manda tandaId): el id ES la tanda. Sin esta rama, el invitado
+        // sin membresía caía en ID_LOOKUPS y requireMember lo rechazaba
+        // con «No pertenece a este hogar.» antes de llegar al handler.
+        tandaId = rawArgs.id;
       }
       if (tandaId == null) return res.status(400).json({ error: "Falta el identificador de la tanda." });
       const tdRows = await db.select().from(schema.tandas).where(eq(schema.tandas.id, tandaId)).limit(1);
