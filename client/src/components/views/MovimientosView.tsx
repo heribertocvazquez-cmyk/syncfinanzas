@@ -40,7 +40,7 @@ export default function MovimientosView({ ctx }: { ctx: any }) {
   setMvFilters,
   } = ctx;
   return (
-          <section className="space-y-6">
+          <section className="space-y-6 pb-16">{/* pb-16: espacio inferior propio solo en Movimientos (decisión de Heriberto 2026-12-11): el relleno del main (80 px) deja solo ~13 px de aire sobre la barra de accesos rápidos (67 px) y el final de la lista quedaba pegado a ella. Con pb-16 el aire total es ~77 px. No tocar el relleno del main: los demás módulos conservan sus 13 px. */}
             <div>
               <h2 className="font-display font-bold text-[21px]">Movimientos</h2>
               <p className="text-[13px] text-[var(--dim)]">Registro con filtros y comprobantes.</p>
