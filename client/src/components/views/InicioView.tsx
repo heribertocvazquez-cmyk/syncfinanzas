@@ -229,7 +229,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
                       <span aria-hidden="true" className="text-[var(--dim)] text-xl leading-none shrink-0">›</span>
                     </span>
                   </button>
-                  <p className="text-sm mt-1">Importancia: {"★".repeat(t.importance ?? 3)}{"☆".repeat(5-(t.importance ?? 3))} {t.importance ?? 3} de 5 {tandaPerms(t).canManage && <button type="button" aria-label={`Cambiar la importancia de ${t.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(t)}>Cambiar</button>}</p>
+                  <p className="text-sm mt-1">Importancia: {"★".repeat(t.importance ?? 3)}{"☆".repeat(5-(t.importance ?? 3))} {t.importance ?? 3} de 5 {tandaPerms(t).canChangeImportance && <button type="button" aria-label={`Cambiar la importancia de ${t.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(t)}>Cambiar</button>}</p>
                   {renderTandaImpEditor(t)}
                 </div>
               ))}
@@ -243,7 +243,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
               title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
               above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
             >
-              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canManage && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
+              <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canChangeImportance && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
               {renderTandaImpEditor(pinnedTanda)}
               <div className="flex gap-2 mt-3">
                 <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} className={btnPrimary+" flex-1"} onClick={()=>openTandaDetail(pinnedTanda.id)}>Ver el detalle</button>

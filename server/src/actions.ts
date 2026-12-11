@@ -8392,15 +8392,17 @@ export const Actions = {
   }),
 
   // Importancia 1–5 de una tanda (decisión de Heriberto 2026-12-02: «Con
-  // importancia como las metas»): solo la fija el Organizador de la tanda
-  // (rango 3; el administrador del hogar pasa siempre en requireTandaRank).
-  // Los demás la ven en la vista pero no la cambian.
+  // importancia como las metas»): la mueven los roles activos de la tanda
+  // (organizador, tesorero, suplente: rango >= 2; decisión de Heriberto
+  // 2026-12-10). El administrador del hogar pasa siempre en
+  // requireTandaRank. El participante común la ve en la vista pero no la
+  // cambia. «Eliminar» sigue en rango 3.
   setTandaImportance: defineAction({
     request: z.object({ id: z.number().int(), importance: z.number().int().min(1).max(5) }),
     response: z.object({ ok: z.literal(true), saved: z.boolean() }),
     handler: async (ctx, args) => {
       const acc = await tandaAccess(ctx, args.id);
-      requireTandaRank(acc, 3);
+      requireTandaRank(acc, 2);
       // Sin la columna tandas.importance (supabase/add-tanda-importance.sql),
       // se devuelve saved:false sin romper nada: la tanda queda en 3 y no
       // se fija arriba de Inicio. El cliente avisa del SQL pendiente.

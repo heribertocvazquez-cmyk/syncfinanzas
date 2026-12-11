@@ -2691,6 +2691,12 @@ export function App(){
       myParticipantId,
       isParticipant: myParticipantId != null,
       canManage: tandaAdmin || rank >= 3,
+      // Importancia 1–5 (decisión de Heriberto 2026-12-10): la mueven los
+      // roles activos de la tanda (organizador, tesorero, suplente:
+      // rango >= 2); el participante común solo la ve. Con nombre propio,
+      // no reutilizar canTreasury: un cambio futuro de tesorería no debe
+      // mover las estrellas sin querer.
+      canChangeImportance: tandaAdmin || rank >= 2,
       canTreasury: tandaAdmin || rank >= 2,
       canVerify: myRole === "organizador" || myRole === "tesorero",
       isOwn: (participantId: number) => myParticipantId === participantId,

@@ -25,6 +25,9 @@ export type TandaPerms = {
   myParticipantId: number | null;
   isParticipant: boolean;
   canManage: boolean;
+  // Importancia 1–5 (decisión de Heriberto 2026-12-10): la mueven los
+  // roles activos de la tanda (rango >= 2); el participante común solo la ve.
+  canChangeImportance: boolean;
   canTreasury: boolean;
   // Candado de pago (2026-11-26): solo Organizador y Tesorero verifican
   // pagos; el Suplente tiene rango 2 pero no verifica.
@@ -540,7 +543,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
           <p className="text-sm mt-1.5">Organiza <b>{td.organizerName||"—"}</b>{td.treasurerName?<> · Tesorero: <b>{td.treasurerName}</b></>:""}{td.substituteName?<> · Suplente: <b>{td.substituteName}</b></>:""} {td.organizerRating.count>0 ? <span><Stars value={td.organizerRating.avg} /> <b>{td.organizerRating.avg} de 5</b> · {td.organizerRating.count} calificación(es) otorgadas por los participantes{td.organizerRating.avg>=4.5 && td.organizerRating.count>=2 ? <> · <span className="bg-[var(--gold)] text-[#13262E] text-[11px] font-bold rounded-full px-2 py-0.5">RECOMENDADO POR LOS PARTICIPANTES</span></> : ""}</span> : <span className="text-[var(--dim)]">· Aún sin calificaciones.</span>}</p>
         </>}
       >
-        <p className="text-sm mt-2">Importancia: {"★".repeat(td.importance ?? 3)}{"☆".repeat(5-(td.importance ?? 3))} {td.importance ?? 3} de 5 {p.canManage && <button type="button" aria-label={`Cambiar la importancia de ${td.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(td)}>Cambiar</button>}</p>
+        <p className="text-sm mt-2">Importancia: {"★".repeat(td.importance ?? 3)}{"☆".repeat(5-(td.importance ?? 3))} {td.importance ?? 3} de 5 {p.canChangeImportance && <button type="button" aria-label={`Cambiar la importancia de ${td.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(td)}>Cambiar</button>}</p>
         {renderTandaImpEditor(td)}
         <p className="text-xs text-[var(--dim)] mt-1">Si alguien no paga: <b>{td.coverageRule==="fondo"?"Fondo solidario":td.coverageRule==="prorroga"?"Prórroga":"Reparto entre los demás"}</b>{td.fineAmount>0?<> · Multa {money(td.fineAmount)} por retardo o falta</>:" · Sin multa"}{td.meetingDay?<> · Reunión los <b>{td.meetingDay}</b></>:""}{td.kind==="compartamos"?<> · <b>Tanda Compartamos</b> (con multas)</>:" · Tanda ordinaria (sin multas)"}{td.turnsLocked===1?<> · <b>Turnos fijados</b></>:""}</p>
       </CollapsibleCard>
