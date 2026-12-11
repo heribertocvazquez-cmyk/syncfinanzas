@@ -7872,9 +7872,17 @@ export const Actions = {
       // Números fijos elegibles (2026-11-26): los que el Organizador fijó
       // antes del sorteo se asignan tal cual; los demás se ordenan como
       // hoy (azar o ponderado) y reciben los números libres en ese orden.
-      // El resultado sigue siendo drawOrder 1..N sin huecos ni repetidos
-      // entre los participantes presentes. Si no hay Tesorero asignado,
-      // solo el Organizador queda fijo y el sorteo no se bloquea.
+      // El espacio de números es 1..slotCount, los CUPOS de la tanda, no
+      // 1..drawCount (los presentes): con 2 de 6 presentes y fijos 3 y 5,
+      // el sorteo asigna 3 y 5 y los números 1, 2, 4 y 6 quedan «Pendiente
+      // de sorteo» hasta que alguien acepte (regla verificada 5c0801b
+      // 46/0). Excepción D8: si hay excluidos, la tanda se achica a los
+      // sorteables (drawCount) y el espacio es 1..drawCount — si no, un
+      // fijo mayor que drawCount dejaría un hueco sin turno al achicarse
+      // participantCount. Si no hay Tesorero asignado, solo el
+      // Organizador queda fijo y el sorteo no se bloquea.
+      // slotCount: cupos finales del sorteo (D8-consciente).
+      const slotCount = drawCount !== parts.length ? drawCount : td.participantCount;
       const fixedAll = await readFixedDrawOrders(db, td.householdId);
       const fixedHere = new Map<number, number>();
       for (const p of drawable) {
@@ -7882,12 +7890,12 @@ export const Actions = {
         if (n == null) continue;
         const role = await resolvedParticipantRole(db, td, p);
         if (role !== "organizador" && role !== "tesorero") throw new Error(`El número fijo de ${p.name} ya no aplica: ya no es Organizador ni Tesorero. Quítelo antes de sortear.`);
-        if (n < 1 || n > drawCount) throw new Error(`El número fijo de ${p.name} está fuera de rango (1 a ${drawCount}).`);
+        if (n < 1 || n > slotCount) throw new Error(`El número fijo de ${p.name} está fuera de rango (1 a ${slotCount}).`);
         if ([...fixedHere.values()].includes(n)) throw new Error(`El n.º ${n} está fijo para dos participantes.`);
         fixedHere.set(p.id, n);
       }
       const freeNumbers: number[] = [];
-      for (let i = 1; i <= drawCount; i++) if (![...fixedHere.values()].includes(i)) freeNumbers.push(i);
+      for (let i = 1; i <= slotCount; i++) if (![...fixedHere.values()].includes(i)) freeNumbers.push(i);
       const rest = orderedParts.filter(x => !fixedHere.has(x.id));
       for (const [pid, n] of fixedHere) { await db.update(schema.tandaParticipants).set({ drawOrder: n }).where(eq(schema.tandaParticipants.id, pid)); }
       for (let idx = 0; idx < rest.length; idx++) { const part = rest[idx]; const n = freeNumbers[idx]; if (part && n != null) await db.update(schema.tandaParticipants).set({ drawOrder: n }).where(eq(schema.tandaParticipants.id, part.id)); }
@@ -8188,6 +8196,25 @@ export const Actions = {
         const nowD = new Date(); const joined = `${nowD.getFullYear()}-${String(nowD.getMonth()+1).padStart(2,"0")}-${String(nowD.getDate()).padStart(2,"0")}`;
         const [r] = await db.insert(schema.tandaParticipants).values({ householdId: inv.householdId, tandaId: inv.tandaId, name, email: realEmail, joinedDate: joined }).returning({ id: schema.tandaParticipants.id });
         participantId = r?.id;
+      }
+      // Si la tanda ya tiene sorteo (turnsLocked) y el aceptante aún no
+      // tiene turno, se le asigna el número libre MÁS BAJO (decisión de
+      // Heriberto 2026-12-11): los restantes entran con 1, 2, 4, 6… en
+      // ese orden y el calendario ya sabe quién recibe en cada fecha. Si
+      // su fila ya trae número (pre-agregado antes del sorteo), se
+      // conserva. Sin sorteo aún, queda «Pendiente de sorteo» como hoy.
+      // addTandaParticipant sigue bloqueado tras el sorteo; esta es la
+      // única vía de entrada después del sorteo (la invitación).
+      if ((td as unknown as { turnsLocked?: number }).turnsLocked === 1 && participantId != null) {
+        const myRows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id, participantId));
+        const myRow = myRows[0];
+        if (myRow && myRow.drawOrder == null) {
+          const allParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, inv.tandaId));
+          const used = new Set(allParts.map((p) => p.drawOrder).filter((n): n is number => n != null));
+          for (let n = 1; n <= td.participantCount; n++) {
+            if (!used.has(n)) { await db.update(schema.tandaParticipants).set({ drawOrder: n }).where(eq(schema.tandaParticipants.id, participantId)); break; }
+          }
+        }
       }
       await db.update(schema.tandaInvitations).set({ status: "accepted" }).where(eq(schema.tandaInvitations.id, args.id));
       await markTokensForInvitation(db, null, inv.id, "accepted");
