@@ -471,10 +471,17 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
           <p className="text-sm">Su turno: <b>{fmtDate(nextRaw.date)}</b> · <b>En su turno no paga</b></p>
         </div>
       )}
-      {nextPay && myNextPay?.status !== "paid" && (
+      {/* Arreglo «Ir a Pagar ›» (2026-12-11): el enlace del invitado no
+          depende del estado de su pago del periodo actual — si ya pagó
+          (en revisión o verificado) la línea «Su próximo pago» se
+          esconde, pero el enlace sigue ahí. La vista del organizador
+          no cambia: sin pago pendiente no hay botón de pago. */}
+      {nextPay && (myNextPay?.status !== "paid" || statusOnly) && (
         <div className="mt-2">
+          {myNextPay?.status !== "paid" && (
           <p className="text-sm">Su próximo pago: <b>{fmtDate(nextPay.date)}</b> · <b className="whitespace-nowrap">{money(td.amountPerQuincena)}</b></p>
-          {!statusOnly && (
+          )}
+          {myNextPay?.status !== "paid" && !statusOnly && (
           <label className={btnPrimary + " mt-2 inline-flex cursor-pointer"} aria-label={`Subir comprobante de su próximo pago del periodo ${nextPay.index + 1} de ${td.name}`}>Subir comprobante · {money(td.amountPerQuincena)}<input type="file" accept="image/*" multiple className="hidden" aria-label={`Archivo del comprobante de su próximo pago del periodo ${nextPay.index + 1}`} onChange={e => { const fs = Array.from(e.target.files ?? []).slice(0, 3); if (fs.length > 0) void pickTandaProof({ tandaId: td.id, participantId: me.id, participantName: me.name, quincenaIndex: nextPay.index, files: fs, prevAccountId: myNextPay?.movementAccountId ?? null }); e.target.value = ""; }} /></label>
           )}
           {statusOnly && (
