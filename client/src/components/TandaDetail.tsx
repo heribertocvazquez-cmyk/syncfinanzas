@@ -424,9 +424,14 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
   const myReview = myPaid.length - myVerified;
   // Arreglo «1 de 0 pagos» (2026-12-11): dueCount cuenta solo periodos
   // vencidos, así que quien paga anticipado lee «1 de 0 pagos». El
-  // denominador que se muestra es por lo menos lo ya pagado; el puntaje
-  // y las demás cifras no cambian (el servidor no se toca).
-  const dueShown = Math.max(me.stats.dueCount, me.stats.paidCount);
+  // denominador que se muestra es por lo menos lo ya pagado.
+  // Arreglo «stats solo de esta tanda» (2026-12-11): paidCount/dueCount
+  // suman TODAS las tandas del hogar, así que el organizador que está en
+  // dos tandas leía «1 de 4 pagos» en el detalle de una. Aquí se usan los
+  // contadores por tanda (paidCountTanda/dueCountTanda) que manda el
+  // servidor; el puntaje, la racha y la puntualidad siguen siendo los de
+  // todo el hogar y no cambian.
+  const dueShown = Math.max(me.stats.dueCountTanda, me.stats.paidCountTanda);
   // Regla «pagas 5, recibes 5» (2026-12-11): el próximo pago salta mi
   // propio turno — en ese periodo no pago. nextRaw guarda el periodo
   // próximo sin saltar, para avisar «En su turno no paga».
@@ -439,7 +444,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
   const myDelivery = myIdx != null ? td.deliveries.find((x) => x.quincenaIndex === myIdx) : null;
   const arrived = myEntry != null && myDays != null && myDays <= 0;
   const brief = !myEntry
-    ? `Su número se define en el sorteo · Ha aportado ${money(me.stats.paidCount * td.amountPerQuincena)} · ${me.stats.paidCount} de ${dueShown} pagos`
+    ? `Su número se define en el sorteo · Ha aportado ${money(me.stats.paidCountTanda * td.amountPerQuincena)} · ${me.stats.paidCountTanda} de ${dueShown} pagos`
     : myDays! > 0
       ? `Su turno · n.º ${me.drawOrder} de ${td.participantCount} · Recibe el ${fmtDate(myEntry.date)} · Faltan ${myDays} días`
       : myDays === 0
@@ -460,7 +465,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
       {!myEntry && (
         <>
           <p className="text-sm mt-2">Su número se define en el sorteo.</p>
-          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCount * td.amountPerQuincena)}</b> · {me.stats.paidCount} de {dueShown} pagos ({myVerified} verificados, {myReview} en revisión).</p>
+          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCountTanda * td.amountPerQuincena)}</b> · {me.stats.paidCountTanda} de {dueShown} pagos ({myVerified} verificados, {myReview} en revisión).</p>
         </>
       )}
       {myEntry && (
@@ -468,7 +473,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
           <p className="text-sm mt-2">Su turno · <b>n.º {me.drawOrder} de {td.participantCount}</b></p>
           <p className="text-sm mt-1">{myDays! > 0 ? <>Recibe el <b>{fmtDate(myEntry.date)}</b> · <b>Faltan {myDays} días</b></> : myDays === 0 ? <>Hoy recibe usted · <b>{fmtDate(myEntry.date)}</b></> : <>Recibió el <b>{fmtDate(myEntry.date)}</b></>}</p>
           <p className="text-sm mt-1">Recibirá <b className="whitespace-nowrap">{money(myPot)}</b></p>
-          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCount * td.amountPerQuincena)}</b> · {me.stats.paidCount} de {dueShown} pagos ({myVerified} verificados, {myReview} en revisión).</p>
+          <p className="text-sm mt-1">Ha aportado <b className="whitespace-nowrap">{money(me.stats.paidCountTanda * td.amountPerQuincena)}</b> · {me.stats.paidCountTanda} de {dueShown} pagos ({myVerified} verificados, {myReview} en revisión).</p>
         </>
       )}
       {nextRaw && myIdx != null && nextRaw.index === myIdx && (
@@ -906,7 +911,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                 <span className="block text-xs">{pt.cardLast4 ? `•••• ${pt.cardLast4} registrada` : "Sin tarjeta registrada"}</span>
                 {pt.cardLast4 && (p.isOwn(pt.id) || p.canManage) && <span className="block mt-0.5">{confirmRemoveCardId === pt.id ? <span className="flex gap-1 items-center"><span className="text-xs">¿Quitar la tarjeta simulada?</span><button aria-label={`Confirmar quitar la tarjeta simulada de ${pt.name}`} className="text-xs underline font-bold" onClick={() => { setCard.mutate({ id: pt.id, cardLast4: null }); setConfirmRemoveCardId(null); }}>Sí, quitar</button><button aria-label="Cancelar quitar la tarjeta simulada" className="text-xs underline" onClick={() => setConfirmRemoveCardId(null)}>Cancelar</button></span> : <button aria-label={`Quitar tarjeta simulada de ${pt.name}`} className="text-xs underline font-bold" onClick={() => setConfirmRemoveCardId(pt.id)}>Quitar tarjeta</button>}</span>}
                 {pt.replacesParticipantId != null && <span className="block text-xs mt-0.5">Reemplazo{replacedName ? ` de ${replacedName}` : ""}{pt.replacementPending > 0 ? <> · Debe cubrir <b className="text-[var(--red)]">{money(pt.replacementPending)}</b> pendiente antes de recibir el fondo.</> : " · Sin pendiente."}</span>}
-                <span className="block text-xs mt-0.5">Puntaje: <b>{pt.stats.score}/100</b> · {pt.stats.paidCount}/{Math.max(pt.stats.dueCount, pt.stats.paidCount)} pagos · {pt.stats.onTimePct}% puntuales · Racha: <b>{pt.stats.streak}</b>{pt.excluded === 1 && <> · <b className="text-[var(--red)]">Fuera de la tanda</b>{turnCovered && cover ? <> · Turno cubierto por <b>{cover.name}</b></> : pt.drawOrder != null ? " · Turno por asignar" : ""}</>}</span>
+                <span className="block text-xs mt-0.5">Puntaje: <b>{pt.stats.score}/100</b> · {pt.stats.paidCountTanda}/{Math.max(pt.stats.dueCountTanda, pt.stats.paidCountTanda)} pagos · {pt.stats.onTimePct}% puntuales · Racha: <b>{pt.stats.streak}</b>{pt.excluded === 1 && <> · <b className="text-[var(--red)]">Fuera de la tanda</b>{turnCovered && cover ? <> · Turno cubierto por <b>{cover.name}</b></> : pt.drawOrder != null ? " · Turno por asignar" : ""}</>}</span>
                 <span className="flex gap-1 mt-1 items-center">{p.canManage ? <select aria-label={`Rol de ${pt.name} en ${td.name}`} className={inputCls + " w-auto !py-1 !px-2 text-xs"} value={pt.role} onChange={e => setRole.mutate({ tandaId: td.id, participantId: pt.id, role: e.target.value as "organizador" | "tesorero" | "suplente" | "participante" })}><option value="participante">Participante</option><option value="organizador">Organizador</option><option value="tesorero">Tesorero</option><option value="suplente">Suplente</option></select> : <span className="text-xs font-bold">{pt.role === "organizador" ? "Organizador" : pt.role === "tesorero" ? "Tesorero" : pt.role === "suplente" ? "Suplente" : "Participante"}</span>}{pt.excluded !== 1 && (p.isParticipant || p.isAdmin) && !p.isOwn(pt.id) && <><button aria-label={`Proponer exclusión de ${pt.name} de ${td.name}`} className="text-xs underline font-bold" onClick={() => voteExclude.mutate({ tandaId: td.id, targetParticipantId: pt.id, vote: "excluir" })}>Proponer exclusión</button><button aria-label={`Votar en contra de la exclusión de ${pt.name} de ${td.name}`} className="text-xs underline font-bold" onClick={() => voteExclude.mutate({ tandaId: td.id, targetParticipantId: pt.id, vote: "no" })}>Votar en contra</button></>}</span>
                 {td.turnsLocked !== 1 && (pt.role === "organizador" || pt.role === "tesorero") && p.canManage && (
                   <span className="flex gap-1 mt-1 items-center">
