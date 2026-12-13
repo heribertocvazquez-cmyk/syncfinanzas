@@ -2028,7 +2028,7 @@ export function App(){
     const setNotice=target==="mv"?setOcrNoticeMv:setOcrNoticePers;
     const setDetail=target==="mv"?setOcrDetailMv:setOcrDetailPers;
     const setErrDetail=target==="mv"?setOcrErrDetailMv:setOcrErrDetailPers;
-    setBusy(true); setError(""); setNotice(""); setDetail(null); if(target==="mv") setMvEditedItems(null); setErrDetail(""); setProgress("Preparando la lectura…");
+    setBusy(true); setError(""); setNotice(""); setDetail(null); if(target==="mv"){ setMvEditedItems(null); setMvCorrectedTotal(null); } setErrDetail(""); setProgress("Preparando la lectura…");
     try{
       // M04: el lector recibe la foto a resolución completa (hasta 3200
       // px); si el dispositivo no puede con ella, se reintenta con la
@@ -2108,22 +2108,33 @@ export function App(){
   // artículos leídos en cada lectura exitosa y se limpian con
   // resetMvForm y al quitar la foto. Volver a leer resetea los edits.
   const [mvEditedItems,setMvEditedItems]=useState<ReceiptItem[]|null>(null);
+  // Total corregido a mano en el detalle leído (2026-12-12): null = total
+  // leído. Se limpia con resetMvForm, al quitar la foto y al volver a leer.
+  const [mvCorrectedTotal,setMvCorrectedTotal]=useState<number|null>(null);
   // Quitar o corregir un artículo del desglose. Si el total deriva de los
   // artículos (totalFromItems), el Importe se actualiza en vivo con la
   // suma editada; si no, manda el total leído y el Importe no cambia. El
   // IVA no depende de los artículos. Si se quitan todos, el importe queda
-  // en su último valor y la persona lo corrige a mano.
+  // en su último valor y la persona lo corrige a mano. Si el total ya se
+  // corrigió a mano, el total corregido manda y el Importe no se mueve al
+  // tocar los artículos.
   const removeMvItem=(index:number)=>{
     if(!mvEditedItems) return;
     const next=mvEditedItems.filter((_,i)=>i!==index);
     setMvEditedItems(next);
-    if(ocrDetailMv?.totalFromItems && next.length>0) setMvAmount(String(editedItemsSum(next)));
+    if(ocrDetailMv?.totalFromItems && mvCorrectedTotal==null && next.length>0) setMvAmount(String(editedItemsSum(next)));
   };
   const correctMvItemAmount=(index:number,amount:number)=>{
     if(!mvEditedItems) return;
     const next=mvEditedItems.map((it,i)=>i===index?{...it,amount}:it);
     setMvEditedItems(next);
-    if(ocrDetailMv?.totalFromItems) setMvAmount(String(editedItemsSum(next)));
+    if(ocrDetailMv?.totalFromItems && mvCorrectedTotal==null) setMvAmount(String(editedItemsSum(next)));
+  };
+  // Corregir el Total leído en el detalle: el Importe sigue al total
+  // corregido (mismo patrón que totalFromItems con la suma editada).
+  const correctMvTotal=(total:number)=>{
+    setMvCorrectedTotal(total);
+    setMvAmount(String(total));
   };
   const [ocrLabelMv,setOcrLabelMv]=useState(""); const [ocrLabelPers,setOcrLabelPers]=useState("");
   const [ocrNewCatName,setOcrNewCatName]=useState("");
@@ -2134,7 +2145,7 @@ export function App(){
   // limpiaban algunos campos y la nota «Leído del comprobante» (con el
   // nombre leído) y la fecha leída se quedaban, así que el siguiente gasto
   // heredaba el anterior.
-  const resetMvForm=()=>{ setMvType("expense"); setMvStep(1); setMvAmount(""); setMvCurrency(""); setMvConversionPendingSql(false); setMvConcept(""); setMvAccount(""); setMvAccountError(""); setMvToAccount(""); setMvCat(""); setMvSub(""); setMvBudget(null); setMvDate(todayISO()); setMvVis("shared"); setMvProfile(""); setMvMore(false); setEditingMv(null); setReceipt(null); setOcrDetailMv(null); setMvEditedItems(null); setOcrLabelMv(""); setOcrNewCatName(""); setOcrNoticeMv(""); setOcrErrorMv(""); setOcrErrDetailMv(""); setOcrProgressMv(""); setOcrBusyMv(false); setOcrDateCheckMv(null); setOcrDateErrorMv(""); setAppliedRuleMv(null); setVoiceNoticeMv(""); setVoiceErrorMv(""); setVoiceBusyMv(false); setNewSubName(""); setNewCatName(""); setMvRepeat(false); setMvRepeatFreq("monthly"); setMvRepeatDay(""); setMvRepeatWeekday(""); setMvRepeatError(""); setMvSplit(false); setMvSplitLines([]); setEditingSplitGroup(null); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); };
+  const resetMvForm=()=>{ setMvType("expense"); setMvStep(1); setMvAmount(""); setMvCurrency(""); setMvConversionPendingSql(false); setMvConcept(""); setMvAccount(""); setMvAccountError(""); setMvToAccount(""); setMvCat(""); setMvSub(""); setMvBudget(null); setMvDate(todayISO()); setMvVis("shared"); setMvProfile(""); setMvMore(false); setEditingMv(null); setReceipt(null); setOcrDetailMv(null); setMvEditedItems(null); setMvCorrectedTotal(null); setOcrLabelMv(""); setOcrNewCatName(""); setOcrNoticeMv(""); setOcrErrorMv(""); setOcrErrDetailMv(""); setOcrProgressMv(""); setOcrBusyMv(false); setOcrDateCheckMv(null); setOcrDateErrorMv(""); setAppliedRuleMv(null); setVoiceNoticeMv(""); setVoiceErrorMv(""); setVoiceBusyMv(false); setNewSubName(""); setNewCatName(""); setMvRepeat(false); setMvRepeatFreq("monthly"); setMvRepeatDay(""); setMvRepeatWeekday(""); setMvRepeatError(""); setMvSplit(false); setMvSplitLines([]); setEditingSplitGroup(null); setMvTaxRate(null); setMvTaxAmount(null); setMvTaxFromReceipt(false); setMvDeductible(false); };
   const resetPersForm=()=>{ clearPersDraft(); setPersAmt(""); setPersConcept(""); setPersReceipt(null); setPersCat(""); setPersAccount(""); setPersAccountError(""); setAppliedRulePers(null); setPersStep(1); setPersMore(false); setOcrDetailPers(null); setOcrLabelPers(""); setOcrNewCatName(""); setOcrNoticePers(""); setOcrErrorPers(""); setOcrErrDetailPers(""); setOcrProgressPers(""); setOcrBusyPers(false); setVoiceNoticePers(""); setVoiceErrorPers(""); setVoiceBusyPers(false); setNewCatName(""); };
   // Borrador del gasto del día (M08, #6, 2026-12-09): vive en el
   // dispositivo (localStorage, persDraftPref.ts, patrón del asistente del
@@ -3407,7 +3418,7 @@ export function App(){
     <p className="text-sm font-bold">¿Tiene el comprobante?</p>
     <p className="text-xs text-[var(--dim)]">Suba la foto y la app lee el importe, el concepto y la categoría. Puede revisar y corregir todo antes de guardar.</p>
     <label className={btnPrimary+" w-full mt-2 text-center cursor-pointer"} aria-label="Subir foto del comprobante al empezar">Subir foto del comprobante<input type="file" accept="image/*" className="hidden" aria-label="Archivo del comprobante" onChange={e=>{ const f=e.target.files?.[0]; void pickAndReadReceipt(f,"mv"); e.target.value=""; }} /></label>
-    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
+    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setMvCorrectedTotal(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
     {receipt && <div className="mt-2">
       <button type="button" aria-label="Leer el comprobante de nuevo y llenar el formulario" className={btnGhost+" w-full"} disabled={ocrBusyMv} onClick={()=>void runOcr("mv")}>{ocrBusyMv?"Leyendo el comprobante…":"Leer el comprobante de nuevo"}</button>
       {ocrProgressMv && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressMv}</p>}
@@ -3496,7 +3507,7 @@ export function App(){
   {voiceErrorMv && <p className="text-xs text-[var(--red)] mt-1">{voiceErrorMv}</p>}
   {voiceNoticeMv && <p className="text-xs text-[var(--green)] mt-1">{voiceNoticeMv}</p>}
   {appliedRuleMv && <p className="text-xs text-[var(--dim)] mt-1">Regla aplicada: «{appliedRuleMv.keyword}» → {appliedRuleMv.categoryName}. Puede cambiarla en el paso 2.</p>}</div>
-  {ocrDetailMv && <OcrDetail detail={ocrDetailMv} items={mvEditedItems ?? undefined} onRemoveItem={removeMvItem} onCorrectItemAmount={correctMvItemAmount} />}
+  {ocrDetailMv && <OcrDetail detail={ocrDetailMv} items={mvEditedItems ?? undefined} onRemoveItem={removeMvItem} onCorrectItemAmount={correctMvItemAmount} correctedTotal={mvCorrectedTotal} onCorrectTotal={correctMvTotal} />}
   <div><Label htmlFor="mv-account">{mvType==="income"?"¿A qué cuenta entra?":mvType==="transfer"?"¿De qué cuenta sale?":"¿De dónde se descuenta?"}</Label><select id="mv-account" aria-label="Cuenta del movimiento" className={inputCls} value={mvAccount} onChange={e=>{setMvAccount(e.target.value); setMvAccountError(""); setMvCurrency("");}}><option value="">Seleccione la cuenta</option>{data.accounts.map(a=><option key={a.id} value={a.id}>{accOptionLabel(a)}</option>)}</select></div>
   {mvShowCurrency && <div><Label htmlFor="mv-currency">Moneda del movimiento</Label><select id="mv-currency" aria-label="Moneda del movimiento" className={inputCls} value={mvCurrencyEffective} onChange={e=>setMvCurrency(e.target.value)}>{CURRENCIES.map(c=><option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</select>{mvFxLabel && <p className="text-sm font-bold mt-1">{mvFxLabel}</p>}{mvRateNotice && <p className="text-xs text-[var(--dim)] mt-1">{mvRateNotice}</p>}</div>}
   {mvAccountError && <p className="text-sm text-[var(--red)]">{mvAccountError}</p>}
@@ -3551,7 +3562,7 @@ export function App(){
     <Label htmlFor="mv-receipt">Foto del comprobante (opcional)</Label>
     <input id="mv-receipt" aria-label="Adjuntar foto del comprobante" type="file" accept="image/*" className="w-full text-sm" onChange={e=>{ void pickReceipt(e.target.files?.[0], setReceipt); }} />
     <p className="text-xs text-[var(--dim)] mt-1">Se guarda como comprobante.</p>
-    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
+    {receipt && <div className="flex items-center gap-2 mt-2"><img src={receipt.preview} alt="Vista previa de la foto del comprobante" className="w-11 h-11 object-cover rounded-xl border border-[var(--border)]" /><button type="button" aria-label="Quitar foto del comprobante" className="text-xs underline text-[var(--red)]" onClick={()=>{setReceipt(null);setOcrDetailMv(null);setMvEditedItems(null);setMvCorrectedTotal(null);setOcrLabelMv("");setOcrNoticeMv("");setOcrErrorMv("");setOcrErrDetailMv("");setOcrDateCheckMv(null);setOcrDateErrorMv("");}}>Quitar foto</button></div>}
     {receipt && (mvType==="expense"||mvType==="debt_payment") && <div className="mt-2">
       <button type="button" aria-label="Leer el comprobante y llenar el formulario" className={btnPrimary+" w-full"} disabled={ocrBusyMv} onClick={()=>void runOcr("mv")}>{ocrBusyMv?"Leyendo el comprobante…":"Leer el comprobante"}</button>
       {ocrProgressMv && <p className="text-xs text-[var(--dim)] mt-1">{ocrProgressMv}</p>}

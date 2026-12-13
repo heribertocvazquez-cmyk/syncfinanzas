@@ -45,3 +45,28 @@ export function editedSumsMatch(items: ReceiptItem[], total: number | null): boo
   if (items.length === 0 || total == null) return null;
   return Math.abs(editedItemsSum(items) - total) <= 0.51;
 }
+
+// Total corregido a mano (2026-12-12): el lector puede leer mal el total
+// (p. ej. tomó el importe del último artículo porque no encontró la línea
+// de TOTAL legible) y el panel solo dejaba corregir los artículos, así
+// que el aviso «No cuadra» no se podía quitar sin falsearlos. El total
+// corregido manda sobre el leído y sobre el derivado de los artículos;
+// sin corrección (null), todo como antes.
+export function effectiveReceiptTotal(detail: ReceiptRead, items: ReceiptItem[] | undefined, correctedTotal: number | null): number | null {
+  if (correctedTotal != null) return correctedTotal;
+  const hasItems = items !== undefined && items.length > 0;
+  if (detail.totalFromItems && hasItems) return editedItemsSum(items);
+  return detail.total;
+}
+
+// Cuadre contra el total vigente (corregido o leído). Sin corrección, el
+// comportamiento es el de antes: con total derivado de los artículos el
+// cuadre se cumple por construcción; editable compara la suma editada con
+// el total leído; solo lectura usa el cuadre del analizador.
+export function receiptSumsMatch(detail: ReceiptRead, items: ReceiptItem[] | undefined, correctedTotal: number | null): boolean | null {
+  if (correctedTotal != null) return items !== undefined ? editedSumsMatch(items, correctedTotal) : detail.sumsMatch;
+  const hasItems = items !== undefined && items.length > 0;
+  if (detail.totalFromItems && hasItems) return true;
+  if (items !== undefined) return editedSumsMatch(items, detail.total);
+  return detail.sumsMatch;
+}
