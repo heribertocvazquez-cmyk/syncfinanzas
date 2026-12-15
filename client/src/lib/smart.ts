@@ -140,10 +140,23 @@ function decimalAmounts(line: string): number[] {
 // se toma el PRIMER importe después de la etiqueta. En un comprobante
 // de dos columnas las columnas se pegan al leer («Monto $100.00 IVA
 // $0.00»): el último importe de la línea sería el IVA, no el monto.
-function amountAfterLabel(line: string): number | null {
-  const m = /\b(monto|importe|cantidad|transfer\w*)/i.exec(line);
+function amountAfterLabel(line: string, bank = false): number | null {
+  const m = /\b(monto|importe|cantidad|transfer\w*|enviaste|recibiste|pagaste)/i.exec(line);
   if (!m) return null;
   const rest = line.slice(m.index + m[0].length);
+  // En documento bancario, el primer importe tras el rótulo puede traer
+  // el signo mal leído («Monto transferido 51,000.00», «Enviaste
+  // 51,000.00 a…»): se corrige antes de tomar el importe tal cual.
+  if (bank) {
+    // El importe puede venir tras una palabra del rótulo («Monto
+    // transferido 51,000.00»): se busca la huella en el resto, siempre
+    // que no haya un $ intacto antes que ella.
+    const t = /(?:^|[\s:])((?:[5S>]\s?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\.?|[5S]\d{3}\.\d{2}))(?![\d,])/.exec(rest);
+    if (t && !rest.slice(0, t.index).includes("$")) {
+      const v = misreadSignAmount(t[1]!);
+      if (v != null) return v;
+    }
+  }
   const dec = decimalAmounts(rest);
   if (dec.length > 0) return dec[0]!;
   const amts = amountsIn(rest);
@@ -161,11 +174,13 @@ function amountAfterLabel(line: string): number | null {
 // europeo cuando la siguen 1-2 («201,50» → 201.5); antes «1,000» se
 // leía como 1 porque la coma se trataba siempre como decimal.
 function bareAmount(line: string): number | null {
-  const m = /^(\$)?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*(mxn|pesos)?\.?$/i.exec(line.trim());
+  // Moneda completa: sufijo «MXN»/«MN» (Banorte)/«pesos» y prefijo
+  // «MXN»/«MN» antes del importe.
+  const m = /^(mxn|mn)?\s*(\$)?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*(mxn|mn|pesos)?\.?$/i.exec(line.trim());
   if (!m) return null;
-  const raw = m[2]!;
+  const raw = m[3]!;
   const isInteger = !/\.\d{1,2}$/.test(raw) && !/,\d{1,2}$/.test(raw);
-  if (isInteger && !m[1] && !m[3]) return null;
+  if (isInteger && !m[2] && !m[1] && !m[4]) return null;
   const v = raw.includes(".") ? Number(raw.replace(/,/g, ""))
     : /,\d{3}$/.test(raw) ? Number(raw.replace(/,/g, ""))
     : Number(raw.replace(",", "."));
@@ -177,10 +192,53 @@ function bareAmount(line: string): number | null {
 // fecha no es un importe. Solo se usa en comprobantes de pago, donde el
 // importe va solo en su línea sin decimales.
 function dollarOnlyAmount(line: string): number | null {
-  const m = /^\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(mxn|pesos)?\.?$/i.exec(line.trim());
+  const m = /^\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(mxn|mn|pesos)?\.?$/i.exec(line.trim());
   if (!m) return null;
   const v = Number(m[1]!.replace(/,/g, ""));
   return Number.isFinite(v) && v > 0 && v < 1000000 ? v : null;
+}
+
+// Importe bancario con el signo mal leído: el OCR lee el $ como «5»,
+// «S» o «>» pegado al importe. Banco Azteca pone los centavos en
+// superíndice («$2,000.⁰⁰» → «52,000.», centavos perdidos o como «%»
+// en la variante preparada, «>2,000.%»); en los demás bancos los
+// decimales quedan intactos y el importe se infla sin avisar
+// («51,000.00» por $1,000.00, «5500.00» por $500.00, estudio de
+// formatos 2026-12-15: 12 de 58 casos). Solo se aplica en documento
+// bancario (huellas: clave de rastreo, SPEI, Banxico/CEP, cuenta
+// origen/destino, enviaste/recibiste, transferencia) y en posición de
+// importe (línea sola, tras rótulo o encabezado de envío), nunca con
+// el $ intacto ni en tickets de comercio: un $52,000 real se lee
+// «552,000.» o «$52,000.00» y sigue siendo 52000. Huella estricta:
+// miles agrupados (o 3 dígitos tras el signo, importe chico) con
+// punto/decimales o sufijo de moneda.
+function misreadSignAmount(line: string): number | null {
+  const m = /^[5S>]\s*(\d{1,3}(?:,\d{3})+|\d{3})(?:\.(\d{1,2})?)?\s*[%°º]?\s*(mxn|mn|pesos)?$/i.exec(line.trim());
+  if (!m) return null;
+  const v = Number(m[1]!.replace(/,/g, "") + (m[2] ? `.${m[2]}` : ""));
+  return Number.isFinite(v) && v > 0 && v < 1000000 ? v : null;
+}
+
+// Línea que es solo un importe en documento bancario: además de
+// bareAmount, el signo mal leído (arriba), el signo separado con
+// moneda («5 1,000 MXN», Mercado Pago) y los miles agrupados sin $ ni
+// decimales («1,000»: un folio o una CLABE no van agrupados).
+function bankBareAmount(line: string): number | null {
+  const mis = misreadSignAmount(line);
+  if (mis != null) return mis;
+  const sep = /^5\s+(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(mxn|mn|pesos)$/i.exec(line.trim());
+  if (sep) {
+    const v = Number(sep[1]!.replace(/,/g, ""));
+    return Number.isFinite(v) && v > 0 && v < 1000000 ? v : null;
+  }
+  const bare = bareAmount(line);
+  if (bare != null) return bare;
+  const grouped = /^(\d{1,3}(?:,\d{3})+)$/.exec(line.trim());
+  if (grouped) {
+    const v = Number(grouped[1]!.replace(/,/g, ""));
+    return v > 0 && v < 1000000 ? v : null;
+  }
+  return null;
 }
 // de comercios y giros comunes en México → etiqueta sugerida. La etiqueta
 // es solo una sugerencia: la app siempre usa las categorías reales del
@@ -300,8 +358,20 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
   // de la transferencia misma («Transferiste $100.00») o solo en su
   // línea («$100.00» grande arriba, como en la pantalla de la app del
   // banco). Se detecta por las palabras de transferencia, pero la línea
-  // de total de un ticket siempre gana.
-  const isTransferDoc = /transfer|spei/.test(normText(text));
+  // de total de un ticket siempre gana. Banco Azteca no dice
+  // «transferencia» ni «SPEI»: dice «Enviaste a una cuenta», «Cuenta
+  // origen/destino», «Clave de rastreo» y enlaza a banxico.org.mx/cep
+  // (comprobante de Rebeca, 2026-12-15); BanCoppel en validación dice
+  // «Envío de dinero» con «Folio de operación», Scotiabank/Spin
+  // «Enviaste», el CEP «Comprobante electrónico de pago» (estudio de
+  // formatos bancarios, 2026-12-15).
+  const isTransferDoc = /transfer|traspaso|spei|clave de rastreo|cuenta origen|cuenta destino|enviaste|recibiste|banxico|comprobante electronico de pago|folio de operacion|numero de autorizacion|envio de dinero/.test(normText(text));
+  // Documento bancario (huellas fuertes): habilita la corrección del
+  // signo mal leído y la ruta «Monto» aunque no haya palabra de
+  // transferencia (homologación Banxico desde el 14 dic 2026: campo
+  // «Monto» predominante obligatorio). Un ticket de comercio con folio
+  // o referencia a secas NO es documento bancario.
+  const isBankDoc = /clave de rastreo|cuenta origen|cuenta destino|spei|banxico|comprobante electronico de pago|enviaste|recibiste|transferencia|traspaso|envio de dinero|numero de autorizacion|folio de operacion/.test(normText(text));
   // Comprobante de pago (Mercado Pago Wallet): el importe va solo en su
   // línea arriba («$ 238») sin decimales y sin línea de «total», y el
   // servicio pagado (CFE, Telmex) es la línea que sigue al importe.
@@ -333,6 +403,14 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     return n.includes("total") && !n.includes("subtotal") && !n.includes("sub total");
   });
   for (const l of totalLines) {
+    // En documento bancario la línea «Total» puede traer el signo mal
+    // leído («Total 51,000.00» en Spin/Hey): se corrige solo con la
+    // huella estricta y sin $ intacto delante.
+    if (isBankDoc) {
+      const t = /(?:^|[\s:])((?:[5S>]\s?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\.?|[5S]\d{3}\.\d{2}))(?![\d,])/.exec(l);
+      const v = t ? misreadSignAmount(t[1]!) : null;
+      if (v != null) { total = v; continue; }
+    }
     const amts = amountsIn(l);
     if (amts.length > 0) total = amts[amts.length - 1]!;
   }
@@ -367,33 +445,75 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
       }
     }
   }
-  if (total == null && isTransferDoc) {
+  // Ruta bancaria: transferencia o documento con huellas bancarias
+  // (la ruta «Monto» no depende de la palabra «transferencia»).
+  if (total == null && (isTransferDoc || isBankDoc)) {
+    // Banco Azteca: el importe va bajo el encabezado «Enviaste a una
+    // cuenta» / «Recibiste…», en la línea siguiente o pegado al
+    // encabezado, con el signo mal leído y los centavos en superíndice
+    // perdidos («52,000.»).
+    for (let i = 0; i < lines.length && total == null; i++) {
+      const l = lines[i]!;
+      if (!/\b(enviaste|recibiste|transferiste)\b/.test(normText(l))) continue;
+      // Importe pegado al encabezado: va al final de la línea.
+      const tail = /([5S>]\s*\d{1,3}(?:,\d{3})+\.\d{0,2}|\$\s*\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?)\s*$/.exec(l);
+      const sameLine = tail ? (misreadSignAmount(tail[1]!) ?? bareAmount(tail[1]!)) : null;
+      if (sameLine != null) { total = sameLine; break; }
+      if (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        const v = misreadSignAmount(next) ?? bareAmount(next);
+        if (v != null) { total = v; break; }
+      }
+    }
+    // CEP de Banxico en dos columnas: el encabezado («Concepto del
+    // pago Monto IVA Referencia numérica Clave de rastreo») y la fila
+    // de valores van separados; el monto es el primer importe con $
+    // de la fila siguiente (el segundo es el IVA).
+    for (let i = 0; i + 1 < lines.length && total == null; i++) {
+      const n = normText(lines[i]!);
+      if (!/\bmonto\b/.test(n) || !/\biva\b/.test(n) || !/(referencia|clave de rastreo)/.test(n)) continue;
+      const row = lines[i + 1]!;
+      const t = /(?:^|[\s:])((?:[5S>]\s?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\.?|[5S]\d{3}\.\d{2}))(?![\d,])/.exec(row);
+      const mis = t ? misreadSignAmount(t[1]!) : null;
+      if (mis != null) { total = mis; break; }
+      const m = /\$\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/.exec(row);
+      if (m) {
+        const v = Number(m[1]!.replace(/,/g, ""));
+        if (v > 0 && v < 1000000) total = v;
+      }
+    }
     // Transferencia sin línea de total. El folio, la clave de rastreo y
     // las cuentas son números largos sin decimales y no cuentan como
-    // importe. En un comprobante de dos columnas (CEP de Banxico) la
-    // etiqueta puede quedar sola en su línea y el valor en la siguiente;
-    // y en una captura de la app el importe va solo en su línea.
-    for (let i = 0; i < lines.length; i++) {
+    // importe. En un comprobante de dos columnas la etiqueta puede
+    // quedar sola en su línea y el valor en la siguiente; y en una
+    // captura de la app el importe va solo en su línea.
+    for (let i = 0; i < lines.length && total == null; i++) {
       const l = lines[i]!;
-      const a = amountAfterLabel(l);
+      const a = amountAfterLabel(l, isBankDoc);
       if (a != null) { total = a; break; }
       // Etiqueta sola en su línea («Monto») con el valor en la
       // siguiente («$100.00»): solo vale si la siguiente es solo un
       // importe; si fuera «IVA $0.00» no es el monto.
       if (/\b(monto|importe|cantidad)\b/.test(normText(l)) && i + 1 < lines.length) {
-        const b = bareAmount(lines[i + 1]!);
+        const b = bankBareAmount(lines[i + 1]!);
         if (b != null) { total = b; break; }
       }
     }
     if (total == null) {
-      // Importe solo en su línea en todo el comprobante: el mayor mayor
-      // que cero (el IVA o la comisión en $0.00 no cuentan).
-      let best = 0;
-      for (const l of lines) {
-        const b = bareAmount(l);
-        if (b != null && b > best) best = b;
+      // Importe solo en su línea: se excluye el que sigue a «Saldo» o
+      // «Comisión» (el saldo disponible puede ser mayor que el
+      // importe) y, si hay encabezado de éxito, se prefiere el primero
+      // tras él (el importe grande de arriba) antes que el mayor.
+      const candidates: { i: number; v: number }[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0 && /\b(saldo|comision)\b/.test(normText(lines[i - 1]!))) continue;
+        const b = bankBareAmount(lines[i]!);
+        if (b != null) candidates.push({ i, v: b });
       }
-      if (best > 0) total = best;
+      const headerIdx = lines.findIndex((l) => /exitos|enviaste|recibiste|comprobante|traspaso|envio/.test(normText(l)));
+      const after = headerIdx >= 0 ? candidates.find((c) => c.i > headerIdx) : undefined;
+      if (after) total = after.v;
+      else if (candidates.length > 0) total = Math.max(...candidates.map((c) => c.v));
     }
   }
   if (total == null) {
@@ -405,6 +525,10 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     let best = 0;
     for (const l of tail) {
       if (/\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}/.test(l)) continue;
+      // Cadena original / sello del CEP: líneas con «|» o corridas de
+      // 20+ dígitos no traen importes (un fragmento de la hora pegada
+      // se leía como 102,230).
+      if (l.includes("|") || /\d{20,}/.test(l)) continue;
       for (const a of amountsIn(l, true)) if (a > best && a < 1000000) best = a;
     }
     if (best === 0) {
@@ -414,8 +538,9 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
       // solo en su línea arriba («$ 848.23 MXN») y no hay línea de
       // total. Solo valen líneas que son solo un importe con decimales:
       // un folio, una cuenta o una fecha no cuentan.
-      for (const l of lines) {
-        const b = bareAmount(l);
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0 && /\b(saldo|comision)\b/.test(normText(lines[i - 1]!))) continue;
+        const b = isBankDoc ? bankBareAmount(lines[i]!) : bareAmount(lines[i]!);
         if (b != null && b > best) best = b;
       }
       if (best === 0 && isPaymentReceipt) {
@@ -539,6 +664,15 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     for (const l of lines) {
       const m = /^\s*concepto\s*:\s*(.+)$/i.exec(l);
       if (m) { speiConcept = cleanConcept(m[1]!); if (speiConcept) break; }
+    }
+    // Banco Azteca pone la etiqueta sola y el valor en la línea
+    // siguiente («Concepto» / «Tanda»), sin dos puntos.
+    if (!speiConcept) {
+      for (let i = 0; i + 1 < lines.length; i++) {
+        if (!/^\s*concepto\s*:?\s*$/i.test(lines[i]!)) continue;
+        speiConcept = cleanConcept(lines[i + 1]!);
+        if (speiConcept) break;
+      }
     }
     if (!speiConcept) {
       for (const l of lines) {
