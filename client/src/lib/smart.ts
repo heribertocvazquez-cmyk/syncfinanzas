@@ -336,6 +336,37 @@ export function parseReceiptText(text: string, todayIso?: string): ReceiptRead {
     const amts = amountsIn(l);
     if (amts.length > 0) total = amts[amts.length - 1]!;
   }
+  // Comprobante de pago sin palabra «total» (UVM, 2026-12-14): el total
+  // viene rotulado «Monto pagado» (o «Importe pagado», «Cantidad
+  // pagada», «Monto de la operación», «Importe a pagar») con el importe
+  // en la misma línea o solo en la siguiente. Sin este rótulo el total
+  // solo salía por el respaldo del importe suelto, que exige que el
+  // importe quede solo en su línea: si el OCR pega rótulo e importe
+  // («Monto pagado $3,365.00») o lee mal el signo («S3,365.00»), el
+  // respaldo del último tercio tomaba el concepto mayor ($1,295) como
+  // total. El rótulo exige calificador (pagado/a pagar/de la
+  // operación): un encabezado de columna «IMPORTE» a secas no cuenta.
+  // La línea de «total» sigue mandando: esto solo corre sin ella.
+  if (total == null) {
+    const payLabel = /\b(monto|importe|cantidad)\s+(pagado|pagada|de pago|del pago|de la operacion|a pagar)\b/;
+    for (let i = 0; i < lines.length && total == null; i++) {
+      const l = lines[i]!;
+      if (!payLabel.test(normText(l))) continue;
+      const sameLine = amountAfterLabel(l);
+      if (sameLine != null && sameLine > 0 && sameLine < 1000000) { total = sameLine; break; }
+      // Rótulo solo en su línea: el importe va en la siguiente, solo
+      // («$3,365.00») o con el signo mal leído («S3,365.00», sin signo).
+      // Se exige importe con decimales: un folio o una fecha de la
+      // línea siguiente no cuentan.
+      if (i + 1 < lines.length) {
+        const next = lines[i + 1]!;
+        const bare = bareAmount(next);
+        if (bare != null) { total = bare; break; }
+        const dec = decimalAmounts(next);
+        if (dec.length > 0 && dec[0]! > 0 && dec[0]! < 1000000) { total = dec[0]!; break; }
+      }
+    }
+  }
   if (total == null && isTransferDoc) {
     // Transferencia sin línea de total. El folio, la clave de rastreo y
     // las cuentas son números largos sin decimales y no cuentan como
