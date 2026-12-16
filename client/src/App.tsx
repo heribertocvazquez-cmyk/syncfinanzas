@@ -1882,7 +1882,7 @@ export function App(){
   const setCard=useMutation({mutationFn:async(v:{id:number;cardLast4:string|null})=>await api.setParticipantCard(v),onSuccess:inv});
   const drawTanda=useMutation({mutationFn:async(v:{id:number;mode:"random"|"weighted"})=>await api.drawTanda({tandaId:v.id,mode:v.mode}),onSuccess:inv});
   const setPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;status:"paid"|"pending"|"late"})=>await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
-  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[];accountId?:number|null})=>{
+  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[];accountId?:number|null})=>{
     // La foto que se guarda es la comprimida (máx. 1600 px, JPEG 0,85,
     // con imageFileToJpeg, la misma que usa el lector): una foto de 2–5 MB
     // baja a ~200–400 KB. Si la compresión falla, se guarda la original.
@@ -1891,13 +1891,13 @@ export function App(){
       // Una sola foto: el formato de antes (proof + readAmount), para que
       // el flujo actual no cambie ni en el cable.
       const proof=await toProof(v.files[0]!);
-      return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,accountId:v.accountId,proof});
+      return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,alsoParticipantIds:v.alsoParticipantIds,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,accountId:v.accountId,proof});
     }
     // Dos o tres fotos: la lista nueva; el servidor sube cada una, guarda
     // el conjunto y compara la suma con el monto de la tanda.
     const proofs:{dataBase64:string;mimeType:string;readAmount:number|null}[]=[];
     for(let i=0;i<v.files.length;i++){ const p=await toProof(v.files[i]!); proofs.push({...p,readAmount:v.readAmounts?.[i] ?? null}); }
-    return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,accountId:v.accountId,proofs});
+    return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,alsoParticipantIds:v.alsoParticipantIds,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,accountId:v.accountId,proofs});
   },onSuccess:inv});
   // Revisión del comprobante de pago de tanda antes de guardar: se suben
   // hasta 3 fotos del depósito, la lectura llena importe y fecha de cada
@@ -1906,10 +1906,10 @@ export function App(){
   // como fecha de pago (si no se lee, queda hoy). Nada se guarda sin
   // revisar: los comprobantes solo se suben al confirmar.
   const [tandaProofReview,setTandaProofReview]=useState<TandaProofReview|null>(null);
-  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[];prevAccountId?:number|null})=>{
+  const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[];prevAccountId?:number|null;alsoParticipantIds?:number[];applyBothDefault?:boolean})=>{
     const items=v.files.map((file)=>({file,preview:URL.createObjectURL(file),detail:null,error:""}));
     // Descuento desde una cuenta elegida (2026-12-02): la cuenta ligada al pago (si la hay) se pre-selecciona para que cambiar el comprobante conserve el descuento.
-    setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null,accountId:v.prevAccountId ?? null});
+    setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null,accountId:v.prevAccountId ?? null,alsoParticipantIds:v.alsoParticipantIds ?? [],applyBoth:v.applyBothDefault ?? null});
     // OCR foto por foto, en orden: la fecha del pago sale de la primera
     // foto con fecha legible (igual que antes con una sola foto).
     let dateCheck: ReceiptDateCheck | null = null;
@@ -1948,9 +1948,19 @@ export function App(){
   const confirmTandaProof=()=>{
     const r=tandaProofReview; if(!r) return;
     if(r.dateCheck) return;
-    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts:tandaProofReadAmounts(r.items),accountId:r.accountId},{onSuccess:()=>{ setTandaProofReview(null); }});
+    // Comprobante compartido (2026-12-15): la casilla manda; sin tocarla,
+    // se aplica a los dos números cuando el importe leído se acerca al
+    // doble de la cuota (la misma regla que muestra el panel).
+    const alsoIds = r.alsoParticipantIds ?? [];
+    const td = allTandas.find((t)=>t.id===r.tandaId);
+    const readAmounts = tandaProofReadAmounts(r.items);
+    const sum = readAmounts.length > 0 && readAmounts.every((a)=>a!=null) ? readAmounts.reduce((acc,a)=>acc+(a??0),0) : null;
+    const autoBoth = td != null && sum != null && Math.abs(sum - td.amountPerQuincena * (1 + alsoIds.length)) <= 0.51;
+    const applyBoth = alsoIds.length > 0 && (r.applyBoth ?? autoBoth);
+    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,alsoParticipantIds:applyBoth?alsoIds:undefined,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts,accountId:r.accountId},{onSuccess:()=>{ setTandaProofReview(null); }});
   };
-  const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
+  const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
+  const addSecond=useMutation({mutationFn:async(v:{tandaId:number;participantId:number})=>await api.addSecondNumber({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const createTandaInv=useMutation({mutationFn:async(v:{tandaId:number})=>await api.createTandaInvitation({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,email:tInvEmail[v.tandaId]||"",invitedName:tInvName[v.tandaId]||undefined}),onSuccess:(r,v)=>{inv();setTInvResult(p=>({...p,[v.tandaId]:{emailSent:r.emailSent,emailConfigured:r.emailConfigured,inviteUrl:r.inviteUrl}}));setTInvEmail(p=>({...p,[v.tandaId]:""}));setTInvName(p=>({...p,[v.tandaId]:""}));}});
   // Al aceptar una invitación de tanda por correo, el invitado va directo
   // al detalle de su tanda (igual que por enlace): su espacio es Personal
@@ -1996,7 +2006,7 @@ export function App(){
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
-    voteExclude, removePart, setCard, addPart, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
+    voteExclude, removePart, setCard, addPart, addSecond, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
     confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg,
     openTandaImpEditor, renderTandaImpEditor,
   };
@@ -2682,12 +2692,17 @@ export function App(){
     // Sin hogar no hay perfil «me»: la fila se busca por el correo de
     // la sesión (invitado solo de tanda). Con hogar, me.email manda.
     const meEmail = (me?.email || myEmail || "").trim().toLowerCase();
-    const myPart = td.participants.find(p => (p.email && meEmail !== "" && p.email.trim().toLowerCase() === meEmail) || (meName !== "" && p.name.trim().toLowerCase() === meName)) ?? null;
-    const excluded = myPart?.excluded === 1;
+    // Dos números por persona (2026-12-15): las filas propias se recogen
+    // SOLO por correo; el respaldo por nombre queda para una fila (dos
+    // personas con el mismo nombre no comparten filas).
+    const emailRows = meEmail !== "" ? td.participants.filter(p => p.email && p.email.trim().toLowerCase() === meEmail) : [];
+    const myParts = emailRows.length > 0 ? emailRows : td.participants.filter(p => meName !== "" && p.name.trim().toLowerCase() === meName).slice(0, 1);
+    const activeParts = myParts.filter(p => p.excluded !== 1);
+    const excluded = myParts.length > 0 && activeParts.length === 0;
     const rankOf = (r: string | null | undefined) => r === "organizador" ? 3 : (r === "tesorero" || r === "suplente") ? 2 : r === "participante" ? 1 : 0;
     let rank = 0;
     if (!excluded) {
-      if (myPart) rank = Math.max(rank, rankOf(myPart.role));
+      for (const row of activeParts) rank = Math.max(rank, rankOf(row.role));
       // El rango por perfil designado (organizador/tesorero/suplente) se
       // resuelve con el perfil DEL HOGAR DE LA TANDA (td.myProfileId): en
       // una tanda invitada, el perfil activo es el del espacio Personal
@@ -2699,12 +2714,13 @@ export function App(){
         else if (td.substituteProfileId === myTandaProfileId) rank = Math.max(rank, 2);
       }
     }
-    const myParticipantId = !excluded && myPart ? myPart.id : null;
+    const myParticipantId = activeParts[0]?.id ?? null;
+    const myParticipantIds = activeParts.map(p => p.id);
     // Rol RESUELTO de «me» (misma resolución que el servidor): la fila de
     // participante, o el perfil designado al crear la tanda. El candado de
     // pago (2026-11-26) solo deja verificar al Organizador y al Tesorero;
     // el Suplente tiene rango 2 pero no verifica.
-    const rowRole = myPart?.role ?? null;
+    const rowRole = activeParts.map(p => p.role).sort((a, b) => rankOf(b) - rankOf(a))[0] ?? null;
     let myRole: string | null = null;
     if (!excluded) {
       if (rowRole === "organizador" || rowRole === "tesorero") myRole = rowRole;
@@ -2725,6 +2741,7 @@ export function App(){
     return {
       isAdmin: tandaAdmin,
       myParticipantId,
+      myParticipantIds,
       isParticipant: myParticipantId != null,
       canManage: tandaAdmin || rank >= 3,
       // Importancia 1–5 (decisión de Heriberto 2026-12-10): la mueven los
@@ -2735,7 +2752,7 @@ export function App(){
       canChangeImportance: tandaAdmin || rank >= 2,
       canTreasury: tandaAdmin || rank >= 2,
       canVerify: myRole === "organizador" || myRole === "tesorero",
-      isOwn: (participantId: number) => myParticipantId === participantId,
+      isOwn: (participantId: number) => myParticipantIds.includes(participantId),
     };
   };
   // Valores del formulario de tanda, compartidos por la pestaña Tandas y

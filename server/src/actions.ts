@@ -2247,7 +2247,7 @@ async function inviterDisplayName(ctx: Ctx, householdId: number | null): Promise
 // cambia para él.
 type TandaRole = "organizador" | "tesorero" | "suplente" | "participante";
 const TANDA_ROLE_RANK: Record<TandaRole, number> = { organizador: 3, tesorero: 2, suplente: 2, participante: 1 };
-type TandaAccess = { tanda: typeof schema.tandas.$inferSelect; isAdmin: boolean; rank: number; participantId: number | null; profileId: number | null; isParticipant: boolean };
+type TandaAccess = { tanda: typeof schema.tandas.$inferSelect; isAdmin: boolean; rank: number; participantId: number | null; participantIds: number[]; profileId: number | null; isParticipant: boolean };
 async function tandaAccess(ctx: Ctx, tandaId: number): Promise<TandaAccess> {
   const db = ctx.db;
   const tdRows = await db.select().from(schema.tandas).where(eq(schema.tandas.id, tandaId)).limit(1);
@@ -2259,12 +2259,20 @@ async function tandaAccess(ctx: Ctx, tandaId: number): Promise<TandaAccess> {
   const profileId = profs[0]?.id ?? null;
   const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, tandaId));
   const email = ctx.user.email.trim().toLowerCase();
-  const mine = email.length > 0 ? parts.find(p => (p.email || "").trim().toLowerCase() === email) ?? null : null;
-  const excluded = !!mine && mine.excluded === 1;
+  // Dos números por persona (2026-12-15): la persona puede tener dos
+  // filas con el mismo correo (la principal con su rol y la segunda como
+  // participante). El acceso resuelve TODAS sus filas activas: si una
+  // está excluida y la otra no, sigue actuando por la activa; si ambas
+  // están excluidas, sin acceso, como hoy. participantId queda como la
+  // primera fila activa, por compatibilidad.
+  const myRows = email.length > 0 ? parts.filter(p => (p.email || "").trim().toLowerCase() === email) : [];
+  const activeRows = myRows.filter(p => p.excluded !== 1);
+  const excluded = myRows.length > 0 && activeRows.length === 0;
   let rank = 0;
   let participantId: number | null = null;
+  const participantIds = activeRows.map(p => p.id);
   if (!excluded) {
-    if (mine) { rank = TANDA_ROLE_RANK[(mine.role as TandaRole) || "participante"]; participantId = mine.id; }
+    if (activeRows.length > 0) { rank = Math.max(...activeRows.map(p => TANDA_ROLE_RANK[(p.role as TandaRole) || "participante"])); participantId = activeRows[0]!.id; }
     if (profileId != null) {
       // El organizador, tesorero o suplente designados al crear la tanda
       // conservan su rol aunque su fila de participante diga otra cosa.
@@ -2273,7 +2281,7 @@ async function tandaAccess(ctx: Ctx, tandaId: number): Promise<TandaAccess> {
       else if (td.substituteProfileId === profileId) rank = Math.max(rank, 2);
     }
   }
-  return { tanda: td, isAdmin, rank, participantId, profileId, isParticipant: participantId != null };
+  return { tanda: td, isAdmin, rank, participantId, participantIds, profileId, isParticipant: participantId != null };
 }
 // Exige un nivel mínimo de rol en la tanda (3 organizador, 2 tesorero o
 // suplente, 1 participante). El administrador del hogar siempre puede.
@@ -2297,10 +2305,19 @@ async function callerTandaRole(ctx: Ctx, acc: TandaAccess): Promise<TandaRole> {
   const db = ctx.db;
   const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, acc.tanda.id));
   const email = ctx.user.email.trim().toLowerCase();
-  const mine = email.length > 0 ? parts.find(p => (p.email || "").trim().toLowerCase() === email) ?? null : null;
-  if (mine) {
-    if ((mine as unknown as { excluded?: number }).excluded === 1) return "participante";
-    return resolvedParticipantRole(db, acc.tanda, mine);
+  const myRows = email.length > 0 ? parts.filter(p => (p.email || "").trim().toLowerCase() === email) : [];
+  if (myRows.length > 0) {
+    // Dos números por persona (2026-12-15): el rol resuelto es el mayor
+    // entre sus filas activas (la segunda fila nace «participante», pero
+    // el perfil designado la resuelve igual que a la principal).
+    const active = myRows.filter(p => (p as unknown as { excluded?: number }).excluded !== 1);
+    if (active.length === 0) return "participante";
+    let best: TandaRole = "participante";
+    for (const row of active) {
+      const r = await resolvedParticipantRole(db, acc.tanda, row);
+      if (TANDA_ROLE_RANK[r] > TANDA_ROLE_RANK[best]) best = r;
+    }
+    return best;
   }
   if (acc.profileId != null) {
     if (acc.tanda.organizerProfileId === acc.profileId) return "organizador";
@@ -3106,8 +3123,12 @@ async function assembleTandaView(ctx: Ctx, td: typeof schema.tandas.$inferSelect
           // En su turno no paga: el periodo exento no rompe la racha.
           const myRowsHere = myParts.filter(x=>x.tandaId===td2.id);
           if (myRowsHere.length > 0 && myRowsHere.every(x=>isExemptCell(td2.id, x.id, i))) continue;
-          const pay = myPays.find(x=>x.tandaId===td2.id && x.quincenaIndex===i);
-          rounds.push({ due, onTime: !!pay && pay.status==="paid" && !!pay.paidDate && dayDiff(due, pay.paidDate) >= 0 });
+          // Dos números por persona (2026-12-15): la ronda solo cuenta
+          // pagada a tiempo si TODAS las filas que deben ese periodo
+          // pagaron a tiempo (antes bastaba un pago).
+          const owing = myRowsHere.filter(x=>!isExemptCell(td2.id, x.id, i));
+          const onTime = owing.length > 0 && owing.every(x=>{ const pay = myPays.find(y=>y.tandaId===td2.id && y.participantId===x.id && y.quincenaIndex===i); return !!pay && pay.status==="paid" && !!pay.paidDate && dayDiff(due, pay.paidDate) >= 0; });
+          rounds.push({ due, onTime });
         }
       }
       rounds.sort((a,b)=> b.due.localeCompare(a.due));
@@ -3495,6 +3516,11 @@ async function syncTandaPaymentMovement(ctx: Ctx, input: {
   accountId?: number | null;
   userId: string;
   userEmail: string;
+  // Comprobante compartido (2026-12-15): el proof_amount de cada pago
+  // guarda el importe completo leído ($2,000), pero el descuento es una
+  // cuota por pago ($1,000 + $1,000). Sin override, como hoy: la suma
+  // leída o el monto del turno.
+  amountOverride?: number;
 }): Promise<number | null> {
   const db = ctx.db;
   const { tanda, paymentId, status, paidDate, accountId, userId, userEmail } = input;
@@ -3515,7 +3541,7 @@ async function syncTandaPaymentMovement(ctx: Ctx, input: {
     if (rev.length > 0) { await deleteMovementAndReversals(db, linked.id); linked = null; }
   }
   const proofAmount = await readPaymentProofAmount(db, paymentId);
-  const amount = proofAmount != null && proofAmount > 0 ? proofAmount : tanda.amountPerQuincena;
+  const amount = input.amountOverride != null && input.amountOverride > 0 ? input.amountOverride : proofAmount != null && proofAmount > 0 ? proofAmount : tanda.amountPerQuincena;
   const now = new Date();
   const date = paidDate ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const concept = `Pago tanda — ${tanda.name}`;
@@ -8176,6 +8202,47 @@ export const Actions = {
       ctx.invalidateQueries(); return { ok: true, id: r?.id };
     },
   }),
+  // Dos números por persona (decisión de Heriberto 2026-12-15): el
+  // organizador autoriza o coloca el segundo número de una persona que
+  // ya participa con correo. Es una segunda fila con el mismo nombre y
+  // correo, rol «participante», que ocupa un cupo: paga doble en los
+  // periodos ajenos, una cuota en cada turno propio y recibe dos veces.
+  // Solo rango 3 en servidor (el tesorero NO puede); el administrador
+  // del hogar pasa como en todo lo demás. Máximo 2 números por persona
+  // en v1. Antes del sorteo la fila entra al sorteo como cualquier otra;
+  // después del sorteo solo si queda un número libre, y recibe el libre
+  // más bajo (misma regla de la aceptación tardía). No se invita dos
+  // veces: createTandaInvitation conserva su bloqueo.
+  addSecondNumber: defineAction({
+    description: "Adds a second number (second participant row with the same name and email) for a person who already participates with an email in the tanda. Organizer only (rank 3; the treasurer cannot). Max 2 numbers per person. Before the draw the row joins the draw; after the draw it is only allowed when a number is still free and it takes the lowest free number.",
+    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number() }),
+    response: okRes,
+    async handler(ctx, args): Promise<Ok> {
+      const db = ctx.db;
+      const acc = await tandaAccess(ctx, args.tandaId); requireTandaRank(acc, 3); requireTandaHousehold(acc, args.householdId);
+      const td = acc.tanda;
+      const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+      const part = parts.find(p => p.id === args.participantId);
+      if (!part) throw new Error("Participante no encontrado en esta tanda.");
+      const email = (part.email || "").trim().toLowerCase();
+      if (!email) throw new Error("El segundo número solo se puede colocar a una persona que ya participa con correo en esta tanda.");
+      if ((part as unknown as { excluded?: number }).excluded === 1) throw new Error("Ese participante está fuera de la tanda; no se le puede colocar un segundo número.");
+      const mine = parts.filter(p => (p.email || "").trim().toLowerCase() === email && (p as unknown as { excluded?: number }).excluded !== 1);
+      if (mine.length >= 2) throw new Error("Esa persona ya tiene dos números en esta tanda.");
+      if (parts.length >= td.participantCount) throw new Error(`La tanda ya tiene sus ${td.participantCount} participantes. Para el segundo número hace falta un cupo más.`);
+      let drawOrder: number | null = null;
+      if ((td as unknown as { turnsLocked?: number }).turnsLocked === 1) {
+        const used = new Set(parts.map(p => p.drawOrder).filter((n): n is number => n != null));
+        for (let n = 1; n <= td.participantCount; n++) { if (!used.has(n)) { drawOrder = n; break; } }
+        if (drawOrder == null) throw new Error("Los turnos ya están fijados y no queda ningún número libre para el segundo número.");
+      }
+      const nowD = new Date(); const joined = `${nowD.getFullYear()}-${String(nowD.getMonth()+1).padStart(2,"0")}-${String(nowD.getDate()).padStart(2,"0")}`;
+      const [r] = await db.insert(schema.tandaParticipants).values({ householdId: args.householdId, tandaId: args.tandaId, name: part.name, email, role: "participante", drawOrder, joinedDate: joined }).returning({ id: schema.tandaParticipants.id });
+      await logActivity(ctx, args.householdId, "Segundo número colocado en la tanda", `Tanda ${args.tandaId} · ${part.name}${drawOrder != null ? ` · n.º ${drawOrder}` : ""}`);
+      await notifyTandaParticipants(ctx, args.householdId, args.tandaId, { type: "nuevo_integrante", title: `Segundo número para ${part.name}`, body: `${part.name} ahora tiene dos números en la tanda ${td.name}: pagará el doble en los periodos ajenos y recibirá el fondo dos veces.`, target: "tandas" }, ctx.user.id);
+      ctx.invalidateQueries(); return { ok: true, id: r?.id };
+    },
+  }),
   removeTandaParticipant: defineAction({ description: "Removes a participant from a tanda (organizer only). Since 2026-11-28 the row is NOT deleted: the participant is marked out (same flag as a voted exclusion) so their verified payments stay counted, no fine/vote/delivery/fund-entry/invitation row is orphaned, and their turn stays 'por asignar' until the Organizer picks a replacement or reassigns it — same as an exclusion. D3 lock: someone who already received their turn cannot be removed. Pending invitations for that email are cancelled.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); requireTandaRank(acc, 3);
     // Ya fuera: no hay nada que quitar (la exclusión por voto y la quita
     // del Organizador comparten la marca; un segundo intento es error).
@@ -8230,7 +8297,7 @@ export const Actions = {
     description: "Registers, corrects or removes a participant's SIMULATED card last-4-digits only. The full number never leaves the phone: the client validates it with Luhn and sends only the last 4. cardLast4 null removes it.",
     request: z.object({ id: z.number(), cardLast4: z.string().regex(/^\d{4}$/, "Deben ser exactamente los últimos 4 dígitos").nullable() }),
     response: okRes,
-    async handler(ctx, args): Promise<Ok> { const db = ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id, args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); const isOwner = acc.participantId === args.id; const isRemoval = args.cardLast4 == null;
+    async handler(ctx, args): Promise<Ok> { const db = ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id, args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); const isOwner = acc.participantIds.includes(args.id); const isRemoval = args.cardLast4 == null;
       // Poner o corregir dígitos: SOLO el dueño de la fila (D6, propuesta
       // del diseño 2026-11-26 — el Organizador ya no anota dígitos ajenos
       // sin consentimiento; al crear al participante sí puede anotarlos).
@@ -8330,14 +8397,22 @@ export const Actions = {
 
   setTandaPayment: defineAction({
     description: "Registers a participant's payment for one period. CANDADO (2026-11-26): marking paid REQUIRES the deposit/transfer proof photo — without proof only pending/late are allowed, so a payment closes only through (guest sends proof → Organizador or Tesorero reviews it). A paid payment stays unverified (shown as 'En revisión') until verified. When a proof is uploaded, the organizer (owner of the tanda) gets a bell notification with the amount read from the proof and whether it matches the tanda amount. No real charge is made.",
-    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), quincenaIndex: z.number().int().min(0), status: z.enum(["paid","pending","late"]), paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), readAmount: z.number().nullable().optional(), accountId: z.number().int().positive().nullable().optional(), proof: z.object({ dataBase64: z.string(), mimeType: z.string() }).optional(), proofs: z.array(z.object({ dataBase64: z.string(), mimeType: z.string(), readAmount: z.number().nullable().optional() })).max(3).optional() }),
+    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), alsoParticipantIds: z.array(z.number().int().positive()).max(3).optional(), quincenaIndex: z.number().int().min(0), status: z.enum(["paid","pending","late"]), paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), readAmount: z.number().nullable().optional(), accountId: z.number().int().positive().nullable().optional(), proof: z.object({ dataBase64: z.string(), mimeType: z.string() }).optional(), proofs: z.array(z.object({ dataBase64: z.string(), mimeType: z.string(), readAmount: z.number().nullable().optional() })).max(3).optional() }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
       const db = ctx.db;
       const acc = await tandaAccess(ctx, args.tandaId); requireTandaHousehold(acc, args.householdId);
+      // Comprobante compartido (2026-12-15): un registro cubre dos
+      // números (participantId + alsoParticipantIds) con la misma foto.
+      const coveredIds = [...new Set([args.participantId, ...(args.alsoParticipantIds ?? [])])];
       // Su propio pago lo marca el participante; el pago de otro solo lo
       // registra el tesorero, el suplente, el organizador o el administrador.
-      if (!acc.isAdmin && acc.rank < 2 && acc.participantId !== args.participantId) throw new Error("No tiene permiso para esta acción.");
+      // En el registro compartido quien registra debe ser dueño de TODAS
+      // las filas cubiertas o tener rango >= 2: un participante común no
+      // registra el pago de otro ni disfrazado de compartido. Así el caso
+      // de Rebeca (tesorera) cubriendo su número y el de Heriberto con un
+      // comprobante funciona, y el de la persona con dos números también.
+      if (!acc.isAdmin && acc.rank < 2 && !coveredIds.every(id => acc.participantIds.includes(id))) throw new Error("No tiene permiso para esta acción.");
       // La cuenta elegida se valida ANTES de subir el comprobante: si no
       // vale, el pago no se guarda y no se sube nada.
       if (args.accountId != null) await resolveTandaPaymentAccount(db, ctx.user.id, ctx.user.email, args.accountId);
@@ -8349,8 +8424,23 @@ export const Actions = {
       const payParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
       const payExtras = await readParticipantExtras(db, args.householdId);
       const rows = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
-      const mine = rows.find(r=>r.participantId===args.participantId && r.quincenaIndex===args.quincenaIndex);
-      if (receiverIdOfPeriod(payParts, payExtras, args.quincenaIndex) === args.participantId && mine?.status !== "paid") throw new Error(`En su turno no paga: en este periodo usted recibe $${Math.round(acc.tanda.amountPerQuincena*Math.max(0, acc.tanda.participantCount-1)*100)/100}.`);
+      for (const cid of coveredIds) {
+        if (!payParts.some(p => p.id === cid)) throw new Error("Participante no encontrado en esta tanda.");
+      }
+      // Exención por fila: si una fila cubierta es la receptora del
+      // periodo, el registro completo se rechaza nombrando el número (en
+      // su turno propio solo debe la otra cuota: un pago de una cuota).
+      const receiverId = receiverIdOfPeriod(payParts, payExtras, args.quincenaIndex);
+      for (const cid of coveredIds) {
+        const existing = rows.find(r=>r.participantId===cid && r.quincenaIndex===args.quincenaIndex);
+        if (receiverId === cid && existing?.status !== "paid") {
+          if (coveredIds.length > 1) {
+            const row = payParts.find(p => p.id === cid);
+            throw new Error(`En su turno no paga: el n.º ${row?.drawOrder ?? "?"} recibe en este periodo. Registre solo el número que debe.`);
+          }
+          throw new Error(`En su turno no paga: en este periodo usted recibe $${Math.round(acc.tanda.amountPerQuincena*Math.max(0, acc.tanda.participantCount-1)*100)/100}.`);
+        }
+      }
       // Candado de pago (2026-11-26): pagado exige comprobante. Sin foto
       // solo se puede dejar pendiente o atrasado; el botón «Marcar pagado
       // sin comprobante» ya no existe en la pantalla.
@@ -8375,9 +8465,22 @@ export const Actions = {
       // desconocida (null).
       const proofReadAmounts: (number | null)[] = proofList.map(p => (typeof p.readAmount === "number" && Number.isFinite(p.readAmount) && p.readAmount > 0 ? p.readAmount : null));
       const proofSum: number | null = proofKeys.length > 0 && proofReadAmounts.every(a => a != null) ? Math.round(proofReadAmounts.reduce((s, a) => s + (a ?? 0), 0) * 100) / 100 : null;
-      let paymentId: number | undefined;
-      if (mine) { await db.update(schema.tandaPayments).set({ status, paidDate: status==="paid"? (paidDateArg ?? mine.paidDate ?? todayStr) : null, ...(proofKeys.length>0?{ proofBlobKey: proofKeys[0], verified: 0 }:{}), ...(status==="pending"?{ verified: 0 }:{}) }).where(eq(schema.tandaPayments.id, mine.id)); paymentId = mine.id; }
-      else { const [r] = await db.insert(schema.tandaPayments).values({ householdId: args.householdId, tandaId: args.tandaId, participantId: args.participantId, quincenaIndex: args.quincenaIndex, status, paidDate: status==="paid"? (paidDateArg ?? todayStr) : null, proofBlobKey: proofKeys[0] ?? null, verified: 0 }).returning({ id: schema.tandaPayments.id }); paymentId = r?.id; }
+      // Un pago por fila cubierta, todos con la misma foto y «En
+      // revisión». proof_amount guarda el importe leído COMPLETO en cada
+      // pago (es lo que dice el comprobante; no se parte ni se inventa un
+      // reparto): la comparación contra el doble se hace en pantalla y
+      // en el aviso al organizador.
+      const paymentIds: number[] = [];
+      const existingById = new Map<number, typeof rows[number]>();
+      for (const cid of coveredIds) {
+        const existing = rows.find(r=>r.participantId===cid && r.quincenaIndex===args.quincenaIndex);
+        if (existing) existingById.set(cid, existing);
+        let pid: number | undefined;
+        if (existing) { await db.update(schema.tandaPayments).set({ status, paidDate: status==="paid"? (paidDateArg ?? existing.paidDate ?? todayStr) : null, ...(proofKeys.length>0?{ proofBlobKey: proofKeys[0], verified: 0 }:{}), ...(status==="pending"?{ verified: 0 }:{}) }).where(eq(schema.tandaPayments.id, existing.id)); pid = existing.id; }
+        else { const [r] = await db.insert(schema.tandaPayments).values({ householdId: args.householdId, tandaId: args.tandaId, participantId: cid, quincenaIndex: args.quincenaIndex, status, paidDate: status==="paid"? (paidDateArg ?? todayStr) : null, proofBlobKey: proofKeys[0] ?? null, verified: 0 }).returning({ id: schema.tandaPayments.id }); pid = r?.id; }
+        if (pid != null) paymentIds.push(pid);
+      }
+      const paymentId = paymentIds[0];
       if (proofKeys.length > 0) {
         // Guardar la suma leída para la comparación en la verificación
         // (igual que antes con el importe único) y el detalle por foto.
@@ -8386,12 +8489,12 @@ export const Actions = {
         // tanda_payment_proofs solo si ya se corrió
         // supabase/add-tanda-payment-proofs.sql; sin ellas el pago sigue
         // y el aviso lleva la suma en el texto.
-        if (proofSum != null && paymentId != null) { try { await db.execute(sql`UPDATE tanda_payments SET proof_amount = ${proofSum} WHERE id = ${paymentId}`); } catch { /* columna aún no creada */ } }
-        if (paymentId != null) {
+        for (const pid of paymentIds) {
+          if (proofSum != null) { try { await db.execute(sql`UPDATE tanda_payments SET proof_amount = ${proofSum} WHERE id = ${pid}`); } catch { /* columna aún no creada */ } }
           try {
-            await db.execute(sql`DELETE FROM tanda_payment_proofs WHERE tanda_payment_id = ${paymentId}`);
+            await db.execute(sql`DELETE FROM tanda_payment_proofs WHERE tanda_payment_id = ${pid}`);
             for (let i = 0; i < proofKeys.length; i++) {
-              await db.execute(sql`INSERT INTO tanda_payment_proofs (tanda_payment_id, blob_key, amount, position) VALUES (${paymentId}, ${proofKeys[i]!}, ${proofReadAmounts[i] ?? null}, ${i})`);
+              await db.execute(sql`INSERT INTO tanda_payment_proofs (tanda_payment_id, blob_key, amount, position) VALUES (${pid}, ${proofKeys[i]!}, ${proofReadAmounts[i] ?? null}, ${i})`);
             }
           } catch { /* tabla aún no creada */ }
         }
@@ -8403,13 +8506,16 @@ export const Actions = {
           const [sy = 2026, sm = 1, sd = 1] = acc.tanda.startDate.split("-").map(Number);
           const dt = new Date(sy, (sm||1)-1, (sd||1) + args.quincenaIndex * (acc.tanda.cadenceDays || 15));
           const periodDate = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}`;
-          await notifyTandaOrganizer(db, { householdId: args.householdId, organizerProfileId: acc.tanda.organizerProfileId ?? null, payerName, tandaName: acc.tanda.name, quincenaIndex: args.quincenaIndex, quincenaDate: periodDate, readAmount: proofSum, tandaAmount: acc.tanda.amountPerQuincena, excludeUserId: ctx.user.id });
+          await notifyTandaOrganizer(db, { householdId: args.householdId, organizerProfileId: acc.tanda.organizerProfileId ?? null, payerName: coveredIds.length > 1 ? `${payerName} (${coveredIds.length} números)` : payerName, tandaName: acc.tanda.name, quincenaIndex: args.quincenaIndex, quincenaDate: periodDate, readAmount: proofSum, tandaAmount: Math.round(acc.tanda.amountPerQuincena * coveredIds.length * 100) / 100, excludeUserId: ctx.user.id });
         } catch { /* el aviso nunca bloquea el pago */ }
       }
       // Descuento desde una cuenta elegida (2026-12-02): crea, actualiza o
       // elimina el movimiento ligado al pago, según el pago guardado. Sin
       // la columna movement_id no se crea nada (el pago se guarda como hoy).
-      if (paymentId != null) await syncTandaPaymentMovement(ctx, { tanda: acc.tanda, paymentId, status, paidDate: status === "paid" ? (paidDateArg ?? mine?.paidDate ?? todayStr) : null, accountId: args.accountId, userId: ctx.user.id, userEmail: ctx.user.email });
+      for (let i = 0; i < paymentIds.length; i++) {
+        const cid = coveredIds[i]!;
+        await syncTandaPaymentMovement(ctx, { tanda: acc.tanda, paymentId: paymentIds[i]!, status, paidDate: status === "paid" ? (paidDateArg ?? existingById.get(cid)?.paidDate ?? todayStr) : null, accountId: args.accountId, userId: ctx.user.id, userEmail: ctx.user.email, ...(coveredIds.length > 1 ? { amountOverride: acc.tanda.amountPerQuincena } : {}) });
+      }
       ctx.invalidateQueries(); return { ok: true, id: paymentId };
     },
   }),
@@ -8431,7 +8537,7 @@ export const Actions = {
       const acc = await tandaAccess(ctx, args.tandaId); requireTandaHousehold(acc, args.householdId);
       // Su propio pago lo crea el participante; el de otro solo el
       // organizador o el administrador del hogar.
-      if (!acc.isAdmin && acc.rank < 3 && acc.participantId !== args.participantId) throw new Error("No tiene permiso para esta acción.");
+      if (!acc.isAdmin && acc.rank < 3 && !acc.participantIds.includes(args.participantId)) throw new Error("No tiene permiso para esta acción.");
       const td = acc.tanda;
       const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
       const part = parts.find((p) => p.id === args.participantId);
@@ -8498,7 +8604,7 @@ export const Actions = {
   }),
   verifyTandaPayment: defineAction({
     description: "Organizador or Tesorero verifies (or removes verification of) a tanda payment after reviewing its proof photo. CANDADO (2026-11-26): verifying requires an existing payment WITH proof — it never creates a payment out of nothing — and only Organizador and Tesorero verify; the Suplente cannot. verified=1 marks the payment as verified in the interface.",
-    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), quincenaIndex: z.number().int().min(0), verified: z.boolean() }),
+    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), alsoParticipantIds: z.array(z.number().int().positive()).max(3).optional(), quincenaIndex: z.number().int().min(0), verified: z.boolean() }),
     response: okRes,
     async handler(ctx, args): Promise<Ok> {
       const db = ctx.db;
@@ -8506,17 +8612,26 @@ export const Actions = {
       // Candado de pago (2026-11-26): solo Organizador y Tesorero por rol
       // resuelto — el Suplente tiene rango 2 pero no verifica.
       requireTandaVerifier(await callerTandaRole(ctx, acc));
+      // Comprobante compartido (2026-12-15): la verificación agrupada
+      // verifica (o retira) de una vez los pagos de los dos números que
+      // comparten foto. Sin alsoParticipantIds, el comportamiento es el
+      // de siempre, pago por pago.
+      const coveredIds = [...new Set([args.participantId, ...(args.alsoParticipantIds ?? [])])];
       const rows = await db.select().from(schema.tandaPayments).where(eq(schema.tandaPayments.tandaId, args.tandaId));
-      const mine = rows.find(r=>r.participantId===args.participantId && r.quincenaIndex===args.quincenaIndex);
       const today = new Date(); const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
-      // Candado de pago (2026-11-26): verificar exige un pago existente
-      // CON comprobante. Sin fila no hay nada que verificar y sin foto no
-      // se verifica: nunca se inventa un pago pagado+verificado.
-      if (!mine) {
-        if (!args.verified) throw new Error("Ese pago aún no ha sido registrado.");
-        throw new Error("Ese pago no tiene comprobante para verificar.");
+      const targets: { participantId: number; pay: typeof rows[number] }[] = [];
+      for (const cid of coveredIds) {
+        const mine = rows.find(r=>r.participantId===cid && r.quincenaIndex===args.quincenaIndex);
+        // Candado de pago (2026-11-26): verificar exige un pago existente
+        // CON comprobante. Sin fila no hay nada que verificar y sin foto no
+        // se verifica: nunca se inventa un pago pagado+verificado.
+        if (!mine) {
+          if (!args.verified) throw new Error("Ese pago aún no ha sido registrado.");
+          throw new Error("Ese pago no tiene comprobante para verificar.");
+        }
+        if (args.verified && !mine.proofBlobKey) throw new Error("Ese pago no tiene comprobante para verificar.");
+        targets.push({ participantId: cid, pay: mine });
       }
-      if (args.verified && !mine.proofBlobKey) throw new Error("Ese pago no tiene comprobante para verificar.");
       // Regla «pagas 5, recibes 5» (2026-12-11): no se verifica el pago del
       // receptor en su propio periodo, salvo historia ya cerrada (periodo
       // vencido, como el Periodo 1 de Tanda Saul). Retirar la verificación
@@ -8524,12 +8639,14 @@ export const Actions = {
       if (args.verified) {
         const vParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
         const vExtras = await readParticipantExtras(db, args.householdId);
-        if (receiverIdOfPeriod(vParts, vExtras, args.quincenaIndex) === args.participantId) {
+        const receiverId = receiverIdOfPeriod(vParts, vExtras, args.quincenaIndex);
+        if (receiverId != null && coveredIds.includes(receiverId)) {
           const due = dueDateOf(acc.tanda.startDate, acc.tanda.cadenceDays || 15, args.quincenaIndex);
           if (due >= todayStr) throw new Error("En su turno no paga: ese pago no debió registrarse.");
         }
       }
-      { await db.update(schema.tandaPayments).set({ verified: args.verified?1:0, ...(args.verified?{ status: "paid" as const, paidDate: mine.paidDate || todayStr }:{}) }).where(eq(schema.tandaPayments.id, mine.id));
+      for (const { participantId: cid, pay: mine } of targets) {
+        await db.update(schema.tandaPayments).set({ verified: args.verified?1:0, ...(args.verified?{ status: "paid" as const, paidDate: mine.paidDate || todayStr }:{}) }).where(eq(schema.tandaPayments.id, mine.id));
         // Quién verificó y cuándo (columnas verified_by_profile_id /
         // verified_at, supabase/add-tanda-payment-verified-by.sql): se
         // escribe con SQL directo, como las demás columnas de tandas
@@ -8544,7 +8661,9 @@ export const Actions = {
         // tanda. Nunca bloquea la verificación. La columna proof_amount
         // existe solo si ya se corrió supabase/add-tanda-proof-amount.sql:
         // si no se puede leer, no se crea el aviso (sin falsos positivos).
-        if (args.verified) {
+        // En la verificación agrupada el aviso va una sola vez, por el
+        // primer pago: los dos comparten foto e importe leído.
+        if (args.verified && cid === coveredIds[0]) {
           try {
             let proofAmount: number | null = null;
             let proofAmountKnown = false;
@@ -8557,7 +8676,7 @@ export const Actions = {
             } catch { /* columna aún no creada */ }
             if (mine.proofBlobKey && proofAmountKnown && proofAmount == null) {
               const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
-              const payer = parts.find((p) => p.id === args.participantId);
+              const payer = parts.find((p) => p.id === cid);
               const payerEmail = (payer?.email || "").trim().toLowerCase();
               const profs = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, args.householdId));
               let payerUserId: string | null = null;
@@ -8571,7 +8690,8 @@ export const Actions = {
             }
           } catch { /* el aviso nunca bloquea la verificación */ }
         }
-        await logActivity(ctx, args.householdId, args.verified?"Pago de tanda verificado":"Verificación de pago retirada", `Tanda ${args.tandaId} · periodo ${args.quincenaIndex+1}`); ctx.invalidateQueries(); return { ok: true, id: mine.id }; }
+      }
+      await logActivity(ctx, args.householdId, args.verified?"Pago de tanda verificado":"Verificación de pago retirada", `Tanda ${args.tandaId} · periodo ${args.quincenaIndex+1}${coveredIds.length > 1 ? ` · ${coveredIds.length} números` : ""}`); ctx.invalidateQueries(); return { ok: true, id: targets[0]?.pay.id };
     },
   }),
   createTandaInvitation: defineAction({
@@ -8633,10 +8753,15 @@ export const Actions = {
       // se reutiliza y se actualiza al correo real.
       let participantId = parts.find(p=>(p.email||"").toLowerCase()===realEmail.toLowerCase())?.id;
       if (!participantId) {
-        const byInvited = parts.find(p=>(p.email||"").toLowerCase()===inv.email.toLowerCase());
-        if (byInvited) {
-          participantId = byInvited.id;
-          await db.update(schema.tandaParticipants).set({ email: realEmail }).where(eq(schema.tandaParticipants.id, byInvited.id));
+        // Dos números por persona (2026-12-15): si el organizador ya
+        // colocó el segundo número sobre el correo invitado, se actualizan
+        // TODAS las filas de ese correo al correo real, no solo la primera.
+        const byInvited = parts.filter(p=>(p.email||"").toLowerCase()===inv.email.toLowerCase());
+        if (byInvited.length > 0) {
+          participantId = byInvited[0]!.id;
+          for (const row of byInvited) {
+            await db.update(schema.tandaParticipants).set({ email: realEmail }).where(eq(schema.tandaParticipants.id, row.id));
+          }
         }
       }
       if (!participantId) {
@@ -8654,13 +8779,14 @@ export const Actions = {
       // addTandaParticipant sigue bloqueado tras el sorteo; esta es la
       // única vía de entrada después del sorteo (la invitación).
       if ((td as unknown as { turnsLocked?: number }).turnsLocked === 1 && participantId != null) {
-        const myRows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id, participantId));
-        const myRow = myRows[0];
-        if (myRow && myRow.drawOrder == null) {
-          const allParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, inv.tandaId));
-          const used = new Set(allParts.map((p) => p.drawOrder).filter((n): n is number => n != null));
+        // Cada fila propia sin turno (una, o dos con el segundo número)
+        // recibe el número libre más bajo que quede.
+        const allParts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, inv.tandaId));
+        const used = new Set(allParts.map((p) => p.drawOrder).filter((n): n is number => n != null));
+        const myRows = allParts.filter(p => (p.email || "").toLowerCase() === realEmail.toLowerCase() && p.drawOrder == null);
+        for (const myRow of myRows) {
           for (let n = 1; n <= td.participantCount; n++) {
-            if (!used.has(n)) { await db.update(schema.tandaParticipants).set({ drawOrder: n }).where(eq(schema.tandaParticipants.id, participantId)); break; }
+            if (!used.has(n)) { await db.update(schema.tandaParticipants).set({ drawOrder: n }).where(eq(schema.tandaParticipants.id, myRow.id)); used.add(n); break; }
           }
         }
       }
@@ -8846,14 +8972,28 @@ export const Actions = {
         if (role === "tesorero" && td.treasurerProfileId !== pid) await db.update(schema.tandas).set({ treasurerProfileId: pid }).where(eq(schema.tandas.id, args.tandaId));
         if (role === "suplente" && td.substituteProfileId !== pid) await db.update(schema.tandas).set({ substituteProfileId: pid }).where(eq(schema.tandas.id, args.tandaId));
         if (role === "participante") {
-          if (td.organizerProfileId === pid) await db.update(schema.tandas).set({ organizerProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
-          if (td.treasurerProfileId === pid) await db.update(schema.tandas).set({ treasurerProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
-          if (td.substituteProfileId === pid) await db.update(schema.tandas).set({ substituteProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
+          // Dos números por persona: degradar una fila no limpia la
+          // designación si la otra fila de la misma persona conserva el
+          // rol (el rol es de la persona, no de la fila).
+          const rows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+          const email = (rows.find(r => r.id === participantId)?.email || "").trim().toLowerCase();
+          const siblingRoles = new Set(rows.filter(r => r.id !== participantId && email !== "" && (r.email || "").trim().toLowerCase() === email).map(r => r.role));
+          if (td.organizerProfileId === pid && !siblingRoles.has("organizador")) await db.update(schema.tandas).set({ organizerProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
+          if (td.treasurerProfileId === pid && !siblingRoles.has("tesorero")) await db.update(schema.tandas).set({ treasurerProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
+          if (td.substituteProfileId === pid && !siblingRoles.has("suplente")) await db.update(schema.tandas).set({ substituteProfileId: null }).where(eq(schema.tandas.id, args.tandaId));
         }
       };
       if (args.role === "tesorero" || args.role === "suplente") {
         const others = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
-        for (const o of others) { if (o.id !== args.participantId && o.role === args.role) { await db.update(schema.tandaParticipants).set({ role: "participante" }).where(eq(schema.tandaParticipants.id, o.id)); await syncRoleField(o.id, "participante"); try { await writeFixedDrawOrder(db, o.id, null); } catch { /* columna aún no creada */ } } }
+        const targetEmail = (others.find(o => o.id === args.participantId)?.email || "").trim().toLowerCase();
+        for (const o of others) {
+          if (o.id === args.participantId || o.role !== args.role) continue;
+          // Dos números por persona: la otra fila de la misma persona no
+          // se degrada (el rol es de la persona; la segunda fila nace
+          // «participante» y se resuelve por el perfil designado).
+          if (targetEmail && (o.email || "").trim().toLowerCase() === targetEmail) continue;
+          await db.update(schema.tandaParticipants).set({ role: "participante" }).where(eq(schema.tandaParticipants.id, o.id)); await syncRoleField(o.id, "participante"); try { await writeFixedDrawOrder(db, o.id, null); } catch { /* columna aún no creada */ }
+        }
       }
       await db.update(schema.tandaParticipants).set({ role: args.role }).where(eq(schema.tandaParticipants.id, args.participantId));
       await syncRoleField(args.participantId, args.role);
@@ -8975,7 +9115,7 @@ export const Actions = {
       const acc = await tandaAccess(ctx, args.tandaId); requireTandaHousehold(acc, args.householdId);
       // La multa la paga el propio multado, o la cobra el tesorero, el
       // suplente, el organizador o el administrador (en nombre del multado).
-      if (!acc.isAdmin && acc.rank < 2 && acc.participantId !== f.participantId) throw new Error("No tiene permiso para esta acción.");
+      if (!acc.isAdmin && acc.rank < 2 && !acc.participantIds.includes(f.participantId)) throw new Error("No tiene permiso para esta acción.");
       const extra = await readFineExtra(db, f.id);
       const verified = extra?.verified ?? 0;
       const hasProof = (extra?.proofBlobKey ?? null) != null;
@@ -9036,8 +9176,9 @@ export const Actions = {
       const acc = await tandaAccess(ctx, args.tandaId); requireTandaHousehold(acc, args.householdId); requireTandaParticipant(acc);
       const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
       const target = parts.find(p=>p.id===args.targetParticipantId); if (!target) throw new Error("Participante no encontrado");
-      // Nadie vota sobre su propia exclusión.
-      if (acc.participantId != null && acc.participantId === args.targetParticipantId) throw new Error("No puede votar sobre su propia exclusión.");
+      // Nadie vota sobre su propia exclusión (con dos números, sobre
+      // ninguna de sus dos filas; excluir una fila no excluye la otra).
+      if (acc.participantIds.includes(args.targetParticipantId)) throw new Error("No puede votar sobre su propia exclusión.");
       // El voto queda a nombre del participante que vota (no del texto libre
       // del cliente), para que nadie vote haciéndose pasar por otro.
       let voterName = (args.voterName ?? "").trim();
@@ -9049,7 +9190,7 @@ export const Actions = {
       const existing = await db.select().from(schema.tandaVotes).where(eq(schema.tandaVotes.tandaId, args.tandaId));
       // Un voto por votante, por id: primero por participantId, luego por
       // userId; los votos viejos sin id se reconocen por el nombre.
-      const mine = existing.find(v=>v.targetParticipantId===args.targetParticipantId && (((identities.get(v.id)?.voterParticipantId ?? null) != null && identities.get(v.id)?.voterParticipantId === acc.participantId) || ((identities.get(v.id)?.voterUserId ?? null) != null && identities.get(v.id)?.voterUserId === ctx.user.id) || (((identities.get(v.id)?.voterParticipantId ?? null) == null && (identities.get(v.id)?.voterUserId ?? null) == null) && v.voterName.trim().toLowerCase()===voterName.toLowerCase())));
+      const mine = existing.find(v=>v.targetParticipantId===args.targetParticipantId && (((identities.get(v.id)?.voterParticipantId ?? null) != null && acc.participantIds.includes(identities.get(v.id)!.voterParticipantId!)) || ((identities.get(v.id)?.voterUserId ?? null) != null && identities.get(v.id)?.voterUserId === ctx.user.id) || (((identities.get(v.id)?.voterParticipantId ?? null) == null && (identities.get(v.id)?.voterUserId ?? null) == null) && v.voterName.trim().toLowerCase()===voterName.toLowerCase())));
       if (mine) { await db.update(schema.tandaVotes).set({ vote: args.vote, reason: args.reason?.trim() || null }).where(eq(schema.tandaVotes.id, mine.id)); }
       else { const [r] = await db.insert(schema.tandaVotes).values({ householdId: args.householdId, tandaId: args.tandaId, targetParticipantId: args.targetParticipantId, voterName, vote: args.vote, reason: args.reason?.trim() || null }).returning({ id: schema.tandaVotes.id }); if (r?.id) await db.execute(sql`UPDATE tanda_votes SET voter_participant_id = ${acc.participantId}, voter_user_id = ${ctx.user.id} WHERE id = ${r.id}`); }
       const votes = await db.select().from(schema.tandaVotes).where(eq(schema.tandaVotes.tandaId, args.tandaId));
@@ -9125,7 +9266,12 @@ export const Actions = {
       if ([...extras.values()].some(e=>e.replacesParticipantId === excluded.id)) throw new Error("Ese participante ya tiene un reemplazo.");
       if ([...extras.values()].some(e=>e.extraDrawOrder === drawOrder)) throw new Error("Ese turno ya está cubierto por una reasignación.");
       const email = args.email?.trim().toLowerCase() || null;
-      if (email && parts.some(p=>(p.email||"").trim().toLowerCase()===email)) throw new Error("Esa persona ya es participante de esta tanda.");
+      // Dos números por persona (2026-12-15): el reemplazo puede ser una
+      // persona que ya participa — su segundo número hereda el turno y el
+      // pendiente, cobrando la cuota, en vez del turno extra cuya
+      // economía queda corta. Máximo 2 números por persona, como en
+      // addSecondNumber.
+      if (email && parts.filter(p=>(p.email||"").trim().toLowerCase()===email && (p as unknown as { excluded?: number }).excluded !== 1).length >= 2) throw new Error("Esa persona ya tiene dos números en esta tanda.");
       const activeCount = parts.filter(p=>(p as unknown as { excluded?: number }).excluded !== 1).length;
       if (activeCount >= td.participantCount) throw new Error("La tanda ya está completa.");
       const nowD = new Date(); const todayS = `${nowD.getFullYear()}-${String(nowD.getMonth()+1).padStart(2,"0")}-${String(nowD.getDate()).padStart(2,"0")}`;
@@ -9160,7 +9306,7 @@ export const Actions = {
       const acc = await tandaAccess(ctx, args.tandaId); requireTandaHousehold(acc, args.householdId);
       if (args.by === "organizador") requireTandaRank(acc, 2);
       // Recepción: solo quien recibe ese periodo (o el administrador).
-      else if (!acc.isAdmin && acc.participantId !== args.receiverId) throw new Error("No tiene permiso para esta acción.");
+      else if (!acc.isAdmin && (args.receiverId == null || !acc.participantIds.includes(args.receiverId))) throw new Error("No tiene permiso para esta acción.");
       // Reemplazo con pendiente (D1a): no recibe el fondo hasta cubrir lo
       // que el excluido dejó pendiente. Vale para los dos lados de la
       // confirmación (organizador y receptor).
