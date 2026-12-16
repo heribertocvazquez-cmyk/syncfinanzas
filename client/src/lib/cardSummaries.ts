@@ -235,3 +235,21 @@ export function categoryCounts(
   }
   return { count, subCount };
 }
+
+/**
+ * Periodo actual de una tanda (1-based), con la misma cuenta que el
+ * pase de lista del servidor: días desde el inicio entre la cadencia,
+ * sin pasar del último periodo. Antes del inicio es el Periodo 1.
+ */
+export function tandaCurrentPeriod(
+  t: { startDate: string; cadenceDays?: number | null; participantCount: number },
+  today: string,
+): number {
+  const cadence = t.cadenceDays && t.cadenceDays > 0 ? t.cadenceDays : 15;
+  const start = Date.parse(`${t.startDate}T00:00:00Z`);
+  const now = Date.parse(`${today}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(now)) return 1;
+  const elapsed = Math.max(0, Math.floor((now - start) / 86400000));
+  const idx = Math.min(Math.max(0, t.participantCount - 1), Math.floor(elapsed / cadence));
+  return idx + 1;
+}

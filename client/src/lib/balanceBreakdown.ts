@@ -114,3 +114,22 @@ export function breakdownSumsToTotal(b: BalanceBreakdown): boolean {
 export function breakdownAvailableMatches(b: BalanceBreakdown): boolean {
   return round2(b.totalBalance - b.fundsReserved) === b.availableFree;
 }
+
+/**
+ * Sublínea de la tarjeta de saldo (ajuste aprobado 2026-12-16): dice
+ * dónde está el dinero y si está disponible. Lo apartado A es el total
+ * en metas/fondos, haya salido de una cuenta o no (antes se usaba solo
+ * lo apartado sin cuenta y la sublínea decía «fondos apartados $0.00»
+ * aunque el aporte hubiera salido de una cuenta). Saldo real T =
+ * disponible + A.
+ */
+export function saldoRealSubline(
+  availableFree: number,
+  totalInFunds: number,
+  fmt: (n: number) => string,
+): string {
+  const apartado = round2(totalInFunds);
+  const saldoReal = round2(availableFree + totalInFunds);
+  if (apartado === 0) return `Saldo real ${fmt(saldoReal)} · sin fondos apartados.`;
+  return `Saldo real ${fmt(saldoReal)} · apartado en fondos ${fmt(apartado)}, no disponible.`;
+}

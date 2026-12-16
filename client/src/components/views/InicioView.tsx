@@ -5,7 +5,7 @@
 // los mismos que tenía en línea. Todo lo que la vista usaba del ámbito
 // de App llega en `ctx` (un solo objeto, construido en App.tsx); lo
 // demás se importa aquí como antes.
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import { AnalisisInicioButton } from "../AnalisisInicioButton";
 import { ApartadosCard } from "../ApartadosCard";
@@ -18,6 +18,8 @@ import { fundNeedPerMonth, fundPct, planMonthShortfall } from "../../lib/goalMon
 import { fmtMonthShort, groupHomeMovementsByCategory, groupSplitMovements } from "../../lib/movementsList";
 import type { SplittableMovement } from "../../lib/movementsList";
 import { Label, btnGhost, btnPrimary, inputCls } from "../../lib/uiShared";
+import { saldoRealSubline } from "../../lib/balanceBreakdown";
+import { tandaCurrentPeriod } from "../../lib/cardSummaries";
 export default function InicioView({ ctx }: { ctx: any }) {
   const {
   BarsFallback,
@@ -116,6 +118,11 @@ export default function InicioView({ ctx }: { ctx: any }) {
   // La tarjeta sola de siempre solo cuando hay exactamente una tanda en 5;
   // con 2 o más, la sección agrupada de abajo.
   const pinnedTanda = pinnedTandas.length === 1 ? pinnedTandas[0] : null;
+  // Viñetas de tandas fijadas (previa aprobada 2026-12-16): recuadro
+  // igual al de apartados; el detalle de cada tanda se despliega con
+  // «+» dentro de la viñeta, como antes con la tarjeta plegable.
+  const [pinnedTandasOpen, setPinnedTandasOpen] = useState(false);
+  const [pinnedTandaOpen, setPinnedTandaOpen] = useState(false);
   return (
           <section>
             {/* Botón compacto «Análisis financiero» primero en Inicio
@@ -125,16 +132,6 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 grande que vivía después del héroe deja de existir. */}
             {/* Paso 3: el botón de Análisis y la tarjeta IVA son accesos a
                 Análisis; con Análisis apagado no se muestran. */}
-            {/* Apartados 50/30/20 en Inicio (opción A, 2026-12-16):
-                tarjeta compacta expandible, solo si el hogar activó el
-                interruptor en Configuración (apagado por defecto: sin
-                tarjeta, Inicio no se amontona). Nace en la quincena en
-                curso; el detalle completo vive en Análisis. */}
-            {!isModuleOff("analisis") && data.household.apartadosEnabled && (
-            <div className="mb-4 md:mb-6">
-              <ApartadosCard compact householdId={data.household.id} month={s.currentMonth} defaultPeriod={Number(todayISO().slice(8, 10)) <= 15 ? "q1" : "q2"} onOpenDetail={() => goFinanzas("apartados")} />
-            </div>
-            )}
             {!isModuleOff("analisis") && (<>
             <div className="mb-4 md:mb-6">
               {/* M07 (2026-12-09): el botón nace apagado mientras el hogar
@@ -225,10 +222,30 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 que las agrupa; nace cerrada y se abre con «+» (decisión de
                 Heriberto 2026-12-10). Con una sola en 5, la tarjeta sola
                 de abajo. */}
-            {pinnedTandas.length >= 2 && !isModuleOff("tandas") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
-              title={<h2 className="font-display font-bold text-lg">{pinnedTandas.length} tandas fijadas <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
-              above={<><p className="text-sm text-[var(--dim)] mt-1">{pinnedTandas.map((t: any) => t.name).join(" · ")}</p><p className="text-sm text-[var(--dim)]">{pinnedTandas.length} tandas con importancia 5 de 5</p></>}
-            >
+            {pinnedTandas.length >= 2 && !isModuleOff("tandas") && (
+            <div className="mb-4 md:mb-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-[15px]">{pinnedTandas.length} tandas fijadas</h2>
+                <span className="flex items-center gap-2">
+                  <span className="inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span>
+                  <button type="button" aria-expanded={pinnedTandasOpen} aria-label={pinnedTandasOpen ? "Ver menos tandas fijadas" : "Ver tandas fijadas"} onClick={() => setPinnedTandasOpen((v) => !v)} className="text-2xl leading-none font-bold w-8 h-8 flex items-center justify-center [touch-action:manipulation]">{pinnedTandasOpen ? "−" : "+"}</button>
+                </span>
+              </div>
+              <div className="flex flex-wrap mt-2.5">
+                {pinnedTandas.map((t: any) => (
+                  <button key={t.id} type="button" aria-label={`Ver el detalle de la tanda ${t.name}`} onClick={() => openTandaDetail(t.id)} className="flex-1 min-w-[30%] text-center py-1 [touch-action:manipulation]">
+                    <span className="block text-xs text-[var(--dim)] truncate">{t.name}</span>
+                    <span className="block font-display font-bold text-[15px] leading-tight">Periodo {tandaCurrentPeriod(t, todayISO())}</span>
+                  </button>
+                ))}
+                {pinnedTandas.length === 2 && (
+                  <div className="flex-1 min-w-[30%] text-center py-1">
+                    <p className="text-xs text-[var(--dim)]">Importancia</p>
+                    <p className="font-display font-bold text-[15px] leading-tight">5 de 5</p>
+                  </div>
+                )}
+              </div>
+              {pinnedTandasOpen && (<div>
               {pinnedTandas.map((t: any) => (
                 <div key={t.id}>
                   <button type="button" aria-label={`Ver el detalle de la tanda ${t.name}`} onClick={()=>openTandaDetail(t.id)} className="w-full text-left py-3">
@@ -247,20 +264,53 @@ export default function InicioView({ ctx }: { ctx: any }) {
               <div className="flex gap-2 mt-3">
                 <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
               </div>
-            </CollapsibleCard>}
+              </div>)}
+            </div>)}
             {/* Tanda fijada por importancia 5: igual que el fondo fijado,
                 justo después de él y arriba del total del ingreso. */}
-            {pinnedTanda && !isModuleOff("tandas") && <CollapsibleCard flat tone="gold" className="mb-4 md:mb-6"
-              title={<h2 className="font-display font-bold text-lg">{pinnedTanda.name} <span className="ml-1 inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span></h2>}
-              above={<p className="text-sm text-[var(--dim)] mt-1">{pinnedTanda.participantCount} participantes · {money(pinnedTanda.amountPerQuincena)} por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"} · inicio {fmtDate(pinnedTanda.startDate)}</p>}
-            >
+            {pinnedTanda && !isModuleOff("tandas") && (
+            <div className="mb-4 md:mb-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-[15px]">{pinnedTanda.name}</h2>
+                <span className="flex items-center gap-2">
+                  <span className="inline-block whitespace-nowrap text-xs font-bold rounded-full px-2 py-0.5 bg-[var(--gold)] text-[#13262E]">★ 5</span>
+                  <button type="button" aria-expanded={pinnedTandaOpen} aria-label={pinnedTandaOpen ? `Ver menos ${pinnedTanda.name}` : `Ver ${pinnedTanda.name}`} onClick={() => setPinnedTandaOpen((v) => !v)} className="text-2xl leading-none font-bold w-8 h-8 flex items-center justify-center [touch-action:manipulation]">{pinnedTandaOpen ? "−" : "+"}</button>
+                </span>
+              </div>
+              <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} onClick={() => openTandaDetail(pinnedTanda.id)} className="flex w-full mt-2.5 [touch-action:manipulation]">
+                <span className="flex-1 text-center py-1">
+                  <span className="block text-xs text-[var(--dim)]">Periodo</span>
+                  <span className="block font-display font-bold text-[15px] leading-tight">{tandaCurrentPeriod(pinnedTanda, todayISO())} de {pinnedTanda.participantCount}</span>
+                </span>
+                <span className="flex-1 text-center py-1">
+                  <span className="block text-xs text-[var(--dim)]">Participantes</span>
+                  <span className="block font-display font-bold text-[15px] leading-tight">{pinnedTanda.participantCount}</span>
+                </span>
+                <span className="flex-1 text-center py-1">
+                  <span className="block text-xs text-[var(--dim)]">Por {pinnedTanda.frequency==="semanal"?"semana":pinnedTanda.frequency==="mensual"?"mes":"quincena"}</span>
+                  <span className="block font-display font-bold text-[15px] leading-tight">{money(pinnedTanda.amountPerQuincena)}</span>
+                </span>
+              </button>
+              {pinnedTandaOpen && (<div>
               <p className="text-sm mt-2">Importancia: {"★".repeat(pinnedTanda.importance ?? 3)}{"☆".repeat(5-(pinnedTanda.importance ?? 3))} {pinnedTanda.importance ?? 3} de 5 {tandaPerms(pinnedTanda).canChangeImportance && <button type="button" aria-label={`Cambiar la importancia de ${pinnedTanda.name}`} className="text-xs underline font-bold ml-1" onClick={()=>openTandaImpEditor(pinnedTanda)}>Cambiar</button>}</p>
               {renderTandaImpEditor(pinnedTanda)}
               <div className="flex gap-2 mt-3">
                 <button type="button" aria-label={`Ver el detalle de la tanda ${pinnedTanda.name}`} className={btnPrimary+" flex-1"} onClick={()=>openTandaDetail(pinnedTanda.id)}>Ver el detalle</button>
                 <button type="button" className={btnGhost+" flex-1"} onClick={()=>goTab("tandas")}>Ir a Tandas</button>
               </div>
-            </CollapsibleCard>}
+              </div>)}
+            </div>)}
+            {/* Apartados 50/30/20 en Inicio (viñeta delgada, previa
+                aprobada 2026-12-16): Nec./Entr./Aho. centrados con su
+                % y detalle en popup; solo si el hogar activó el
+                interruptor en Configuración (apagado por defecto: sin
+                viñeta, Inicio no se amontona). Nace en la quincena en
+                curso; el detalle completo vive en Análisis. */}
+            {!isModuleOff("analisis") && data.household.apartadosEnabled && (
+            <div className="mb-4 md:mb-6">
+              <ApartadosCard compact householdId={data.household.id} month={s.currentMonth} defaultPeriod={Number(todayISO().slice(8, 10)) <= 15 ? "q1" : "q2"} onOpenDetail={() => goFinanzas("apartados")} />
+            </div>
+            )}
             {/* Tarjeta principal quieta (propuesta Unslop): Disponible en
                 36 px, flujo del mes y variación contra el mes anterior,
                 calculada de monthlySeries. Al tocarla se abre la ventana
@@ -268,7 +318,7 @@ export default function InicioView({ ctx }: { ctx: any }) {
             <button type="button" aria-label="Ver el resumen completo del mes" onClick={()=>setShowSummary(true)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
               <span className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]"><span>Disponible · {fmtMonth(s.currentMonth).toUpperCase()}</span><span aria-label={`Moneda del hogar: ${getHouseholdCurrency()}`}>{getHouseholdCurrency()}</span></span>
               <span className="block font-display text-4xl font-extrabold leading-tight mt-1">{money2(s.availableFree)}</span>
-              <span className="block text-sm text-[var(--dim)] mt-1">Total {money2(s.totalBalance)} − fondos apartados {money2(s.fundsReserved)}.</span>
+              <span className="block text-sm text-[var(--dim)] mt-1">{saldoRealSubline(s.availableFree, s.totalInFunds, money2)}</span>
               <span className="mt-4 grid grid-cols-3 gap-2 text-center">
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Entradas</span><span className="block font-display text-base font-bold text-[var(--green)]">{money(s.monthIncome)}</span></span>
                 <span className="block"><span className="block text-[11px] font-semibold tracking-wide uppercase text-[var(--gold-text)]">Salidas</span><span className="block font-display text-base font-bold text-[var(--red)]">{money(s.monthExpense)}</span></span>

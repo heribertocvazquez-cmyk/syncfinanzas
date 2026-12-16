@@ -18,7 +18,7 @@ import {    sumBudgets,   sumGoals, sumMonthMovements } from "./lib/cardSummarie
 import { exceededCategoryName, findTandaForNotification, visibleNotifications } from "./lib/notifications";
 
 import { DEFAULT_MOVEMENTS_FILTER, filterMovements, type MovementsFilterValue } from "./lib/movementsFilter";
-import { buildBalanceBreakdown } from "./lib/balanceBreakdown";
+import { buildBalanceBreakdown, saldoRealSubline } from "./lib/balanceBreakdown";
 import { pickTipGoal,    pickPinnedGoal, pickPinnedFund, sortTandasByImportance, pickPinnedTanda, fundPct, fundNeedPerMonth, fundPlan, totalMonthShortfall, readFundFrequency, writeFundFrequency,  type FundFrequency } from "./lib/goalMonth";
 import {  type AccountSummary } from "./lib/accountSummary";
 import { MoneyLocationModal } from "./components/MoneyLocationModal";
@@ -4691,7 +4691,7 @@ export function App(){
           </div>
           <p className="text-sm text-[var(--dim)] mt-2">Disponible · {s.currentMonth}</p>
           <p className="font-display text-3xl font-extrabold mt-1">{money2(s.availableFree)}</p>
-          <p className="text-sm text-[var(--dim)] mt-1">Total {money2(s.totalBalance)} − fondos apartados {money2(s.fundsReserved)}.</p>
+          <p className="text-sm text-[var(--dim)] mt-1">{saldoRealSubline(s.availableFree, s.totalInFunds, money2)}</p>
           {/* El detalle ya no se despliega sobre la tarjeta: abre el pop-up
               «Dónde está su dinero», con el saldo por cuenta y tipo de cuenta. */}
           <button type="button" onClick={()=>setShowMoneyLocation(true)} className="text-sm font-bold underline underline-offset-2 mt-1">Ver dónde está su dinero ›</button>
@@ -4723,6 +4723,7 @@ export function App(){
         totalInFunds={s.totalInFunds}
         funds={data.funds}
         accountSummaries={accountSummaries}
+        apartados={data.household?.apartadosEnabled ? { householdId: data.household.id, month: s.currentMonth, defaultPeriod: Number(todayISO().slice(8, 10)) <= 15 ? "q1" : "q2" } : null}
         onClose={()=>setShowMoneyLocation(false)}
       />}
       {receiptView && <div className="fixed inset-0 z-50 bg-black/85 flex flex-col items-center justify-center p-3" role="dialog" aria-label="Fotografía del comprobante en tamaño completo">

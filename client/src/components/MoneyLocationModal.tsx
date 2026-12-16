@@ -7,6 +7,7 @@ import {
 import { fundPct } from "../lib/goalMonth";
 import { money, money2 } from "../lib/format";
 import { fxLabel } from "../lib/currency";
+import { ApartadosDetailSection, type ApartadoPeriod } from "./ApartadosCard";
 
 const btnGhost =
   "rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold";
@@ -42,6 +43,9 @@ export type MoneyLocationModalProps = {
   }[];
   /** Resumen de cada cuenta: cómo nace su saldo y cómo se descuenta. */
   accountSummaries: AccountSummary[];
+  /** Apartados 50/30/20 (previa aprobada 2026-12-16): si el hogar los
+   *  activó, el modal trae la sección con los puntos de cada %. */
+  apartados?: { householdId: number; month: string; defaultPeriod: ApartadoPeriod } | null;
   onClose: () => void;
 };
 
@@ -217,21 +221,11 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
         </div>
         <p className="font-bold text-[15px] leading-snug mt-3">
           De {money2(saldoReal)} que tiene el hogar,{" "}
-          {money2(p.availableFree)} los puede gastar hoy.
-          {p.totalInFunds > 0 && (
-            <>
-              {" "}
-              Los otros {money2(p.totalInFunds)} están apartados
-              {fundsWithBalance.length > 0 && (
-                <>
-                  {" "}
-                  en {fundsWithBalance.length}{" "}
-                  {fundsWithBalance.length === 1 ? "fondo" : "fondos"}
-                </>
-              )}
-              .
-            </>
+          {money2(p.availableFree)} los puede gastar hoy
+          {Math.round(p.totalInFunds * 100) !== 0 && (
+            <> y {money2(p.totalInFunds)} están apartados</>
           )}
+          .
         </p>
 
         <div className="mt-4 space-y-3">
@@ -346,7 +340,7 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
 
           {Math.round(p.totalInFunds * 100) !== 0 && (
             <Pocket
-              title="Apartado"
+              title="Apartado, no disponible"
               amount={p.totalInFunds}
               pct={pctSetAside}
               pctLabel={`${pctSetAside}% de su dinero · en ${fundsWithBalance.length} ${fundsWithBalance.length === 1 ? "fondo" : "fondos"}`}
@@ -389,6 +383,21 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
           </p>
         )}
 
+        {p.apartados && (
+          <div className="mt-5">
+            <p className="font-display font-bold text-base">
+              Sus apartados {p.apartados.defaultPeriod === "mes" ? "del mes" : "de la quincena"}
+            </p>
+            <div className="mt-3">
+              <ApartadosDetailSection
+                householdId={p.apartados.householdId}
+                month={p.apartados.month}
+                defaultPeriod={p.apartados.defaultPeriod}
+              />
+            </div>
+          </div>
+        )}
+
         <p className="font-display font-bold text-base mt-5">Cómo se forma</p>
         <div className="mt-2 text-sm space-y-1">
           {p.openingBalance !== 0 && (
@@ -429,8 +438,8 @@ export function MoneyLocationModal(p: MoneyLocationModalProps) {
             </p>
           )}
           <div className="flex justify-between gap-2 border-t border-[var(--border)] pt-1">
-            <span className="text-[var(--dim)]">Total</span>
-            <b className="whitespace-nowrap">{money2(p.totalBalance)}</b>
+            <span className="text-[var(--dim)]">Total · saldo real</span>
+            <b className="whitespace-nowrap">{money2(saldoReal)}</b>
           </div>
         </div>
 

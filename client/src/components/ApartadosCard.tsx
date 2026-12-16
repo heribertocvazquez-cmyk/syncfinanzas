@@ -1,10 +1,13 @@
 // Tarjeta «Apartados 50/30/20» (idea de Rebeca, 2026-12-15): tablero
-// de referencia calculado en el servidor (getApartados). Opción A
-// aprobada por Heriberto (2026-12-16): en Inicio va compacta y
-// expandible (tres porcentajes y «Ver detalle») para no amontonar la
-// pantalla, y solo aparece si el hogar activó el interruptor en
-// Configuración (apagado por defecto). El detalle completo con
-// selector quincena/mes vive en Análisis. Selector de periodo:
+// de referencia calculado en el servidor (getApartados). En Inicio va
+// como viñeta delgada (previa aprobada por Heriberto 2026-12-16):
+// «Apartados 50/30/20» y «Detalle» arriba, Nec./Entr./Aho. centrados
+// con su % debajo; el detalle se abre en popup al tocar «Detalle» o la
+// viñeta, sin expandir la tarjeta. Solo aparece si el hogar activó el
+// interruptor en Configuración (apagado por defecto). El detalle
+// completo con selector quincena/mes vive en Análisis y la misma
+// sección de detalle se reutiliza en «Dónde está su dinero». Selector
+// de periodo:
 // mes completo o quincena del mes calendario (1-15 / 16-fin de mes),
 // como cobra Rebeca. Barra neutra con marca en la meta, diferencia en
 // pesos, sin alarma. El ahorro se mide por lo apartado a metas y
@@ -55,6 +58,80 @@ const PERIODS: { id: ApartadoPeriod; label: string }[] = [
   { id: "mes", label: "Mes" },
 ];
 
+
+/**
+ * Detalle de apartados reutilizable: popup de la viñeta de Inicio y
+ * sección «Sus apartados» de «Dónde está su dinero». Trae su propio
+ * selector de periodo; `onPeriodChange` avisa al padre para que la
+ * viñeta muestre los % del periodo elegido.
+ */
+export function ApartadosDetailSection({ householdId, month, defaultPeriod, onPeriodChange, onOpenDetail }: {
+  householdId: number;
+  month: string;
+  defaultPeriod?: ApartadoPeriod;
+  onPeriodChange?: (p: ApartadoPeriod) => void;
+  onOpenDetail?: () => void;
+}) {
+  const [period, setPeriodState] = useState<ApartadoPeriod>(defaultPeriod ?? "mes");
+  const setPeriod = (p: ApartadoPeriod) => { setPeriodState(p); onPeriodChange?.(p); };
+  const q = useQuery({
+    queryKey: ["apartados", householdId, month, period],
+    queryFn: () => api.getApartados({ householdId, month, period }),
+  });
+  const b: ApartadosData | undefined = q.data;
+  const periodWord = period === "mes" ? "del mes" : "de la quincena";
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Periodo de los apartados">
+        {PERIODS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            aria-pressed={period === p.id}
+            onClick={() => setPeriod(p.id)}
+            className={period === p.id
+              ? "px-3 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-text)] text-sm font-bold"
+              : "px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold"}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {q.isLoading && <p className="text-sm text-[var(--dim)]">Cargando apartados…</p>}
+      {(q.error || (!q.isLoading && !b)) && (
+        <div>
+          <p className="text-sm">No se pudieron cargar los apartados. Inténtelo de nuevo.</p>
+          <button type="button" onClick={() => void q.refetch()} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Reintentar</button>
+        </div>
+      )}
+      {b && (<>
+        {b.hasIncome ? (
+          <p className="text-sm"><span className="font-bold">Ingreso {periodWord}: {money(b.base)}</span> <span className="text-[var(--dim)]">Sin contar el ingreso del negocio.</span></p>
+        ) : (
+          <p className="rounded-xl border border-[var(--gold)] bg-[var(--surface2)] p-3 text-sm font-bold" role="note">
+            Registre su ingreso {periodWord} para ver los porcentajes. Por ahora se muestran solo los importes.
+          </p>
+        )}
+        <ApartadoBar label="Necesidades" line={b.necesidades} />
+        <ApartadoBar label="Entretenimiento" line={b.entretenimiento} />
+        <ApartadoBar label="Ahorro" line={b.ahorro} note="apartado a metas y fondos" />
+        <p className="text-xs text-[var(--dim)]">Necesidades y entretenimiento clasifican su gasto; solo el ahorro aparta dinero, descontado de la cuenta elegida.</p>
+        {(b.negocio.expense > 0 || b.negocio.income > 0) && (
+          <p className="text-sm text-[var(--dim)]">Negocio (aparte): gasto {money(b.negocio.expense)} · ingreso {money(b.negocio.income)} · neto {money(b.negocio.net)}. No entra en los porcentajes.</p>
+        )}
+        {b.sinClasificar.amount > 0 && (
+          <p className="text-sm">Sin clasificar: <span className="font-bold">{money(b.sinClasificar.amount)}</span>{b.sinClasificar.pct != null ? ` · ${fmtPct(b.sinClasificar.pct)}` : ""}</p>
+        )}
+        {onOpenDetail && (
+          <button type="button" onClick={onOpenDetail} className="text-sm font-bold underline">
+            Ver el detalle en Análisis
+          </button>
+        )}
+      </>)}
+    </div>
+  );
+}
+
 export function ApartadosCard({ householdId, month, defaultPeriod, onOpenDetail, compact }: {
   householdId: number;
   month: string;
@@ -63,7 +140,7 @@ export function ApartadosCard({ householdId, month, defaultPeriod, onOpenDetail,
   compact?: boolean;
 }) {
   const [period, setPeriod] = useState<ApartadoPeriod>(defaultPeriod ?? "mes");
-  const [expanded, setExpanded] = useState(false);
+  const [showPopup, setShowPopup] = useState(false);
   const q = useQuery({
     queryKey: ["apartados", householdId, month, period],
     queryFn: () => api.getApartados({ householdId, month, period }),
@@ -71,69 +148,96 @@ export function ApartadosCard({ householdId, month, defaultPeriod, onOpenDetail,
   const b: ApartadosData | undefined = q.data;
   const periodWord = period === "mes" ? "del mes" : "de la quincena";
   if (compact) {
-    const mini = b ? [
-      { label: "Necesidades", line: b.necesidades },
-      { label: "Entretenimiento", line: b.entretenimiento },
-      { label: "Ahorro", line: b.ahorro },
+    const cols = b ? [
+      { label: "Nec.", line: b.necesidades },
+      { label: "Entr.", line: b.entretenimiento },
+      { label: "Aho.", line: b.ahorro },
     ] : [];
     return (
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <div className="flex items-center justify-between gap-2">
-          <p className="font-display font-bold text-lg">Apartados 50/30/20</p>
-          <span className="text-sm text-[var(--dim)]">{period === "mes" ? "Mes" : "Quincena"}</span>
-        </div>
-        {q.isLoading && <p className="text-sm text-[var(--dim)] mt-2">Cargando apartados…</p>}
-        {(q.error || (!q.isLoading && !b)) && (
-          <div className="mt-2">
-            <p className="text-sm">No se pudieron cargar los apartados. Inténtelo de nuevo.</p>
-            <button type="button" onClick={() => void q.refetch()} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Reintentar</button>
+      <>
+        <div
+          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 cursor-pointer [touch-action:manipulation]"
+          onClick={() => setShowPopup(true)}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-display font-bold text-[15px]">Apartados 50/30/20</p>
+            <button
+              type="button"
+              aria-label="Ver el detalle de apartados"
+              onClick={(e) => { e.stopPropagation(); setShowPopup(true); }}
+              className="text-sm font-bold text-[var(--accent)]"
+            >
+              Detalle
+            </button>
           </div>
-        )}
-        {b && (<>
-          <div className="grid grid-cols-3 gap-2 mt-3">
-            {mini.map(({ label, line }) => (
-              <div key={label} className="rounded-xl bg-[var(--surface2)] px-2 py-2.5 text-center">
-                <p className="font-display font-extrabold text-lg text-[var(--accent)]">{fmtPct(line.pct)}</p>
-                <p className="text-xs text-[var(--dim)] leading-tight">{label}<br />meta {line.goalPct}%</p>
-              </div>
-            ))}
-          </div>
-          {expanded && (
-            <div className="mt-4 space-y-4">
-              {b.hasIncome ? (
-                <p className="text-sm"><span className="font-bold">Ingreso {periodWord}: {money(b.base)}</span> <span className="text-[var(--dim)]">Sin contar el ingreso del negocio.</span></p>
-              ) : (
-                <p className="rounded-xl border border-[var(--gold)] bg-[var(--surface2)] p-3 text-sm font-bold" role="note">
-                  Registre su ingreso {periodWord} para ver los porcentajes. Por ahora se muestran solo los importes.
-                </p>
-              )}
-              <ApartadoBar label="Necesidades" line={b.necesidades} />
-              <ApartadoBar label="Entretenimiento" line={b.entretenimiento} />
-              <ApartadoBar label="Ahorro" line={b.ahorro} note="apartado a metas y fondos" />
-              <p className="text-xs text-[var(--dim)]">Necesidades y entretenimiento clasifican su gasto; solo el ahorro aparta dinero a sus metas y fondos, descontado de la cuenta elegida.</p>
-              {(b.negocio.expense > 0 || b.negocio.income > 0) && (
-                <p className="text-sm text-[var(--dim)]">Negocio (aparte): gasto {money(b.negocio.expense)} · ingreso {money(b.negocio.income)} · neto {money(b.negocio.net)}. No entra en los porcentajes.</p>
-              )}
-              {b.sinClasificar.amount > 0 && (
-                <p className="text-sm">Sin clasificar: <span className="font-bold">{money(b.sinClasificar.amount)}</span>{b.sinClasificar.pct != null ? ` · ${fmtPct(b.sinClasificar.pct)}` : ""}</p>
-              )}
-              {onOpenDetail && (
-                <button type="button" onClick={onOpenDetail} className="text-sm font-bold underline">
-                  Ver el detalle en Análisis
-                </button>
-              )}
+          {q.isLoading && <p className="text-sm text-[var(--dim)] mt-2">Cargando apartados…</p>}
+          {(q.error || (!q.isLoading && !b)) && (
+            <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+              <p className="text-sm">No se pudieron cargar los apartados. Inténtelo de nuevo.</p>
+              <button type="button" onClick={() => void q.refetch()} className="mt-2 px-3 py-1.5 rounded-full border border-[var(--border)] text-sm font-bold">Reintentar</button>
             </div>
           )}
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className="mt-3 w-full px-3 py-2 rounded-xl border border-[var(--border)] text-sm font-bold"
+          {b && (
+            <div className="flex mt-2.5">
+              {cols.map(({ label, line }) => (
+                <div key={label} className="flex-1 text-center">
+                  <p className="text-xs text-[var(--dim)]">{label}</p>
+                  <p className="font-display font-extrabold text-lg text-[var(--accent)] leading-tight">{fmtPct(line.pct)}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {showPopup && (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Detalle de apartados 50/30/20"
+            onClick={() => setShowPopup(false)}
           >
-            {expanded ? "Ver menos" : "Ver detalle"}
-          </button>
-        </>)}
-      </div>
+            <div
+              className="bg-[var(--surface)] text-[var(--text)] rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto p-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold tracking-wide text-[var(--dim)]">
+                    APARTADOS · {period === "mes" ? "MES" : "QUINCENA"}
+                  </p>
+                  <p className="font-display font-bold text-lg leading-tight">Apartados 50/30/20</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cerrar el detalle de apartados"
+                  onClick={() => setShowPopup(false)}
+                  className="shrink-0 w-8 h-8 rounded-full bg-[var(--surface2)] border border-[var(--border)] text-xl leading-none font-bold"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="mt-4">
+                <ApartadosDetailSection
+                  householdId={householdId}
+                  month={month}
+                  defaultPeriod={period}
+                  onPeriodChange={setPeriod}
+                  onOpenDetail={onOpenDetail ? () => { setShowPopup(false); onOpenDetail(); } : undefined}
+                />
+              </div>
+              <div className="flex gap-2 mt-4">
+                <button
+                  type="button"
+                  className="rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold flex-1"
+                  onClick={() => setShowPopup(false)}
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
   return (
