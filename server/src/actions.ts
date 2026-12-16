@@ -2591,19 +2591,19 @@ const INCOME_CATS: [string, string[]][] = [
 ];
 const EXPENSE_CATS: [string, string[]][] = [
   ["Alimentación", ["Súper", "Restaurante", "Café", "Delivery"]],
-  ["Vivienda", ["Renta/Hipoteca", "Mantenimiento", "Predial"]],
+  ["Vivienda", ["Renta/Hipoteca", "Mantenimiento", "Predial", "Hogar"]],
   ["Transporte", ["Gasolina", "Transporte público", "Taxi/App", "Mantenimiento auto"]],
   ["Salud", ["Consulta", "Farmacia", "Seguro médico", "Dental"]],
   ["Educación", ["Colegiatura", "Cursos", "Libros", "Útiles"]],
   ["Servicios", ["Luz", "Agua", "Internet", "Teléfono", "Gas"]],
-  ["Entretenimiento", ["Cine", "Streaming", "Salidas", "Deporte"]],
-  ["Ropa", ["Ropa", "Calzado", "Accesorios"]],
+  ["Entretenimiento", ["Cine", "Streaming", "Salidas", "Deporte", "Paseos", "Hobbies"]],
+  ["Ropa", ["Ropa", "Calzado", "Accesorios", "Compras de gusto"]],
   ["Mascotas", ["Alimento", "Veterinario", "Accesorios"]],
   ["Deudas", ["Tarjeta", "Préstamo", "Crédito"]],
   ["Impuestos", ["SAT", "Tenencia", "Otros impuestos"]],
   ["Viajes", ["Hospedaje", "Vuelos", "Comida en viaje"]],
   ["Cuidado personal", ["Salón", "Gimnasio", "Productos"]],
-  ["Otro gasto", ["Regalos", "Donación", "Otro"]],
+  ["Otro gasto", ["Regalos", "Donación", "Fiestas", "Mudanza y depósito", "Otro"]],
 ];
 
 /** Subcategorías iniciales («de cajón») de una categoría: las que la
@@ -2622,6 +2622,221 @@ function seedSubcategoriesFor(kind: string, name: string): string[] {
   const list = kind === "income" ? INCOME_CATS : EXPENSE_CATS;
   const found = list.find(([n]) => norm(n) === norm(name));
   return found ? [...found[1]] : [];
+}
+
+// ---- Apartados 50/30/20 (idea de Rebeca, 2026-12-15) ----
+// Cada categoría lleva una etiqueta de apartado (necesidades 50%,
+// entretenimiento 30%, ahorro 20%, negocio aparte o sin clasificar),
+// con excepción por subcategoría: las semilla mezclan apartados
+// («Alimentación» trae Súper junto a Restaurante/Café/Delivery). El
+// valor por defecto se deriva del NOMBRE en código, igual que
+// seedSubcategoriesFor, así el tablero funciona al desplegar sin tocar
+// nada; las columnas opcionales categories.apartado / apartado_subs
+// (supabase/add-categories-apartado.sql, patrón tolerante tipo
+// funds.importance) guardan solo lo que el administrador cambie. Sin
+// el SQL, guardar una etiqueta personalizada avisa sin romperse.
+// «sin_clasificar» guardado es una elección explícita que gana sobre el
+// defecto; NULL significa «sin guardar, use el defecto». En excepciones
+// de subcategoría de ingreso, «excluido» saca ese ingreso de la base
+// (p. ej. «Reembolso»: no es ingreso nuevo).
+export type Apartado = "necesidades" | "entretenimiento" | "ahorro" | "negocio";
+export type ApartadoStored = Apartado | "sin_clasificar";
+export type ApartadoSubStored = ApartadoStored | "excluido";
+export const APARTADO_VALUES: Apartado[] = ["necesidades", "entretenimiento", "ahorro", "negocio"];
+const APARTADO_STORED_VALUES: ApartadoStored[] = [...APARTADO_VALUES, "sin_clasificar"];
+const APARTADO_SUB_VALUES: ApartadoSubStored[] = [...APARTADO_STORED_VALUES, "excluido"];
+const normCatName = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+const APARTADO_DEFAULTS_EXPENSE: Record<string, { apartado: Apartado | null; subs: Record<string, ApartadoSubStored> }> = {
+  "alimentación": { apartado: "necesidades", subs: { "Restaurante": "entretenimiento", "Café": "entretenimiento", "Delivery": "entretenimiento" } },
+  "vivienda": { apartado: "necesidades", subs: {} },
+  "transporte": { apartado: "necesidades", subs: {} },
+  "salud": { apartado: "necesidades", subs: {} },
+  "educación": { apartado: "necesidades", subs: {} },
+  "servicios": { apartado: "necesidades", subs: {} },
+  "entretenimiento": { apartado: "entretenimiento", subs: {} },
+  "ropa": { apartado: "necesidades", subs: { "Compras de gusto": "entretenimiento" } },
+  "mascotas": { apartado: "necesidades", subs: {} },
+  "deudas": { apartado: "necesidades", subs: {} },
+  "impuestos": { apartado: "necesidades", subs: {} },
+  "viajes": { apartado: "entretenimiento", subs: {} },
+  "cuidado personal": { apartado: "entretenimiento", subs: { "Productos": "necesidades" } },
+  "otro gasto": { apartado: null, subs: { "Regalos": "entretenimiento", "Fiestas": "entretenimiento", "Mudanza y depósito": "ahorro" } },
+  // La crea la app para los pagos de tanda: pagar la tanda es ahorrar.
+  "tanda": { apartado: "ahorro", subs: {} },
+};
+const APARTADO_DEFAULTS_INCOME: Record<string, { apartado: Apartado | null; subs: Record<string, ApartadoSubStored> }> = {
+  "negocio": { apartado: "negocio", subs: {} },
+  "tanda": { apartado: "ahorro", subs: {} },
+  "otro ingreso": { apartado: null, subs: { "Reembolso": "excluido" } },
+};
+
+/** Apartado por defecto de una categoría, derivado del nombre. */
+export function defaultApartadoFor(kind: string, name: string): { apartado: Apartado | null; subs: Record<string, ApartadoSubStored> } {
+  const map = kind === "income" ? APARTADO_DEFAULTS_INCOME : APARTADO_DEFAULTS_EXPENSE;
+  const found = map[normCatName(name)];
+  return found ? { apartado: found.apartado, subs: { ...found.subs } } : { apartado: null, subs: {} };
+}
+
+export type CategoryApartadoRow = { apartado: string | null; apartadoSubs: string | null };
+
+function parseApartadoSubs(raw: string | null | undefined): Record<string, ApartadoSubStored> {
+  if (!raw) return {};
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, ApartadoSubStored> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof val === "string" && (APARTADO_SUB_VALUES as string[]).includes(val)) out[k] = val as ApartadoSubStored;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+/** Apartado efectivo de una categoría (y subcategoría): la excepción
+ *  guardada gana, luego la excepción por defecto, luego la etiqueta
+ *  guardada y al final el defecto por nombre. null = sin clasificar. */
+export function effectiveApartado(
+  cat: { kind: string; name: string },
+  stored: CategoryApartadoRow | undefined,
+  subcategory?: string | null,
+): Apartado | "excluido" | null {
+  const def = defaultApartadoFor(cat.kind, cat.name);
+  const storedSubs = parseApartadoSubs(stored?.apartadoSubs);
+  if (subcategory && subcategory.trim()) {
+    const key = Object.keys(storedSubs).find((k) => normCatName(k) === normCatName(subcategory));
+    if (key) { const v = storedSubs[key]!; return v === "sin_clasificar" ? null : v; }
+    const defKey = Object.keys(def.subs).find((k) => normCatName(k) === normCatName(subcategory));
+    if (defKey) { const v = def.subs[defKey]!; return v === "sin_clasificar" ? null : v; }
+  }
+  const storedApartado = stored?.apartado;
+  if (storedApartado && (APARTADO_STORED_VALUES as string[]).includes(storedApartado)) {
+    return storedApartado === "sin_clasificar" ? null : (storedApartado as Apartado);
+  }
+  return def.apartado;
+}
+
+/** Excepciones efectivas de una categoría (defecto + guardadas). */
+export function effectiveApartadoSubs(
+  cat: { kind: string; name: string },
+  stored: CategoryApartadoRow | undefined,
+): Record<string, ApartadoSubStored> {
+  return { ...defaultApartadoFor(cat.kind, cat.name).subs, ...parseApartadoSubs(stored?.apartadoSubs) };
+}
+
+/** Lee las etiquetas guardadas del hogar. Tolerante: sin las columnas
+ *  (SQL aún no corrido) devuelve el mapa vacío y available=false. */
+async function readCategoryApartados(db: Ctx["db"], householdId: number): Promise<{ byId: Map<number, CategoryApartadoRow>; available: boolean }> {
+  const byId = new Map<number, CategoryApartadoRow>();
+  try {
+    const res = await db.execute(sql`SELECT id, apartado, apartado_subs FROM categories WHERE household_id = ${householdId}`);
+    for (const r of rowsOfSql<{ id: number; apartado: string | null; apartado_subs: string | null }>(res)) {
+      byId.set(r.id, { apartado: r.apartado ?? null, apartadoSubs: r.apartado_subs ?? null });
+    }
+    return { byId, available: true };
+  } catch { return { byId, available: false }; }
+}
+
+/** Guarda la etiqueta de una categoría. false si falta el SQL. */
+async function writeCategoryApartado(db: Ctx["db"], categoryId: number, apartado: ApartadoStored | null, apartadoSubs: Record<string, ApartadoSubStored> | null): Promise<boolean> {
+  try {
+    await db.execute(sql`UPDATE categories SET apartado = ${apartado}, apartado_subs = ${apartadoSubs == null ? null : JSON.stringify(apartadoSubs)} WHERE id = ${categoryId}`);
+    return true;
+  } catch { return false; }
+}
+
+/** Interruptor «Activar Apartados 50/30/20» por hogar (opción A,
+ *  2026-12-16): apagado por defecto; apagado no hay tarjeta en Inicio
+ *  ni vista en Análisis, y getApartados no entrega datos. Vive en
+ *  app_settings (la tabla del interruptor de módulos, ya existente),
+ *  clave por hogar; sin la tabla, defecto apagado y guardar avisa
+ *  (saved=false) sin romperse. */
+const apartadosEnabledKey = (householdId: number) => `apartados_enabled:${householdId}`;
+export async function readApartadosEnabled(db: Ctx["db"], householdId: number): Promise<boolean> {
+  try {
+    const res = await db.execute(sql`SELECT value FROM app_settings WHERE key = ${apartadosEnabledKey(householdId)}`);
+    const raw = rowsOfSql<{ value?: unknown }>(res)[0]?.value;
+    if (typeof raw !== "string") return false;
+    try { return JSON.parse(raw) === true; } catch { return raw === "true" || raw === "1"; }
+  } catch { return false; }
+}
+export async function writeApartadosEnabled(db: Ctx["db"], householdId: number, enabled: boolean): Promise<boolean> {
+  const key = apartadosEnabledKey(householdId);
+  const value = JSON.stringify(enabled);
+  try {
+    const existing = await db.execute(sql`SELECT key FROM app_settings WHERE key = ${key}`);
+    if (rowsOfSql(existing).length > 0) {
+      await db.execute(sql`UPDATE app_settings SET value = ${value}, updated_at = now() WHERE key = ${key}`);
+    } else {
+      await db.execute(sql`INSERT INTO app_settings (key, value) VALUES (${key}, ${value})`);
+    }
+    return true;
+  } catch { return false; }
+}
+
+export type ApartadosBoardInput = {
+  month: string;
+  categories: { id: number; kind: string; name: string }[];
+  stored: Map<number, CategoryApartadoRow>;
+  movements: { type: string; amount: number; categoryId: number | null; subcategory: string | null }[];
+  fundMovements: { type: string; amount: number; note: string | null }[];
+};
+
+/** Cálculo del tablero 50/30/20 (puro, para probarlo en árbol).
+ *  Base = ingreso del mes sin negocio, sin «excluido» (reembolsos) y
+ *  sin ingresos etiquetados ahorro (la entrega de la tanda no es
+ *  ingreso nuevo). Ahorro = aportes netos a fondos del mes (sin el
+ *  «Saldo inicial de la meta») + gastos etiquetados ahorro: el
+ *  apartado a la Avanza cuenta por el fondo, nunca como gasto. */
+export function computeApartadosBoard(input: ApartadosBoardInput) {
+  const catById = new Map(input.categories.map((c) => [c.id, c]));
+  const apartadoOf = (m: { categoryId: number | null; subcategory: string | null }): Apartado | "excluido" | null => {
+    if (m.categoryId == null) return null;
+    const cat = catById.get(m.categoryId);
+    if (!cat) return null;
+    return effectiveApartado(cat, input.stored.get(cat.id), m.subcategory);
+  };
+  let base = 0, negocioIncome = 0, excludedIncome = 0;
+  let necesidades = 0, entretenimiento = 0, ahorroGastos = 0, negocioExpense = 0, sinClasificar = 0, monthExpense = 0;
+  for (const m of input.movements) {
+    const ap = apartadoOf(m);
+    if (m.type === "income") {
+      if (ap === "negocio") negocioIncome += m.amount;
+      else if (ap === "excluido" || ap === "ahorro") excludedIncome += m.amount;
+      else base += m.amount;
+    } else if (m.type === "expense" || m.type === "debt_payment") {
+      monthExpense += m.amount;
+      if (ap === "necesidades") necesidades += m.amount;
+      else if (ap === "entretenimiento") entretenimiento += m.amount;
+      else if (ap === "ahorro") ahorroGastos += m.amount;
+      else if (ap === "negocio") negocioExpense += m.amount;
+      else sinClasificar += m.amount;
+    }
+  }
+  const ahorroFondos = input.fundMovements
+    .filter((f) => f.note !== "Saldo inicial de la meta")
+    .reduce((s, f) => s + (f.type === "contribution" ? f.amount : -f.amount), 0);
+  const ahorro = ahorroFondos + ahorroGastos;
+  const line = (amount: number, goalPct: number) => ({
+    amount: round2(amount),
+    pct: base > 0 ? round2((amount / base) * 100) : null,
+    goalPct,
+    goalAmount: base > 0 ? round2((base * goalPct) / 100) : null,
+    diff: base > 0 ? round2(amount - (base * goalPct) / 100) : null,
+  });
+  return {
+    month: input.month,
+    base: round2(base),
+    hasIncome: base > 0,
+    necesidades: line(necesidades, 50),
+    entretenimiento: line(entretenimiento, 30),
+    ahorro: { ...line(ahorro, 20), fromFunds: round2(ahorroFondos), fromExpenses: round2(ahorroGastos) },
+    negocio: { expense: round2(negocioExpense), income: round2(negocioIncome), net: round2(negocioIncome - negocioExpense) },
+    sinClasificar: { amount: round2(sinClasificar), pct: base > 0 ? round2((sinClasificar / base) * 100) : null },
+    excludedIncome: round2(excludedIncome),
+    monthExpense: round2(monthExpense),
+    classifiedExpense: round2(necesidades + entretenimiento + ahorroGastos + negocioExpense + sinClasificar),
+  };
 }
 
 /** Resuelve el id de la cuenta de Supabase Auth por correo. Se usa al
@@ -3518,11 +3733,11 @@ export const Actions = {
     description: "Returns the full household state with computed totals that always reconcile.",
     request: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), householdId: z.number().int().positive().optional() }),
     response: z.object({
-      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), isPremium: z.boolean(), lastBackupAt: z.string().nullable() }).nullable(),
+      household: z.object({ id: z.number(), name: z.string(), currency: z.string(), cutoffDay: z.number(), contributionRule: z.string(), approvalRule: z.string(), approvalThreshold: z.number(), mode: z.string(), isPremium: z.boolean(), lastBackupAt: z.string().nullable(), canEditApartado: z.boolean(), apartadosEnabled: z.boolean() }).nullable(),
       households: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
       profiles: z.array(z.object({ id: z.number(), name: z.string(), lastName: z.string().nullable(), role: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), monthlyIncome: z.number(), fixedCommitments: z.number(), capacity: z.number() })), myProfileId: z.number().nullable(), invitations: z.array(z.object({ id: z.number(), email: z.string(), invitedName: z.string().nullable(), status: z.string(), householdName: z.string(), requested: z.boolean() })),
       accounts: z.array(z.object({ id: z.number(), name: z.string(), type: z.string(), visibility: z.string(), initialBalance: z.number(), balance: z.number(), ownerProfileId: z.number().nullable(), currency: z.string(), nativeBalance: z.number(), initialBalanceOriginal: z.number().nullable(), createdAt: z.string().nullable() })),
-      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()), seedSubcategories: z.array(z.string()) })),
+      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()), seedSubcategories: z.array(z.string()), apartado: z.enum(["necesidades", "entretenimiento", "ahorro", "negocio"]).nullable(), apartadoSubs: z.record(z.string(), z.enum(["necesidades", "entretenimiento", "ahorro", "negocio", "sin_clasificar", "excluido"])) })),
       // Historial del mes visible (más las filas de hoy si hoy queda
       // fuera del mes visible y los originales de las reversiones que
       // aparecen en él): el resto del historial se pagina con
@@ -3673,6 +3888,9 @@ export const Actions = {
       const memberProfilesR = profilesR.filter(p => p.userId == null || memberUserIdsH.has(p.userId) || memberProfileIdsH.has(p.id));
       const accountsR = await db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid));
       const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
+      // Apartados 50/30/20: etiquetas guardadas (tolerante sin el SQL;
+      // el defecto por nombre cubre lo no guardado).
+      const catApartados = await readCategoryApartados(db, hid);
       const movsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid)).orderBy(desc(schema.movements.date), desc(schema.movements.id));
       const budgetsR = await db.select().from(schema.budgets).where(eq(schema.budgets.householdId, hid));
       // Columnas explícitas (sin target_date ni importance): con esas
@@ -4222,9 +4440,10 @@ export const Actions = {
       // Seguridad muestra «Último respaldo: hace X días.»; null si
       // nunca se guardó uno. Una sola consulta, tolerante.
       const lastBackupAt = await readLastBackupAt(db, hid);
+      const apartadosEnabled = await readApartadosEnabled(db, hid);
 
       return {
-        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, isPremium: householdPremium, lastBackupAt },
+        household: { id: hh.id, name: hh.name, currency: hh.currency, cutoffDay: hh.cutoffDay, contributionRule: hh.contributionRule, approvalRule: hh.approvalRule, approvalThreshold: hh.approvalThreshold, mode: hh.mode, isPremium: householdPremium, lastBackupAt, canEditApartado: ctx.userRole === "admin" || (hh.mode === "personal" && hh.ownerUserId === ctx.user.id), apartadosEnabled },
         // Las tasas guardadas van con la forma que espera el cliente
         // (ExchangeRateInfo: base, target, rate, date); listStoredRates
         // devuelve rateDate/fetchedAt y hay que mapear la fecha.
@@ -4234,7 +4453,7 @@ export const Actions = {
         profiles: memberProfilesR.map(p=>({ id: p.id, name: p.name, lastName: p.lastName ?? null, role: p.role, email: p.email ?? null, kind: p.kind, dependentType: p.dependentType ?? null, monthlyIncome: p.monthlyIncome, fixedCommitments: p.fixedCommitments, capacity: Math.max(0, p.monthlyIncome - p.fixedCommitments) })),
         myProfileId,
         accounts,
-        categories: catsR.map(c=>{ let subs: string[]=[]; try{ subs=JSON.parse(c.subcategories) as string[] }catch{ subs=[] } return { id:c.id, name:c.name, kind:c.kind, isSystem:c.isSystem, isActive:c.isActive, subcategories: subs, seedSubcategories: seedSubcategoriesFor(c.kind, c.name) }; }),
+        categories: catsR.map(c=>{ let subs: string[]=[]; try{ subs=JSON.parse(c.subcategories) as string[] }catch{ subs=[] } const storedAp = catApartados.byId.get(c.id); const effAp = effectiveApartado(c, storedAp); return { id:c.id, name:c.name, kind:c.kind, isSystem:c.isSystem, isActive:c.isActive, subcategories: subs, seedSubcategories: seedSubcategoriesFor(c.kind, c.name), apartado: effAp === "excluido" ? null : effAp, apartadoSubs: effectiveApartadoSubs(c, storedAp) }; }),
         movements: movementsOut,
         totalMovements,
         monthsWithMovements,
@@ -5171,6 +5390,101 @@ export const Actions = {
     },
   }),
 
+  // Apartados 50/30/20 (idea de Rebeca, 2026-12-15): tablero de
+  // referencia del mes. Base = ingreso del mes sin negocio, sin
+  // reembolsos y sin ingresos etiquetados ahorro (la entrega de la
+  // tanda no es ingreso nuevo). Necesidades/entretenimiento = gastos
+  // clasificados por la etiqueta de su categoría (con excepción por
+  // subcategoría); ahorro = aportes netos a fondos del mes (sin el
+  // «Saldo inicial de la meta») + gastos etiquetados ahorro. Solo
+  // movimientos y fondos visibles para quien mira, misma regla que
+  // getFinancialAnalysis. Sin ingreso registrado: importes sin
+  // porcentajes (hasIncome=false) y la vista avisa.
+  getApartados: defineAction({
+    description: "Monthly 50/30/20 apartados board: needs (50%), entertainment (30%) and savings (20%) against the month's income base (excluding business income, refunds and savings-labelled income such as a tanda payout). Savings counts net fund contributions for the month (excluding the goal opening balance) plus expenses labelled savings. Business and unclassified expenses are shown apart, outside the percentages. Only movements and funds visible to the caller count.",
+    request: z.object({ householdId: z.number().int().positive(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), period: z.enum(["mes", "q1", "q2"]).default("mes") }),
+    response: z.object({
+      ok: z.literal(true),
+      month: z.string(),
+      period: z.enum(["mes", "q1", "q2"]),
+      base: z.number(),
+      hasIncome: z.boolean(),
+      necesidades: z.object({ amount: z.number(), pct: z.number().nullable(), goalPct: z.number(), goalAmount: z.number().nullable(), diff: z.number().nullable() }),
+      entretenimiento: z.object({ amount: z.number(), pct: z.number().nullable(), goalPct: z.number(), goalAmount: z.number().nullable(), diff: z.number().nullable() }),
+      ahorro: z.object({ amount: z.number(), pct: z.number().nullable(), goalPct: z.number(), goalAmount: z.number().nullable(), diff: z.number().nullable(), fromFunds: z.number(), fromExpenses: z.number() }),
+      negocio: z.object({ expense: z.number(), income: z.number(), net: z.number() }),
+      sinClasificar: z.object({ amount: z.number(), pct: z.number().nullable() }),
+      excludedIncome: z.number(),
+      monthExpense: z.number(),
+      classifiedExpense: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      // Interruptor por hogar (opción A): apagado, el servidor no
+      // entrega el tablero aunque se llame directo a la API.
+      if (!(await readApartadosEnabled(db, hid))) {
+        throw new Error("Los Apartados 50/30/20 están apagados en este hogar. Actívelos en Configuración.");
+      }
+      const profilesR = await db.select().from(schema.profiles).where(eq(schema.profiles.householdId, hid));
+      const myProfileIds = new Set(profilesR.filter(p => p.userId === ctx.user.id).map(p => p.id));
+      const isAdmin = ctx.userRole === "admin";
+      const canSee = (m: { visibility: string; profileId: number | null }): boolean =>
+        isAdmin || m.visibility === "shared" || (m.profileId != null && myProfileIds.has(m.profileId));
+      const catsR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid));
+      const catApartados = await readCategoryApartados(db, hid);
+      const movsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid));
+      const reversedIds = new Set(movsR.filter(m => m.reversalOfId != null).map(m => m.reversalOfId as number));
+      // Periodo (ajuste Rebeca 2026-12-15): mes completo o quincena del
+      // mes calendario (q1 = días 1-15, q2 = 16-fin de mes), como cobra.
+      const inPeriod = (date: string): boolean => {
+        if (!date.startsWith(args.month)) return false;
+        if (args.period === "mes") return true;
+        const day = Number(date.slice(8, 10));
+        return args.period === "q1" ? day <= 15 : day >= 16;
+      };
+      const monthMovs = movsR.filter(m =>
+        inPeriod(m.date) && m.reversalOfId == null && !reversedIds.has(m.id) && canSee(m));
+      const fundsR = await db.select({ id: schema.funds.id, visibility: schema.funds.visibility }).from(schema.funds).where(eq(schema.funds.householdId, hid));
+      const visibleFundIds = new Set(fundsR.filter(f => isAdmin || f.visibility === "shared").map(f => f.id));
+      const fundMovsR = await db.select().from(schema.fundMovements).where(eq(schema.fundMovements.householdId, hid));
+      const monthFundMovs = fundMovsR.filter(f => inPeriod(f.date) && visibleFundIds.has(f.fundId));
+      const board = computeApartadosBoard({
+        month: args.month,
+        categories: catsR.map(c => ({ id: c.id, kind: c.kind, name: c.name })),
+        stored: catApartados.byId,
+        movements: monthMovs.map(m => ({ type: m.type, amount: m.amount, categoryId: m.categoryId ?? null, subcategory: m.subcategory ?? null })),
+        fundMovements: monthFundMovs.map(f => ({ type: f.type, amount: f.amount, note: f.note ?? null })),
+      });
+      return { ok: true as const, period: args.period, ...board };
+    },
+  }),
+
+  // Interruptor «Activar Apartados 50/30/20» (opción A, 2026-12-16):
+  // apagado por defecto por hogar. Solo el administrador o el dueño en
+  // su espacio personal puede cambiarlo (mismo permiso que las
+  // etiquetas); el servidor lo verifica, no solo la pantalla.
+  // saved=false si falta la tabla app_settings: no se rompe nada y el
+  // interruptor sigue en su estado anterior.
+  setApartadosEnabled: defineAction({
+    description: "Turns the 50/30/20 apartados board on or off for the household (off by default). Only the household admin, or the owner in their personal space, may change it. saved=false means the app_settings table is not there yet and nothing was stored.",
+    request: z.object({ householdId: z.number().int().positive(), enabled: z.boolean() }),
+    response: z.object({ ok: z.literal(true), enabled: z.boolean(), saved: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db;
+      const hid = ctx.householdId ?? args.householdId;
+      const hhRows = await db.select().from(schema.households).where(eq(schema.households.id, hid)).limit(1);
+      const hh = hhRows[0];
+      if (!hh) throw new Error("Hogar no encontrado.");
+      const canToggle = ctx.userRole === "admin" || (hh.mode === "personal" && hh.ownerUserId === ctx.user.id);
+      if (!canToggle) throw new Error("Solo el administrador del hogar, o el dueño en su espacio personal, puede activar o apagar los Apartados 50/30/20.");
+      const saved = await writeApartadosEnabled(db, hid, args.enabled);
+      const enabled = saved ? args.enabled : await readApartadosEnabled(db, hid);
+      ctx.invalidateQueries();
+      return { ok: true as const, enabled, saved };
+    },
+  }),
+
   // Subida de facturas (CFDI) dentro del módulo de Análisis (2026-12-05).
   // El XML se lee en el teléfono y solo viajan los campos extraídos; el
   // servidor nunca ve el XML crudo (el esquema .strict() rechaza
@@ -5889,18 +6203,27 @@ export const Actions = {
   deleteAccount: defineAction({ description: "Deletes an account.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; await db.delete(schema.accounts).where(eq(schema.accounts.id,args.id)); ctx.invalidateQueries(); return {ok:true}; } }),
 
   saveCategory: defineAction({
-    description: "Creates a category with subcategories, or updates/archives/restores one (admin only). With id it renames, archives (isActive 0) or restores (isActive 1): only the household admin can do that, the kind never changes, and renaming checks for duplicates. Creating a category whose name already exists in the household (same kind, ignoring case and extra spaces) reuses it and returns its id instead of duplicating it.",
-    request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string().min(1).max(40), kind: z.enum(["income","expense"]), subcategories: z.array(z.string()).default([]), isActive: z.number().default(1) }),
-    response: okRes,
-    async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const subs=JSON.stringify(args.subcategories); const name=args.name.trim().replace(/\s+/g," "); if(!name) throw new Error("Escriba el nombre de la categoría.");
+    description: "Creates a category with subcategories, or updates/archives/restores one (admin only). With id it renames, archives (isActive 0) or restores (isActive 1): only the household admin can do that, the kind never changes, and renaming checks for duplicates. Creating a category whose name already exists in the household (same kind, ignoring case and extra spaces) reuses it and returns its id instead of duplicating it. Apartados 50/30/20: apartado/apartadoSubs set the category label and per-subcategory exceptions; changing them on an existing category is admin-only like renaming, the creator may set the initial label, and savedApartado=false means the optional SQL columns are not there yet (the label was not stored, nothing breaks).",
+    request: z.object({ id: z.number().optional(), householdId: z.number(), name: z.string().min(1).max(40), kind: z.enum(["income","expense"]), subcategories: z.array(z.string()).default([]), isActive: z.number().default(1), apartado: z.enum(["necesidades","entretenimiento","ahorro","negocio","sin_clasificar"]).nullable().optional(), apartadoSubs: z.record(z.string(), z.enum(["necesidades","entretenimiento","ahorro","negocio","sin_clasificar","excluido"])).nullable().optional() }),
+    response: z.object({ ok: z.literal(true), id: z.number().optional(), savedApartado: z.boolean().optional() }),
+    async handler(ctx,args): Promise<{ ok: true; id?: number; savedApartado?: boolean }>{ const db=ctx.db; const subs=JSON.stringify(args.subcategories); const name=args.name.trim().replace(/\s+/g," "); if(!name) throw new Error("Escriba el nombre de la categoría.");
+      const wantsApartado = args.apartado !== undefined || args.apartadoSubs !== undefined;
       if(args.id){
         await requireRowHousehold(db, schema.categories, args.id, args.householdId, "La categoría indicada");
         // M28 (2026-12-09): editar, archivar y restaurar es solo del admin
         // del hogar. Crear (sin id) sigue abierto a todos, como hoy; por
         // eso el candado vive aquí y no en ADMIN_ONLY.
-        if(ctx.userRole!=="admin") throw new Error("Solo el administrador del hogar puede editar o archivar categorías.");
         const cur=(await db.select().from(schema.categories).where(eq(schema.categories.id,args.id)).limit(1))[0];
         if(!cur) throw new Error("La categoría indicada no pertenece a este hogar.");
+        // Apartados (ajuste Rebeca 2026-12-15): cambiar etiqueta o
+        // excepciones puede el administrador y también el dueño en su
+        // espacio personal (solo la etiqueta: nombre, subcategorías y
+        // archivo siguen siendo del administrador). En hogar Familiar
+        // compartido, miembro no admin no puede (decisión abierta).
+        const hhRow=(await db.select().from(schema.households).where(eq(schema.households.id,args.householdId)).limit(1))[0];
+        const isOwnerPersonal = hhRow?.mode==="personal" && hhRow?.ownerUserId===ctx.user.id;
+        const onlyApartado = wantsApartado && name===cur.name && subs===cur.subcategories && args.isActive===cur.isActive;
+        if(ctx.userRole!=="admin" && !(isOwnerPersonal && onlyApartado)) throw new Error("Solo el administrador del hogar puede editar o archivar categorías.");
         const archiving=cur.isActive!==0 && args.isActive===0;
         const restoring=cur.isActive===0 && args.isActive!==0;
         // «Tanda» se recrea sola (ensureTandaCategory): no se archiva.
@@ -5915,13 +6238,41 @@ export const Actions = {
         const sameKind=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,cur.kind)));
         if(sameKind.some(c=>c.id!==args.id && c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase())) throw new Error("Ya existe una categoría con ese nombre.");
         await db.update(schema.categories).set({name,subcategories:subs,isActive:args.isActive}).where(eq(schema.categories.id,args.id));
+        // Apartados 50/30/20: la etiqueta solo se toca si el cliente la
+        // manda (archivar/restaurar/renombrar sin ella no la borran). El
+        // candado de administrador de arriba ya cubre el cambio.
+        let savedApartado: boolean | undefined;
+        if(wantsApartado){
+          const curStored = (await readCategoryApartados(db, args.householdId)).byId.get(args.id);
+          savedApartado = await writeCategoryApartado(db, args.id,
+            args.apartado !== undefined ? args.apartado : (curStored?.apartado as ApartadoStored | null ?? null),
+            args.apartadoSubs !== undefined ? args.apartadoSubs : parseApartadoSubs(curStored?.apartadoSubs));
+        }
         // Al archivar se desactivan sus reglas de auto-categorización y al
         // restaurar se reactivan (M28 §5.1): una regla no debe seguir
         // llenando el formulario con una categoría archivada.
         if(archiving || restoring){ try{ await db.update(schema.categoryRules).set({isActive:archiving?0:1}).where(and(eq(schema.categoryRules.householdId,args.householdId),eq(schema.categoryRules.categoryId,args.id))); }catch{ /* tabla aún no creada */ } }
-        ctx.invalidateQueries(); return {ok:true,id:args.id};
+        ctx.invalidateQueries(); return {ok:true,id:args.id,...(savedApartado!==undefined?{savedApartado}:{})};
       }
-      const existing=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,args.kind))); const dup=existing.find(c=>c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase()); if(dup){ ctx.invalidateQueries(); return {ok:true,id:dup.id}; } const [r]=await db.insert(schema.categories).values({householdId:args.householdId,name,kind:args.kind,subcategories:subs,isSystem:0,isActive:1}).returning({id:schema.categories.id}); ctx.invalidateQueries(); return {ok:true,id:r?.id}; },
+      const existing=await db.select().from(schema.categories).where(and(eq(schema.categories.householdId,args.householdId),eq(schema.categories.kind,args.kind))); const dup=existing.find(c=>c.name.trim().replace(/\s+/g," ").toLowerCase()===name.toLowerCase());
+      if(dup){
+        // Reusar una categoría existente no es crearla: cambiar su
+        // etiqueta es editarla, solo administrador. Un miembro que
+        // manda etiqueta al reusar no la cambia (savedApartado=false).
+        let savedApartado: boolean | undefined;
+        if(wantsApartado){
+          const hhDup=(await db.select().from(schema.households).where(eq(schema.households.id,args.householdId)).limit(1))[0];
+          const canLabel = ctx.userRole==="admin" || (hhDup?.mode==="personal" && hhDup?.ownerUserId===ctx.user.id);
+          savedApartado = canLabel
+            ? await writeCategoryApartado(db, dup.id, args.apartado ?? null, args.apartadoSubs ?? null)
+            : false;
+        }
+        ctx.invalidateQueries(); return {ok:true,id:dup.id,...(savedApartado!==undefined?{savedApartado}:{})};
+      }
+      const [r]=await db.insert(schema.categories).values({householdId:args.householdId,name,kind:args.kind,subcategories:subs,isSystem:0,isActive:1}).returning({id:schema.categories.id});
+      let savedApartado: boolean | undefined;
+      if(wantsApartado && r?.id) savedApartado = await writeCategoryApartado(db, r.id, args.apartado ?? null, args.apartadoSubs ?? null);
+      ctx.invalidateQueries(); return {ok:true,id:r?.id,...(savedApartado!==undefined?{savedApartado}:{})}; },
   }),
 
   countCategoryUsage: defineAction({
@@ -9684,7 +10035,7 @@ export const Actions = {
       goals: z.array(z.object({ id: z.number(), name: z.string(), targetAmount: z.number(), savedAmount: z.number(), targetDate: z.string().nullable(), visibility: z.string(), importance: z.number(), createdAt: z.string() })),
       goalPlans: z.array(z.object({ id: z.number(), goalId: z.number(), monthlyAmount: z.number(), months: z.number(), startMonth: z.string(), dueDay: z.number(), fundId: z.number().nullable(), status: z.string(), createdAt: z.string() })),
       budgets: z.array(z.object({ id: z.number(), categoryId: z.number(), month: z.string(), amount: z.number(), visibility: z.string(), subcategory: z.string().nullable(), includePriorExpenses: z.boolean(), startDate: z.string().nullable(), createdAt: z.string().nullable() })),
-      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()) })),
+      categories: z.array(z.object({ id: z.number(), name: z.string(), kind: z.string(), isSystem: z.number(), isActive: z.number(), subcategories: z.array(z.string()), apartado: z.string().nullable(), apartadoSubs: z.record(z.string(), z.string()).nullable() })),
       profiles: z.array(z.object({ id: z.number(), userId: z.string().nullable(), name: z.string(), email: z.string().nullable(), kind: z.string(), dependentType: z.string().nullable(), lastName: z.string().nullable(), role: z.string(), monthlyIncome: z.number(), fixedCommitments: z.number(), createdAt: z.string() })),
       tandas: z.array(z.object({
         id: z.number(), name: z.string(), participantCount: z.number(), amountPerQuincena: z.number(), startDate: z.string(), organizerProfileId: z.number().nullable(), organizerName: z.string().nullable(), frequency: z.string(), cadenceDays: z.number(), drawMode: z.string(), coverageRule: z.string(), fineAmount: z.number(), turnsLocked: z.number(), treasurerProfileId: z.number().nullable(), substituteProfileId: z.number().nullable(), meetingDay: z.string(), createdAt: z.string(),
@@ -9721,6 +10072,9 @@ export const Actions = {
       // Filas del hogar, en orden de id para que el archivo sea estable.
       const accountsR = await db.select().from(schema.accounts).where(eq(schema.accounts.householdId, hid)).orderBy(schema.accounts.id);
       const categoriesR = await db.select().from(schema.categories).where(eq(schema.categories.householdId, hid)).orderBy(schema.categories.id);
+      // Apartados 50/30/20: se respalda solo la etiqueta GUARDADA (sin
+      // SQL, null y el defecto por nombre se re-deriva al restaurar).
+      const catApartadosBackup = await readCategoryApartados(db, hid);
       const movementsR = await db.select().from(schema.movements).where(eq(schema.movements.householdId, hid)).orderBy(schema.movements.id);
       const budgetsR = await db.select().from(schema.budgets).where(eq(schema.budgets.householdId, hid)).orderBy(schema.budgets.id);
       const fundsR = await db.select({ id: schema.funds.id, householdId: schema.funds.householdId, name: schema.funds.name, targetAmount: schema.funds.targetAmount, visibility: schema.funds.visibility, createdAt: schema.funds.createdAt }).from(schema.funds).where(eq(schema.funds.householdId, hid)).orderBy(schema.funds.id);
@@ -9898,7 +10252,7 @@ export const Actions = {
         goals: goalsR.map(g => ({ id: g.id, name: g.name, targetAmount: g.targetAmount, savedAmount: g.savedAmount, targetDate: g.targetDate ?? null, visibility: g.visibility, importance: goalImportances.get(g.id) ?? 3, createdAt: iso(g.createdAt) })),
         goalPlans: goalPlansR.map(p => ({ id: p.id, goalId: p.goalId, monthlyAmount: p.monthlyAmount, months: p.months, startMonth: p.startMonth, dueDay: p.dueDay, fundId: p.fundId ?? null, status: p.status, createdAt: iso(p.createdAt) })),
         budgets: budgetsR.map(b => { const extra = budgetExtras.get(b.id); return { id: b.id, categoryId: b.categoryId, month: b.month, amount: b.amount, visibility: b.visibility, subcategory: extra?.subcategory ?? null, includePriorExpenses: extra?.includePriorExpenses ?? true, startDate: extra?.startDate ?? null, createdAt: extra?.createdAt ?? null }; }),
-        categories: categoriesR.map(c => ({ id: c.id, name: c.name, kind: c.kind, isSystem: c.isSystem, isActive: c.isActive, subcategories: parseSubcategories(c.subcategories) })),
+        categories: categoriesR.map(c => { const storedAp = catApartadosBackup.byId.get(c.id); return { id: c.id, name: c.name, kind: c.kind, isSystem: c.isSystem, isActive: c.isActive, subcategories: parseSubcategories(c.subcategories), apartado: storedAp?.apartado ?? null, apartadoSubs: storedAp?.apartadoSubs ? parseApartadoSubs(storedAp.apartadoSubs) : null }; }),
         profiles: profilesR.map(p => ({ id: p.id, userId: p.userId ?? null, name: p.name, email: p.email ?? null, kind: p.kind, dependentType: p.dependentType ?? null, lastName: p.lastName ?? null, role: p.role, monthlyIncome: p.monthlyIncome, fixedCommitments: p.fixedCommitments, createdAt: iso(p.createdAt) })),
         tandas: tandasR.map(t => ({
           id: t.id, name: t.name, participantCount: t.participantCount, amountPerQuincena: t.amountPerQuincena, startDate: t.startDate, organizerProfileId: t.organizerProfileId ?? null, organizerName: t.organizerName ?? null, frequency: t.frequency, cadenceDays: t.cadenceDays, drawMode: t.drawMode, coverageRule: t.coverageRule, fineAmount: t.fineAmount, turnsLocked: t.turnsLocked, treasurerProfileId: t.treasurerProfileId ?? null, substituteProfileId: t.substituteProfileId ?? null, meetingDay: t.meetingDay, createdAt: iso(t.createdAt),
@@ -10112,7 +10466,16 @@ export const Actions = {
           if (!name) { skip("categories"); continue; }
           const subs = Array.isArray(r.subcategories) ? (r.subcategories as unknown[]).filter((s): s is string => typeof s === "string") : [];
           const [row] = await db.insert(schema.categories).values({ householdId: hid, name, kind: rbEnum(r.kind, ["income", "expense"] as const, "expense"), isSystem: rbInt(r.isSystem, 0) ?? 0, isActive: rbInt(r.isActive, 1) ?? 1, subcategories: JSON.stringify(subs) }).returning({ id: schema.categories.id });
-          if (row) { const oldId = rbInt(r.id, null); if (oldId != null) catMap.set(oldId, row.id); counts.categories++; }
+          if (row) {
+            const oldId = rbInt(r.id, null); if (oldId != null) catMap.set(oldId, row.id); counts.categories++;
+            // Apartados 50/30/20: etiqueta guardada del respaldo (los
+            // respaldos viejos no la traen: el defecto por nombre cubre).
+            const apRaw = rbStrNull(r.apartado);
+            const apSubsRaw = (r.apartadoSubs && typeof r.apartadoSubs === "object" && !Array.isArray(r.apartadoSubs)) ? parseApartadoSubs(JSON.stringify(r.apartadoSubs)) : null;
+            if ((apRaw && (APARTADO_STORED_VALUES as string[]).includes(apRaw)) || apSubsRaw) {
+              await writeCategoryApartado(db, row.id, apRaw && (APARTADO_STORED_VALUES as string[]).includes(apRaw) ? (apRaw as ApartadoStored) : null, apSubsRaw);
+            }
+          }
         }
 
         // Cuentas (+ moneda de la cuenta, fuera del esquema).

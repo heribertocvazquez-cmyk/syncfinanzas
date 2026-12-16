@@ -13,6 +13,7 @@
 // La tarjeta «IVA a pagar» trae el botón «Fijar en Inicio» (pista #7)
 // solo cuando se ve el mes declarado y hoy es día 1–17 del mes de la
 // fecha límite: fija una tarjeta en Inicio que se quita sola el día 18.
+import { ApartadosCard } from "./ApartadosCard";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -27,9 +28,10 @@ import { clearIvaReminderChoice, readIvaReminderChoice, writeIvaReminderChoice }
 import { FacturasSection } from "./InvoiceSection";
 import { DiotSection } from "./DiotSection";
 
-export type AnalysisView = "resumen" | "iva" | "tendencias" | "presupuestos" | "isr" | "diot" | "biblioteca";
+export type AnalysisView = "apartados" | "resumen" | "iva" | "tendencias" | "presupuestos" | "isr" | "diot" | "biblioteca";
 
 const VIEWS: { id: AnalysisView; label: string }[] = [
+  { id: "apartados", label: "Apartados 50/30/20" },
   { id: "resumen", label: "Resumen del mes" },
   { id: "iva", label: "IVA" },
   { id: "tendencias", label: "Tendencias" },
@@ -519,7 +521,7 @@ function IsrView({ d, householdId, onSaved, onShowDeductibles }: { d: AnalysisDa
   );
 }
 
-export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, initialMonth, onViewChange, isModuleOff }: { householdId: number; isAdmin: boolean; onGoMovements?: () => void; initialView?: AnalysisView; initialMonth?: string; onViewChange?: (view: AnalysisView) => void; isModuleOff?: (m: string) => boolean }) {
+export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, initialMonth, onViewChange, isModuleOff, apartadosEnabled }: { householdId: number; isAdmin: boolean; onGoMovements?: () => void; initialView?: AnalysisView; initialMonth?: string; onViewChange?: (view: AnalysisView) => void; isModuleOff?: (m: string) => boolean; apartadosEnabled?: boolean }) {
   const [month, setMonth] = useState(initialMonth ?? todayMonth);
   const [view, setView] = useState<AnalysisView>(initialView ?? "resumen");
   const [detailCat, setDetailCat] = useState<number | null>(null);
@@ -537,7 +539,11 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [viewMenuOpen]);
-  const currentViewLabel = view === "presupuestos" && isModuleOff?.("presupuestos") ? "Resumen del mes" : (VIEWS.find((v) => v.id === view)?.label ?? "Resumen del mes");
+  // Apartados apagados en el hogar (opción A): su vista no existe en
+  // Análisis; si se llega con esa vista pedida, se ve Resumen.
+  const apartadosOn = apartadosEnabled === true;
+  const effView: AnalysisView = view === "apartados" && !apartadosOn ? "resumen" : view;
+  const currentViewLabel = effView === "presupuestos" && isModuleOff?.("presupuestos") ? "Resumen del mes" : (VIEWS.find((v) => v.id === effView)?.label ?? "Resumen del mes");
   const [exporting, setExporting] = useState<"pdf" | "xlsx" | "copy" | null>(null);
   const [exportError, setExportError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -556,11 +562,11 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
   // filtra la lista. Mientras el análisis carga (d indefinido), 4
   // (fail-closed): nunca se muestran las 3 premium antes de que el
   // servidor confirme el plan.
-  const FREE_VIEW_IDS: AnalysisView[] = ["resumen", "iva", "tendencias", "presupuestos"];
+  const FREE_VIEW_IDS: AnalysisView[] = ["apartados", "resumen", "iva", "tendencias", "presupuestos"];
   // Paso 3: con Presupuestos apagado no se muestra su vista (ni en el
   // desplegable ni por sugerencia).
   const budgetsOff = isModuleOff?.("presupuestos") ?? false;
-  const visibleViews = VIEWS.filter((v) => (FREE_VIEW_IDS.includes(v.id) || d?.isrPremium === true) && !(v.id === "presupuestos" && budgetsOff));
+  const visibleViews = VIEWS.filter((v) => (FREE_VIEW_IDS.includes(v.id) || d?.isrPremium === true) && !(v.id === "presupuestos" && budgetsOff) && !(v.id === "apartados" && !apartadosOn));
   const top3 = d ? d.byCategory.slice(0, 3) : [];
   const last3 = d ? d.series.slice(-3) : [];
   const maxSeries = d ? Math.max(1, ...d.series.map((m) => Math.max(m.income, m.expense))) : 1;
@@ -695,7 +701,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
               className="absolute left-0 top-full mt-2 z-50 w-[min(288px,100%)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2"
             >
               {visibleViews.map((v) => {
-                const active = view === v.id;
+                const active = effView === v.id;
                 return (
                   <button
                     key={v.id}
@@ -729,7 +735,11 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </p>
       )}
 
-      {d && s && view === "resumen" && (
+      {effView === "apartados" && apartadosOn && (
+        <ApartadosCard householdId={householdId} month={month} />
+      )}
+
+      {d && s && effView === "resumen" && (
         <div className="space-y-6">
           <div>
             <p className="font-bold">Exportar mes</p>
@@ -835,7 +845,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </div>
       )}
 
-      {d && s && view === "iva" && (
+      {d && s && effView === "iva" && (
         <div className="space-y-6">
           {d.taxAvailable && s.tax === 0 && s.totalExpenseCount > 0 ? (
             <>
@@ -885,7 +895,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </div>
       )}
 
-      {d && view === "tendencias" && (
+      {d && effView === "tendencias" && (
         <div className="space-y-6">
           <div>
             <p className="font-bold">Ingresos, gastos y neto · 12 meses</p>
@@ -923,7 +933,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </div>
       )}
 
-      {d && view === "isr" && (
+      {d && effView === "isr" && (
         <IsrView
           d={d}
           householdId={householdId}
@@ -932,7 +942,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         />
       )}
 
-      {d && view === "presupuestos" && !budgetsOff && (
+      {d && effView === "presupuestos" && !budgetsOff && (
         <div className="divide-y divide-[var(--border)]">
           {d.budgets.length === 0 && <p className="text-sm text-[var(--dim)]">Sin presupuestos en el mes.</p>}
           {d.budgets.map((b) => (
@@ -953,7 +963,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
           Candado premium (recorte §6.4): sin el plan Familiar la vista
           muestra solo el candado dorado; con respuesta vieja (sin
           `isrPremium`), «Biblioteca no disponible.». */}
-      {view === "biblioteca" && (
+      {effView === "biblioteca" && (
         <div className="space-y-6">
           {d != null && d.isrPremium === false ? (
             <div className="rounded-xl border-2 border-[var(--gold)] p-3">
@@ -986,7 +996,7 @@ export function AnalisisTab({ householdId, isAdmin, onGoMovements, initialView, 
         </div>
       )}
 
-      {d && view === "diot" && (
+      {d && effView === "diot" && (
         <DiotSection householdId={householdId} data={d} onChanged={() => void q.refetch()} />
       )}
     </div>

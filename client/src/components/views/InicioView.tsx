@@ -8,6 +8,7 @@
 import { Suspense } from "react";
 import type { FormEvent } from "react";
 import { AnalisisInicioButton } from "../AnalisisInicioButton";
+import { ApartadosCard } from "../ApartadosCard";
 import { CollapsibleCard } from "../CollapsibleCard";
 import { HomeMovementsCard } from "../HomeMovementsCard";
 import { HomeTandasCard } from "../HomeTandasCard";
@@ -124,6 +125,16 @@ export default function InicioView({ ctx }: { ctx: any }) {
                 grande que vivía después del héroe deja de existir. */}
             {/* Paso 3: el botón de Análisis y la tarjeta IVA son accesos a
                 Análisis; con Análisis apagado no se muestran. */}
+            {/* Apartados 50/30/20 en Inicio (opción A, 2026-12-16):
+                tarjeta compacta expandible, solo si el hogar activó el
+                interruptor en Configuración (apagado por defecto: sin
+                tarjeta, Inicio no se amontona). Nace en la quincena en
+                curso; el detalle completo vive en Análisis. */}
+            {!isModuleOff("analisis") && data.household.apartadosEnabled && (
+            <div className="mb-4 md:mb-6">
+              <ApartadosCard compact householdId={data.household.id} month={s.currentMonth} defaultPeriod={Number(todayISO().slice(8, 10)) <= 15 ? "q1" : "q2"} onOpenDetail={() => goFinanzas("apartados")} />
+            </div>
+            )}
             {!isModuleOff("analisis") && (<>
             <div className="mb-4 md:mb-6">
               {/* M07 (2026-12-09): el botón nace apagado mientras el hogar

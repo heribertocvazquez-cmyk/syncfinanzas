@@ -55,7 +55,7 @@ export const SWITCHABLE_MODULES: SwitchableModule[] = [
   { id: "hogar", label: "Hogar", what: "Nombre, modo y reglas del hogar.", cascade: "Se apagan el nombre, el modo y las reglas, y las invitaciones: nadie puede unirse mientras esté apagado. Cambiar de hogar sigue funcionando." },
   { id: "tandas", label: "Tandas", what: "Reunión, pase de lista y saldos.", cascade: "Se apagan las tandas y sus invitados no pueden entrar ni pagar. Los movimientos vinculados a pagos ya hechos quedan en Movimientos." },
   { id: "recurrentes", label: "Recurrentes", what: "Gastos que se repiten cada semana, quincena o mes.", cascade: "Se apaga crear reglas y el interruptor «Repetir» del gasto. Las reglas que ya existen dejan de crear gastos." },
-  { id: "analisis", label: "Análisis financiero", what: "Análisis financiero con IVA por mes y categoría, ISR, DIOT y biblioteca.", cascade: "Se apagan el análisis, la declaración de IVA, el ISR, la DIOT y la biblioteca, y el recordatorio del día 17 deja de crearse." },
+  { id: "analisis", label: "Análisis financiero", what: "Análisis financiero con IVA por mes y categoría, apartados 50/30/20, ISR, DIOT y biblioteca.", cascade: "Se apagan el análisis, los apartados 50/30/20, la declaración de IVA, el ISR, la DIOT y la biblioteca, y el recordatorio del día 17 deja de crearse." },
   { id: "guia", label: "Guía de uso", what: "Instalación y guías.", cascade: "Solo se esconde la guía. Sus botones «Abrir» dejan de llevar a los módulos apagados." },
   { id: "legales", label: "Documentos legales", what: "Aviso de privacidad, términos, reembolsos y versión de prueba.", cascade: "Solo se esconde la vista de documentos. La puerta legal al entrar sigue igual." },
 ];

@@ -17,17 +17,19 @@ import type { Tab } from "../App";
 
 /** Fila del grupo Finanzas (contrato compartido §1). Las cinco filas
  *  del paquete contable, en orden fijo. */
-export type FinanzasRowId = "analisis-financiero" | "declaracion-iva" | "isr" | "diot" | "biblioteca";
+export type FinanzasRowId = "apartados" | "analisis-financiero" | "declaracion-iva" | "isr" | "diot" | "biblioteca";
 
 /** Orden fijo y explícito de las filas de Finanzas. */
-export const FINANZAS_ORDER: FinanzasRowId[] = ["analisis-financiero"];
+export const FINANZAS_ORDER: FinanzasRowId[] = ["apartados", "analisis-financiero"];
 
 /** Filas de Finanzas ya construidas (recorte del paquete contable
  *  §4.2): el grupo queda con una sola fila, «Análisis financiero».
- *  Lo contable vive en el grupo nuevo «Impuestos». */
-export const FINANZAS_ROWS_BUILT: FinanzasRowId[] = ["analisis-financiero"];
+ *  Lo contable vive en el grupo nuevo «Impuestos». Apartados 50/30/20
+ *  (2026-12-15) se suma como primera fila: es vista de Análisis. */
+export const FINANZAS_ROWS_BUILT: FinanzasRowId[] = ["apartados", "analisis-financiero"];
 
 export const FINANZAS_ROW_LABELS: Record<FinanzasRowId, string> = {
+  apartados: "Apartados 50/30/20",
   "analisis-financiero": "Análisis financiero",
   "declaracion-iva": "Declaración de IVA",
   isr: "ISR",

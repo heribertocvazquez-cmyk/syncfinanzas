@@ -785,6 +785,11 @@ export function App(){
   // correr supabase/add-disabled-modules.sql, el error del servidor lo dice.
   const [moduleSwitchError,setModuleSwitchError]=useState("");
   const setModuleDisabled=useMutation({mutationFn:async(v:{module:string;disabled:boolean})=>await api.setModuleDisabled({householdId:data!.household!.id,module:v.module,disabled:v.disabled}),onSuccess:()=>{ setModuleSwitchError(""); qc.invalidateQueries({queryKey:["overview"]}); },onError:(e)=>{ setModuleSwitchError(String(e)); }});
+  // Apartados 50/30/20 (opción A): interruptor por hogar en
+  // Configuración, apagado por defecto; el valor vive en el servidor.
+  const [apartadosSwitchError,setApartadosSwitchError]=useState("");
+  const [apartadosSwitchNotice,setApartadosSwitchNotice]=useState("");
+  const setApartadosEnabled=useMutation({mutationFn:async(on:boolean)=>await api.setApartadosEnabled({householdId:data!.household!.id,enabled:on}),onSuccess:(r)=>{ setApartadosSwitchError(""); setApartadosSwitchNotice(r.saved ? "" : "El interruptor se guardará cuando se ejecute el SQL pendiente. Por ahora sigue como estaba."); qc.invalidateQueries({queryKey:["overview"]}); qc.invalidateQueries({queryKey:["apartados"]}); },onError:(e)=>{ setApartadosSwitchNotice(""); setApartadosSwitchError(e instanceof Error ? e.message : "No se pudo cambiar el interruptor. Inténtelo de nuevo."); }});
   // Primera vista de la sesión: la analítica también cuenta el módulo en
   // el que se abre la app (goTab solo registra los cambios de módulo).
   // Va aquí, junto a los demás hooks: después de un retorno temprano
@@ -1571,13 +1576,21 @@ export function App(){
   // demás `useState`, antes de los retornos tempranos: el orden de hooks
   // no debe cambiar entre renders.
   const [catFormOpen,setCatFormOpen]=useState(false); const [openCats,setOpenCats]=useState<Record<number,boolean>>({});
-  const saveCat=useMutation({mutationFn:async()=>await api.saveCategory({householdId:data!.household!.id,name:catFormName,kind:catKind,subcategories:catSubs.split(",").map(s=>s.trim()).filter(Boolean),isActive:1}),onSuccess:()=>{inv();setCatFormName("");setCatSubs("");setCatFormOpen(false);}});
+  // Apartados 50/30/20 (2026-12-15): etiqueta al crear ("" = automática
+  // según el nombre, la deriva el servidor) y al editar (admin). Si el
+  // SQL de columnas aún no se corre, el servidor responde
+  // savedApartado=false y se avisa sin romperse.
+  const [catApartado,setCatApartado]=useState("");
+  const [catApartadoNotice,setCatApartadoNotice]=useState("");
+  const apartadoNotice=(r:{savedApartado?:boolean})=>{ if(r.savedApartado===false) setCatApartadoNotice("La etiqueta de apartado se guardará cuando se ejecute el SQL pendiente (add-categories-apartado.sql). El tablero ya usa los valores por defecto."); };
+  const saveCat=useMutation({mutationFn:async()=>await api.saveCategory({householdId:data!.household!.id,name:catFormName,kind:catKind,subcategories:catSubs.split(",").map(s=>s.trim()).filter(Boolean),isActive:1,...(catApartado?{apartado:catApartado as "necesidades"|"entretenimiento"|"ahorro"|"negocio"|"sin_clasificar"}:{})}),onSuccess:(r)=>{inv();apartadoNotice(r);setCatFormName("");setCatSubs("");setCatApartado("");setCatFormOpen(false);}});
 
   // M28 (2026-12-09): editar y archivar categorías. La edición es solo el
   // nombre (el tipo no cambia); archivar es isActive=0 y restaurar
   // isActive=1, siempre por saveCategory con id (solo admin en el servidor).
   const [editingCatId,setEditingCatId]=useState<number|null>(null); const [editCatName,setEditCatName]=useState("");
-  const editCat=useMutation({mutationFn:async(v:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:v.id,name:v.name,kind:v.kind,subcategories:v.subcategories,isActive:1}),onSuccess:()=>{inv();qc.invalidateQueries({queryKey:["categoryRules"]});setEditingCatId(null);setEditCatName("");}});
+  const [editCatApartado,setEditCatApartado]=useState("sin_clasificar"); const [editCatApartadoSubs,setEditCatApartadoSubs]=useState<Record<string,string>>({});
+  const editCat=useMutation({mutationFn:async(v:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:v.id,name:v.name,kind:v.kind,subcategories:v.subcategories,isActive:1,apartado:editCatApartado as "necesidades"|"entretenimiento"|"ahorro"|"negocio"|"sin_clasificar",apartadoSubs:Object.fromEntries(Object.entries(editCatApartadoSubs).filter(([,val])=>val!=="")) as Record<string,"necesidades"|"entretenimiento"|"ahorro"|"negocio"|"sin_clasificar"|"excluido">}),onSuccess:(r)=>{inv();apartadoNotice(r);qc.invalidateQueries({queryKey:["categoryRules"]});setEditingCatId(null);setEditCatName("");}});
   const [archiveCat,setArchiveCat]=useState<{id:number;name:string;kind:"income"|"expense";subcategories:string[];movements:number;budgets:number}|null>(null);
   const archiveCount=useMutation({mutationFn:async(c:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>{ const r=await api.countCategoryUsage({householdId:data!.household!.id,categoryId:c.id}); return {c,counts:r}; },onSuccess:({c,counts})=>setArchiveCat({id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories,movements:counts.movements,budgets:counts.budgets})});
   const archiveCatMut=useMutation({mutationFn:async(c:{id:number;name:string;kind:"income"|"expense";subcategories:string[]})=>await api.saveCategory({householdId:data!.household!.id,id:c.id,name:c.name,kind:c.kind,subcategories:c.subcategories,isActive:0}),onSuccess:()=>{inv();qc.invalidateQueries({queryKey:["categoryRules"]});setArchiveCat(null);setEditingCatId(null);}});
@@ -3005,7 +3018,8 @@ export function App(){
     // Análisis apagado caen en Inicio.
     if (isModuleOff("analisis")) { goTab("inicio"); return; }
     const cur=monthNow();
-    if(row==="analisis-financiero"){ setAnalisisNav({view:"resumen",month:cur}); setAnalisisView("resumen"); }
+    if(row==="apartados" && hh.apartadosEnabled){ setAnalisisNav({view:"apartados",month:cur}); setAnalisisView("apartados"); }
+    else if(row==="analisis-financiero"){ setAnalisisNav({view:"resumen",month:cur}); setAnalisisView("resumen"); }
     else if(row==="declaracion-iva"){ const m=new Date().getDate()<=17 ? declaredMonthOf(cur) : cur; setAnalisisNav({view:"iva",month:m}); setAnalisisView("iva"); }
     else if(row==="biblioteca"){ setAnalisisNav({view:"biblioteca",month:cur}); setAnalisisView("biblioteca"); }
     else if(row==="isr"){ setAnalisisNav({view:"isr",month:cur}); setAnalisisView("isr"); }
@@ -3045,7 +3059,7 @@ export function App(){
       // no hay fila. Los grupos que quedan vacíos se quitan.
       if (g.title === "Finanzas") {
         if (isModuleOff("analisis")) return null;
-        const rows = orderFinanzasRows(FINANZAS_ROWS_BUILT).map((rid) => ({ finanzas: rid as FinanzasRowId, label: FINANZAS_ROW_LABELS[rid] }));
+        const rows = orderFinanzasRows(FINANZAS_ROWS_BUILT).filter((rid) => rid !== "apartados" || hh.apartadosEnabled).map((rid) => ({ finanzas: rid as FinanzasRowId, label: FINANZAS_ROW_LABELS[rid] }));
         return { title: g.title, tabs: rows };
       }
       if (g.title === "Impuestos") {
@@ -3699,6 +3713,8 @@ export function App(){
     budSub,
     budVis,
     cashDefaultId,
+    catApartado,
+    catApartadoNotice,
     catDetail,
     catFormName,
     catFormOpen,
@@ -3758,6 +3774,8 @@ export function App(){
     setModuleDisabled,
     dupPat,
     editCat,
+    editCatApartado,
+    editCatApartadoSubs,
     editCatName,
     editCurrency,
     editName,
@@ -3849,6 +3867,7 @@ export function App(){
     invName2,
     inviteMessage,
     isAdmin,
+    canEditApartado: data.household?.canEditApartado ?? isAdmin,
     lastBackupAt: data?.household?.lastBackupAt ?? null,
     legalQuery,
     markOpinionNotifRead,
@@ -4055,6 +4074,7 @@ export function App(){
     setBudStartDate,
     setBudSub,
     setBudVis,
+    setCatApartado,
     setCatDetail,
     setCatFormName,
     setCatFormOpen,
@@ -4083,6 +4103,8 @@ export function App(){
     setModuleSwitchError,
     setDupPat,
     setEditApproval,
+    setEditCatApartado,
+    setEditCatApartadoSubs,
     setEditCatName,
     setEditContrib,
     setEditCurrency,
@@ -4331,6 +4353,11 @@ export function App(){
           onToggleIvaReminder={(on)=>{ writeIvaReminderOn(on); setIvaReminderOn(on); }}
           backupReminderOn={backupReminderOn}
           onToggleBackupReminder={(on)=>{ writeBackupReminderOn(on); setBackupReminderOn(on); }}
+          apartadosOn={hh.apartadosEnabled}
+          onToggleApartados={(on)=>{ setApartadosEnabled.mutate(on); }}
+          apartadosCanToggle={hh.canEditApartado}
+          apartadosError={apartadosSwitchError}
+          apartadosNotice={apartadosSwitchNotice}
           isPremium={hh.isPremium ?? false}
           darkMode={darkMode}
           onSetThemeMode={(d)=>setThemeMode(d)}
@@ -4463,7 +4490,7 @@ export function App(){
 
         {effTab==="analisis" && data?.household && (<ModuleBoundary module="analisis" moduleLabel="Análisis" onGoHome={() => goTab("inicio")} render={() => (
           <section>
-            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household!.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} isModuleOff={isModuleOff} /></Suspense>
+            <Suspense fallback={AnalisisTabFallback}><AnalisisTab key={analisisNav ? `${analisisNav.view}:${analisisNav.month}` : undefined} householdId={data.household!.id} isAdmin={isAdmin} initialView={analisisNav?.view} initialMonth={analisisNav?.month} onViewChange={(v) => setAnalisisView(v)} onGoMovements={() => goTab("movimientos")} isModuleOff={isModuleOff} apartadosEnabled={data.household!.apartadosEnabled} /></Suspense>
           </section>
         )} />)}
 

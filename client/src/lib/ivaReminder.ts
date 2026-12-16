@@ -73,6 +73,7 @@ export function isDeclaredMonth(viewedYm: string, curYm?: string): boolean {
 /** Fila de Finanzas que corresponde a una vista de Análisis (null si
  *  la vista no tiene fila: Tendencias y Presupuestos). */
 export function finanzasRowForView(view: AnalysisView): FinanzasRowId | null {
+  if (view === "apartados") return "apartados";
   if (view === "resumen") return "analisis-financiero";
   if (view === "iva") return "declaracion-iva";
   if (view === "isr") return "isr";

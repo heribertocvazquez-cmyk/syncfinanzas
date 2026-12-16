@@ -207,6 +207,7 @@ export const MODULE_OF_ACTION: Record<string, ModuleId> = {
   skipRecurringOccurrence: "recurrentes",
   // Análisis financiero e impuestos (pista #7 y paquete contable)
   getFinancialAnalysis: "analisis",
+  getApartados: "analisis",
   saveInvoices: "analisis",
   suggestInvoiceLinks: "analisis",
   linkInvoice: "analisis",

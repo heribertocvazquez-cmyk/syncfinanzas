@@ -178,6 +178,17 @@ export function DrawerMenu(p: {
   // fila «Recordatorio de respaldo» no se muestra.
   backupReminderOn?: boolean;
   onToggleBackupReminder?: (on: boolean) => void;
+  // Apartados 50/30/20 (opción A, 2026-12-16): interruptor por hogar
+  // en Configuración, apagado por defecto. El valor vive en el
+  // servidor (getOverview); App pasa el valor y el cambio. Sin el
+  // handler la fila no se muestra (invitado sin hogar). Solo el
+  // administrador o el dueño en su espacio personal puede cambiarlo;
+  // el servidor lo verifica igual.
+  apartadosOn?: boolean;
+  onToggleApartados?: (on: boolean) => void;
+  apartadosCanToggle?: boolean;
+  apartadosError?: string;
+  apartadosNotice?: string;
   isPremium?: boolean;
   darkMode: boolean;
   onSetThemeMode: (dark: boolean) => void;
@@ -384,11 +395,34 @@ export function DrawerMenu(p: {
                 )}
               </li>
               )}
+              {p.onToggleApartados != null && (<>
+              <li>
+                <button type="button" role="switch" aria-checked={p.apartadosOn === true} aria-disabled={p.apartadosCanToggle === false} disabled={p.apartadosCanToggle === false} aria-label="Activar Apartados 50/30/20" onClick={()=>p.onToggleApartados?.(!(p.apartadosOn === true))} className={`w-full flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-[15px] font-bold text-[var(--text)] ${p.apartadosCanToggle === false ? "opacity-50" : ""}`}>{tabIcon(<><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></>)}<span className="flex-1">Activar Apartados 50/30/20</span><span aria-hidden="true" className={`shrink-0 w-11 h-6 rounded-full p-0.5 flex ${p.apartadosOn === true ? "bg-[var(--accent)] justify-end" : "bg-[var(--surface2)] justify-start"}`}><span className="block w-5 h-5 rounded-full bg-[var(--surface)] border border-[var(--border)]" /></span></button>
+              </li>
+              <li>
+                <p className="text-xs text-[var(--dim)] px-2.5 py-1">Muestra la tarjeta compacta en Inicio y el detalle en Análisis. Apagado por defecto: no aparece nada hasta activarlo.</p>
+              </li>
+              {p.apartadosCanToggle === false && (
+                <li>
+                  <p className="text-xs text-[var(--dim)] px-2.5 py-1">Solo el administrador del hogar puede cambiar este interruptor.</p>
+                </li>
+              )}
+              {p.apartadosNotice && (
+                <li>
+                  <p className="text-xs px-2.5 py-1 text-[var(--gold)] font-semibold">{p.apartadosNotice}</p>
+                </li>
+              )}
+              {p.apartadosError && (
+                <li>
+                  <p className="text-xs px-2.5 py-1 text-[var(--red)] font-semibold">{p.apartadosError}</p>
+                </li>
+              )}
+              </>)}
             </ul>
           )}
         </div>
       ); }
-      const g=sec; const open = p.openGroups[g.title] ?? (g.title === "Finanzas" ? p.currentFinanzasRow === "analisis-financiero" : g.title === "Impuestos" ? (p.currentFinanzasRow === "declaracion-iva" || p.currentFinanzasRow === "isr" || p.currentFinanzasRow === "diot" || p.currentFinanzasRow === "biblioteca") : g.tabs.some(t=>"id" in t && t.id===p.currentTab)); return (
+      const g=sec; const open = p.openGroups[g.title] ?? (g.title === "Finanzas" ? (p.currentFinanzasRow === "apartados" || p.currentFinanzasRow === "analisis-financiero") : g.title === "Impuestos" ? (p.currentFinanzasRow === "declaracion-iva" || p.currentFinanzasRow === "isr" || p.currentFinanzasRow === "diot" || p.currentFinanzasRow === "biblioteca") : g.tabs.some(t=>"id" in t && t.id===p.currentTab)); return (
         <div key={g.title} className="mt-2 first:mt-0">
           <button type="button" aria-label={open ? `Cerrar grupo ${g.title}` : `Abrir grupo ${g.title}`} aria-expanded={open} onClick={()=>p.onToggleGroup(g.title, !open)} className="w-full flex items-center gap-2 rounded-xl px-2 py-2 text-left">
             <span className="flex-1 text-[11px] font-bold tracking-widest text-[var(--dim)]">{g.title.toUpperCase()}</span>
@@ -398,7 +432,7 @@ export function DrawerMenu(p: {
           <ul className="mt-1 space-y-0.5">
             {g.tabs.map(t => {
               if ("finanzas" in t) {
-                const icon = t.finanzas === "analisis-financiero" ? TAB_ICONS.analisis : (t.finanzas === "declaracion-iva" || t.finanzas === "isr") ? TAB_ICONS.legales : TAB_ICONS.guia;
+                const icon = (t.finanzas === "apartados" || t.finanzas === "analisis-financiero") ? TAB_ICONS.analisis : (t.finanzas === "declaracion-iva" || t.finanzas === "isr") ? TAB_ICONS.legales : TAB_ICONS.guia;
                 const current = p.currentFinanzasRow === t.finanzas;
                 return (
                   <NavRow key={`finanzas:${t.finanzas}`} {...navRowProps(`finanzas:${t.finanzas}`, t.label, `Ir a ${t.label}`, icon, current, () => { p.onNavigateFinanzas?.(t.finanzas); }, false)} />
