@@ -2975,15 +2975,21 @@ function normConcept(s: string): string {
 // orden que las claves recibidas.
 async function signedUrls(ctx: Ctx, keys: (string | null | undefined)[]): Promise<(string | null)[]> {
   const out: (string | null)[] = new Array(keys.length).fill(null);
+  // Cada clave distinta se firma UNA vez (2026-12-16): el token de la
+  // URL firmada cambia en cada firma, y el comprobante compartido de
+  // dos números guarda la misma clave en dos pagos — firmarla dos
+  // veces daba URLs distintas y «Por verificar» no agrupaba en vivo.
+  const distinct = [...new Set(keys.filter((k): k is string => !!k))];
+  const byKey = new Map<string, string | null>();
   const CHUNK = 8;
-  for (let i = 0; i < keys.length; i += CHUNK) {
-    const chunk = keys.slice(i, i + CHUNK);
+  for (let i = 0; i < distinct.length; i += CHUNK) {
+    const chunk = distinct.slice(i, i + CHUNK);
     const urls = await Promise.all(chunk.map(async (k) => {
-      if (!k) return null;
       try { return await ctx.blobs.getUrl(k); } catch { return null; }
     }));
-    urls.forEach((u, j) => { out[i + j] = u; });
+    chunk.forEach((k, j) => byKey.set(k, urls[j] ?? null));
   }
+  keys.forEach((k, i) => { out[i] = k ? byKey.get(k) ?? null : null; });
   return out;
 }
 
@@ -8241,6 +8247,31 @@ export const Actions = {
       await logActivity(ctx, args.householdId, "Segundo número colocado en la tanda", `Tanda ${args.tandaId} · ${part.name}${drawOrder != null ? ` · n.º ${drawOrder}` : ""}`);
       await notifyTandaParticipants(ctx, args.householdId, args.tandaId, { type: "nuevo_integrante", title: `Segundo número para ${part.name}`, body: `${part.name} ahora tiene dos números en la tanda ${td.name}: pagará el doble en los periodos ajenos y recibirá el fondo dos veces.`, target: "tandas" }, ctx.user.id);
       ctx.invalidateQueries(); return { ok: true, id: r?.id };
+    },
+  }),
+  // Cambiar la fecha de inicio de una tanda ya creada (2026-12-16,
+  // pedido de Heriberto: la Tanda Saul corre en la vida real un día
+  // antes de lo capturado y no había forma de mover el inicio). Solo
+  // el organizador (rango 3 en servidor; el administrador del hogar
+  // pasa como en addSecondNumber). El periodo actual, el calendario,
+  // los vencimientos y el pase de lista se recalculan solos porque
+  // todo sale de startDate + cadencia; no se toca ningún pago.
+  setTandaStartDate: defineAction({
+    description: "Changes the start date of an existing tanda. Organizer only (rank 3; treasurer, participant and guest are rejected). Current period, calendar, due dates and attendance recalculate from the new start date; payments are untouched.",
+    request: z.object({ householdId: z.number(), tandaId: z.number(), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+    response: okRes,
+    async handler(ctx, args): Promise<Ok> {
+      const db = ctx.db;
+      const acc = await tandaAccess(ctx, args.tandaId); requireTandaRank(acc, 3); requireTandaHousehold(acc, args.householdId);
+      const parts = ymdParts(args.startDate);
+      const dt = parts ? new Date(Date.UTC(parts.y, parts.m - 1, parts.d)) : null;
+      if (!parts || !dt || dt.getUTCFullYear() !== parts.y || dt.getUTCMonth() !== parts.m - 1 || dt.getUTCDate() !== parts.d) throw new Error("La fecha de inicio no es válida.");
+      const before = acc.tanda.startDate;
+      if (before === args.startDate) return { ok: true };
+      await db.update(schema.tandas).set({ startDate: args.startDate }).where(eq(schema.tandas.id, args.tandaId));
+      await logActivity(ctx, args.householdId, "Fecha de inicio de la tanda cambiada", `Tanda ${args.tandaId} · ${acc.tanda.name} · de ${before} a ${args.startDate}`);
+      await notifyTandaParticipants(ctx, args.householdId, args.tandaId, { type: "nuevo_integrante", title: `Fecha de inicio actualizada en ${acc.tanda.name}`, body: `El organizador movió la fecha de inicio de la tanda ${acc.tanda.name} al ${args.startDate}. El calendario, los vencimientos y el periodo actual se recalculan para todos los participantes.`, target: "tandas" }, ctx.user.id);
+      ctx.invalidateQueries(); return { ok: true };
     },
   }),
   removeTandaParticipant: defineAction({ description: "Removes a participant from a tanda (organizer only). Since 2026-11-28 the row is NOT deleted: the participant is marked out (same flag as a voted exclusion) so their verified payments stay counted, no fine/vote/delivery/fund-entry/invitation row is orphaned, and their turn stays 'por asignar' until the Organizer picks a replacement or reassigns it — same as an exclusion. D3 lock: someone who already received their turn cannot be removed. Pending invitations for that email are cancelled.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); requireTandaRank(acc, 3);

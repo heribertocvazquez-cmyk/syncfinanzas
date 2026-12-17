@@ -173,6 +173,7 @@ export const MODULE_OF_ACTION: Record<string, ModuleId> = {
   deleteTanda: "tandas",
   addTandaParticipant: "tandas",
   addSecondNumber: "tandas",
+  setTandaStartDate: "tandas",
   removeTandaParticipant: "tandas",
   setParticipantCard: "tandas",
   drawTanda: "tandas",

@@ -96,14 +96,26 @@ export function alsoCandidatesFor(td: Tanda, pt: Tanda["participants"][number], 
     .filter((o) => td.payments.find((x) => x.participantId === o.id && x.quincenaIndex === c.index)?.status !== "paid")
     .map((o) => o.id);
 }
+// Identidad de una foto de comprobante sin el token de firma
+// (2026-12-16): la URL firmada de Supabase lleva un token que cambia
+// en cada firma, así que la misma foto compartida llegaba con URL
+// distinta en cada pago y «Por verificar» no agrupaba en vivo (las
+// pruebas traían la URL literal idéntica y lo enmascararon). La ruta
+// sin la consulta identifica la foto: cada clave de almacén es única.
+export function proofIdentity(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const path = url.split("?")[0]!;
+  return path || null;
+}
 // Pago compartido ya guardado: otro pago del mismo periodo con la misma
-// foto (proofUrl) y el mismo importe leído completo. Sirve para comparar
-// contra el doble y agrupar «Por verificar».
+// foto (misma ruta, token aparte) y el mismo importe leído completo.
+// Sirve para comparar contra el doble y agrupar «Por verificar».
 export function sharedSiblingIds(td: Tanda, participantId: number, quincenaIndex: number): number[] {
   const pay = td.payments.find((x) => x.participantId === participantId && x.quincenaIndex === quincenaIndex);
   if (!pay || pay.status !== "paid" || !pay.proofUrl) return [];
+  const mine = proofIdentity(pay.proofUrl);
   return td.payments
-    .filter((x) => x.participantId !== participantId && x.quincenaIndex === quincenaIndex && x.status === "paid" && x.proofUrl === pay.proofUrl && x.proofAmount != null && pay.proofAmount != null && Math.abs(x.proofAmount - pay.proofAmount) <= 0.51)
+    .filter((x) => x.participantId !== participantId && x.quincenaIndex === quincenaIndex && x.status === "paid" && proofIdentity(x.proofUrl) === mine && x.proofAmount != null && pay.proofAmount != null && Math.abs(x.proofAmount - pay.proofAmount) <= 0.51)
     .map((x) => x.participantId);
 }
 // Fotos de un pago ya guardado: las nuevas (proofUrls/proofAmounts) o la
@@ -185,6 +197,9 @@ export type TandaDetailDeps = {
   // Segundo número (2026-12-15): solo el organizador lo coloca; el
   // servidor es el candado (rango 3), aquí solo se muestra el botón.
   addSecond: TandaMutation<{ tandaId: number; participantId: number }>;
+  // Cambiar la fecha de inicio (2026-12-16): solo el organizador; el
+  // servidor es el candado (rango 3), aquí solo se muestra el editor.
+  setStartDate: TandaMutation<{ tandaId: number; startDate: string }>;
   createTandaInv: TandaMutation<{ tandaId: number }>;
   respondTandaInv: TandaMutation<{ id: number; accept: boolean }>;
   resendInv: TandaMutation<{ kind: "tanda"; invitationId: number; tandaId: number }>;
@@ -340,7 +355,7 @@ function TandaMonthCalendar({td}:{td:Tanda}){
               // en su propio periodo — su fila dice «Recibe», no «Pendiente».
               const isRecv = sel.receiverId === pt.id && pay?.status !== "paid";
               const dst = isRecv ? "exempt" : st==="paid" ? (pay?.verified===1 ? "paid" : "review") : st;
-              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${dst==="paid"?"bg-green-100 text-green-900":dst==="late"?"bg-red-100 text-red-900":dst==="exempt"?"bg-[var(--blue)] text-[var(--blue-text)]":"bg-amber-100 text-amber-900"}`}>{dst==="paid"?"Pagado":dst==="late"?"Atrasado":dst==="review"?"En revisión":dst==="exempt"?"Recibe":"Pendiente"}{pay?.verified===1?" · Verificado":""}{pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}</span></p>;
+              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.drawOrder ? `#${pt.drawOrder} · ` : ""}{pt.name}{isSecondNumberRow(td, pt) ? " · segundo número" : ""}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${dst==="paid"?"bg-green-100 text-green-900":dst==="late"?"bg-red-100 text-red-900":dst==="exempt"?"bg-[var(--blue)] text-[var(--blue-text)]":"bg-amber-100 text-amber-900"}`}>{dst==="paid"?"Pagado":dst==="late"?"Atrasado":dst==="review"?"En revisión":dst==="exempt"?"Recibe":"Pendiente"}{pay?.verified===1?" · Verificado":""}{pay?.paidDate?` · ${fmtDate(pay.paidDate)}`:""}</span></p>;
             })}
             {activeParts.length===0 && <p className="text-sm text-[var(--dim)]">Agregue participantes.</p>}
           </div>
@@ -565,7 +580,7 @@ function MiTurnoDosNumeros({ td, p, rows, pickTandaProof, confirmDelivery, statu
               {periodRows.map(({ pt, pay }) => {
                 const st = pay?.status || "pending";
                 const label = st === "paid" ? (pay?.verified === 1 ? "Pagado verificado" : "En revisión") : st === "late" ? "Atrasado" : "Pendiente";
-                return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}{isSecondNumberRow(td, pt) ? " · segundo número" : ""}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
+                return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.drawOrder ? `#${pt.drawOrder} · ` : ""}{pt.name}{isSecondNumberRow(td, pt) ? " · segundo número" : ""}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
               })}
             </div>
             <p className="text-sm mt-2">Recaudado <b className="whitespace-nowrap">{money(recaudado)}</b> de <b className="whitespace-nowrap">{money(entry!.amount)}</b></p>
@@ -694,7 +709,7 @@ function MiTurnoSection({ td, p, pickTandaProof, confirmDelivery, statusOnly, de
             {periodRows.map(({ pt, pay }) => {
               const st = pay?.status || "pending";
               const label = st === "paid" ? (pay?.verified === 1 ? "Pagado verificado" : "En revisión") : st === "late" ? "Atrasado" : "Pendiente";
-              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.name}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
+              return <p key={pt.id} className="text-sm flex justify-between gap-2"><span>{pt.drawOrder ? `#${pt.drawOrder} · ` : ""}{pt.name}{isSecondNumberRow(td, pt) ? " · segundo número" : ""}</span><span className={`text-xs font-bold rounded-full px-2 py-0.5 shrink-0 ${st === "paid" && pay?.verified === 1 ? "bg-green-100 text-green-900" : st === "late" ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"}`}>{label}{pay?.paidDate ? ` · ${fmtDate(pay.paidDate)}` : ""}</span></p>;
             })}
           </div>
           <p className="text-sm mt-2">Recaudado <b className="whitespace-nowrap">{money(recaudado)}</b> de <b className="whitespace-nowrap">{money(myPot)}</b></p>
@@ -755,7 +770,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
-    voteExclude, removePart, setCard, addPart, addSecond, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
+    voteExclude, removePart, setCard, addPart, addSecond, setStartDate, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
     confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg, openTandaImpEditor, renderTandaImpEditor,
   } = deps;
   // Precarga del lector de comprobantes al abrir el detalle de la tanda:
@@ -780,6 +795,11 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
   // Confirmación en línea para agregar el segundo número (2026-12-15,
   // previa A): muestra el costo y la regla antes de colocarlo.
   const [confirmSecondId, setConfirmSecondId] = useState<number|null>(null);
+  // Editor de fecha de inicio (2026-12-16, solo organizador): borrador
+  // y confirmación en línea antes de guardar, porque mueve calendario,
+  // vencimientos y periodo actual para todos.
+  const [startDraft, setStartDraft] = useState<string|null>(null);
+  const [confirmStart, setConfirmStart] = useState(false);
   // Tarjeta «Comprobante Verificado» (2026-11-27): se abre al tocar el
   // chip de un pago verificado, en «Pagos por participante» o en la lista
   // de asistencia. Solo pagos de turno, no multas.
@@ -824,7 +844,8 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
   // en «Pagar y verificar».
   const pendingGroups: PendingVerification[][] = [];
   for (const q of pendingQueue) {
-    const group = q.pay.proofUrl ? pendingGroups.find((g) => g[0]!.quincenaIndex === q.quincenaIndex && g[0]!.pay.proofUrl === q.pay.proofUrl) : undefined;
+    const identity = proofIdentity(q.pay.proofUrl);
+    const group = identity ? pendingGroups.find((g) => g[0]!.quincenaIndex === q.quincenaIndex && proofIdentity(g[0]!.pay.proofUrl) === identity) : undefined;
     if (group) group.push(q);
     else pendingGroups.push([q]);
   }
@@ -1152,7 +1173,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                 )}
                 {!pt.cardLast4 && p.isOwn(pt.id) && <span className="flex gap-1 mt-1"><input aria-label={`Número completo de la tarjeta simulada de ${pt.name}`} maxLength={19} inputMode="numeric" placeholder="Número completo (solo se guardan los últimos 4)" className={inputCls + " w-56"} value={fullNum} onChange={e => setCardFull({ ...cardFull, [pt.id]: e.target.value.replace(/[^0-9]/g, "").slice(0, 16) })} /><button aria-label={`Registrar tarjeta simulada de ${pt.name}`} className="text-xs underline font-bold" disabled={!luhnOk(fullNum) || setCard.isPending} onClick={() => setCard.mutate({ id: pt.id, cardLast4: fullNum.slice(-4) })}>Registrar</button></span>}
                 {fullNum.length > 0 && !luhnOk(fullNum) && <span className="block text-xs text-[var(--red)]">El número no es válido. Revíselo.</span>}
-                {p.canManage && pt.excluded !== 1 && (pt.email || "").trim() !== "" && td.participants.filter((o) => o.excluded !== 1 && (o.email || "").trim().toLowerCase() === (pt.email || "").trim().toLowerCase()).length === 1 && td.participants.length < td.participantCount && (
+                {p.canManage && pt.excluded !== 1 && (pt.email || "").trim() !== "" && td.participants.filter((o) => o.excluded !== 1 && (o.email || "").trim().toLowerCase() === (pt.email || "").trim().toLowerCase()).length === 1 && (
                   <span className="block mt-0.5">
                     {confirmSecondId === pt.id ? (
                       <span className="block border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
@@ -1164,6 +1185,8 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                           <button aria-label="Cancelar agregar segundo número" className={btnGhost} onClick={() => setConfirmSecondId(null)}>Cancelar</button>
                         </span>
                       </span>
+                    ) : td.participants.length >= td.participantCount ? (
+                      <span className="flex flex-wrap gap-1 items-center"><button aria-label={`Agregar segundo número a ${pt.name} en ${td.name}`} className="text-xs underline font-bold opacity-50" disabled>Agregar segundo número</button><span className="text-xs text-[var(--dim)]">Para agregar un segundo número hace falta un cupo libre.</span></span>
                     ) : (
                       <button aria-label={`Agregar segundo número a ${pt.name} en ${td.name}`} className="text-xs underline font-bold" onClick={() => setConfirmSecondId(pt.id)}>Agregar segundo número</button>
                     )}
@@ -1284,6 +1307,30 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
         </div>
       </div>
       <p className="text-xs text-[var(--dim)]">{td.participantCount} participantes · {money(td.amountPerQuincena)} por {td.frequency === "semanal" ? "semana" : td.frequency === "mensual" ? "mes" : "quincena"} · recaudación cada {td.cadenceDays} días · inicio {fmtDate(td.startDate)} · en cada periodo se entrega el monto total de <b className="whitespace-nowrap">{money(td.potPerQuincena)}</b></p>
+      {p.canManage && (
+        <div className="mt-1.5">
+          {startDraft == null ? (
+            <button type="button" aria-label={`Cambiar la fecha de inicio de ${td.name}`} className="text-xs underline font-bold" onClick={() => { setStartDraft(td.startDate); setConfirmStart(false); }}>Cambiar fecha de inicio</button>
+          ) : confirmStart ? (
+            <span className="block border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+              <span className="block text-xs font-bold">Cambiar la fecha de inicio a {fmtDate(startDraft)}</span>
+              <span className="block text-xs mt-1">Se mueven el calendario, los vencimientos y el periodo actual para todos los participantes. Los pagos ya registrados no se tocan.</span>
+              <span className="flex gap-2 mt-2 flex-wrap">
+                <button aria-label={`Confirmar cambiar la fecha de inicio de ${td.name} a ${startDraft}`} className={btnPrimary} disabled={setStartDate.isPending} onClick={() => { setStartDate.mutate({ tandaId: td.id, startDate: startDraft }, { onSuccess: () => { setStartDraft(null); setConfirmStart(false); } }); }}>Cambiar fecha de inicio</button>
+                <button aria-label="Cancelar cambiar la fecha de inicio" className={btnGhost} onClick={() => setConfirmStart(false)}>Cancelar</button>
+              </span>
+            </span>
+          ) : (
+            <span className="flex flex-wrap gap-2 items-center">
+              <label htmlFor={`tanda-start-${td.id}`} className="text-xs font-bold">Fecha de inicio</label>
+              <input id={`tanda-start-${td.id}`} aria-label={`Fecha de inicio de ${td.name}`} type="date" className={inputCls + " w-auto !py-1 !px-2 text-xs"} value={startDraft} onChange={(e) => setStartDraft(e.target.value)} />
+              <button aria-label={`Revisar el cambio de fecha de inicio de ${td.name}`} className="text-xs underline font-bold" disabled={!startDraft || startDraft === td.startDate} onClick={() => setConfirmStart(true)}>Cambiar</button>
+              <button aria-label="Cancelar la edición de la fecha de inicio" className="text-xs underline" onClick={() => setStartDraft(null)}>Cancelar</button>
+            </span>
+          )}
+          {setStartDate.error && <p className="text-sm text-[var(--red)] mt-1">{String(setStartDate.error)}</p>}
+        </div>
+      )}
       <p className="text-sm mt-1.5">Organiza <b>{td.organizerName || "—"}</b>{td.treasurerName ? <> · Tesorero: <b>{td.treasurerName}</b></> : ""}{td.substituteName ? <> · Suplente: <b>{td.substituteName}</b></> : ""} {td.organizerRating.count > 0 ? <span><Stars value={td.organizerRating.avg} /> <b>{td.organizerRating.avg} de 5</b> · {td.organizerRating.count} calificación(es) otorgadas por los participantes{td.organizerRating.avg >= 4.5 && td.organizerRating.count >= 2 ? <> · <span className="bg-[var(--gold)] text-[#13262E] text-[11px] font-bold rounded-full px-2 py-0.5">RECOMENDADO POR LOS PARTICIPANTES</span></> : ""}</span> : <span className="text-[var(--dim)]">· Aún sin calificaciones.</span>}</p>
       <p className="text-sm mt-2">Importancia: {"★".repeat(td.importance ?? 3)}{"☆".repeat(5 - (td.importance ?? 3))} {td.importance ?? 3} de 5 {p.canChangeImportance && <button type="button" aria-label={`Cambiar la importancia de ${td.name}`} className="text-xs underline font-bold ml-1" onClick={() => openTandaImpEditor(td)}>Cambiar</button>}</p>
       {renderTandaImpEditor(td)}
