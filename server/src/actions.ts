@@ -8306,7 +8306,14 @@ export const Actions = {
       if (!dst) throw new Error("La persona destino no participa en esta tanda.");
       const myEmail = ctx.user.email.trim().toLowerCase();
       const srcEmail = (src.email || "").trim().toLowerCase();
-      if (!srcEmail || srcEmail !== myEmail) throw new Error("Solo puede pasar su propio número.");
+      // La fila del organizador nace del perfil y puede ir sin correo
+      // (el perfil dueño no guarda correo): también es propia si es la
+      // fila «organizador» y quien llama es el organizador designado
+      // por perfil. Sin eso, el botón se veía y el servidor rechazaba.
+      const isOwnRow = srcEmail !== ""
+        ? srcEmail === myEmail
+        : src.role === "organizador" && acc.profileId != null && td.organizerProfileId === acc.profileId;
+      if (!isOwnRow) throw new Error("Solo puede pasar su propio número.");
       if ((src as unknown as { excluded?: number }).excluded === 1) throw new Error("Ese número está fuera de la tanda; no se puede pasar.");
       const dstEmail = (dst.email || "").trim().toLowerCase();
       if (!dstEmail) throw new Error("El número solo se puede pasar a una persona que ya participa con correo en esta tanda.");
