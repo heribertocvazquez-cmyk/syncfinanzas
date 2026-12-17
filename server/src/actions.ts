@@ -8274,6 +8274,61 @@ export const Actions = {
       ctx.invalidateQueries(); return { ok: true };
     },
   }),
+  // Pasar mi número a otra persona (2026-12-17, decisión de Heriberto:
+  // su n.º 3 de la Tanda Pati pasa a ser el segundo número de Rebeca,
+  // tesorera con el n.º 5, sin aviso de salida ni etiqueta de
+  // reemplazo). Alcance cerrado: SOLO el organizador (rango 3) pasa
+  // SU PROPIA fila activa a una persona que ya participa con correo y
+  // tiene menos de dos números. La fila cambia nombre/correo y queda
+  // «participante» (la otra fila de la receptora conserva su rol, p.
+  // ej. Tesorero); se preservan número/turno, pagos, comprobantes,
+  // verificación, exención y saldos porque la fila es la misma. La
+  // tarjeta simulada se limpia: era de quien pasa el número.
+  // El organizador conserva verificar y administrar aunque ya no
+  // tenga fila: su designación por perfil (organizerProfileId) manda
+  // en tandaAccess/callerTandaRole sin fila; si la tanda no traía
+  // designación, aquí se fija la suya. Si el organizador designado
+  // es otra persona, se rechaza: quien pasa el número perdería la
+  // administración al quedarse sin fila. Un organizador excluido por
+  // votación sigue sin verificar: esto no abre esa puerta.
+  transferTandaNumber: defineAction({
+    description: "Transfers the organizer's own participant row (their number) to another person who already participates with an email and has fewer than two numbers, becoming that person's second number. Organizer only (rank 3; treasurer, participant and guest are rejected) and only their own active row. The row keeps its draw order, payments, proofs, verification and exemption; its role becomes participante and the receiver's other row keeps its role. The designated organizer keeps managing and verifying payments even with no row of their own.",
+    request: z.object({ householdId: z.number(), tandaId: z.number(), participantId: z.number(), toParticipantId: z.number() }),
+    response: okRes,
+    async handler(ctx, args): Promise<Ok> {
+      const db = ctx.db;
+      const acc = await tandaAccess(ctx, args.tandaId); requireTandaRank(acc, 3); requireTandaHousehold(acc, args.householdId);
+      const td = acc.tanda;
+      const parts = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.tandaId, args.tandaId));
+      const src = parts.find(p => p.id === args.participantId);
+      if (!src) throw new Error("Participante no encontrado en esta tanda.");
+      const dst = parts.find(p => p.id === args.toParticipantId);
+      if (!dst) throw new Error("La persona destino no participa en esta tanda.");
+      const myEmail = ctx.user.email.trim().toLowerCase();
+      const srcEmail = (src.email || "").trim().toLowerCase();
+      if (!srcEmail || srcEmail !== myEmail) throw new Error("Solo puede pasar su propio número.");
+      if ((src as unknown as { excluded?: number }).excluded === 1) throw new Error("Ese número está fuera de la tanda; no se puede pasar.");
+      const dstEmail = (dst.email || "").trim().toLowerCase();
+      if (!dstEmail) throw new Error("El número solo se puede pasar a una persona que ya participa con correo en esta tanda.");
+      if (dstEmail === srcEmail) throw new Error("Ese número ya es de esa persona.");
+      if ((dst as unknown as { excluded?: number }).excluded === 1) throw new Error("Esa persona está fuera de la tanda; no se le puede pasar el número.");
+      const dstRows = parts.filter(p => (p.email || "").trim().toLowerCase() === dstEmail && (p as unknown as { excluded?: number }).excluded !== 1);
+      if (dstRows.length >= 2) throw new Error("Esa persona ya tiene dos números en esta tanda.");
+      // Sin fila propia, la administración y la verificación quedan en
+      // la designación por perfil: debe ser la de quien pasa el número
+      // (o fijarse aquí si la tanda no traía ninguna).
+      if (acc.profileId == null) throw new Error("Para pasar su número y seguir administrando la tanda necesita un perfil en el hogar de la tanda.");
+      if (td.organizerProfileId != null && td.organizerProfileId !== acc.profileId) throw new Error("El organizador designado de esta tanda es otra persona; al pasar su número perdería la administración.");
+      if (td.organizerProfileId == null) {
+        await db.update(schema.tandas).set({ organizerProfileId: acc.profileId }).where(eq(schema.tandas.id, args.tandaId));
+      }
+      await db.update(schema.tandaParticipants).set({ name: dst.name, email: dstEmail, role: "participante", cardLast4: null }).where(eq(schema.tandaParticipants.id, src.id));
+      const num = (src as unknown as { drawOrder?: number | null }).drawOrder ?? null;
+      await logActivity(ctx, args.householdId, "Número de tanda pasado a otra persona", `Tanda ${args.tandaId} · ${td.name}${num != null ? ` · n.º ${num}` : ""} · ahora de ${dst.name}`);
+      await notifyTandaParticipants(ctx, args.householdId, args.tandaId, { type: "nuevo_integrante", title: num != null ? `El número ${num} ahora es de ${dst.name}` : `Un número ahora es de ${dst.name}`, body: `${dst.name} ahora tiene dos números en la tanda ${td.name}: pagará el doble en los periodos ajenos y recibirá el fondo dos veces. Los pagos ya registrados de ese número se conservan.`, target: "tandas" }, ctx.user.id);
+      ctx.invalidateQueries(); return { ok: true, id: src.id };
+    },
+  }),
   removeTandaParticipant: defineAction({ description: "Removes a participant from a tanda (organizer only). Since 2026-11-28 the row is NOT deleted: the participant is marked out (same flag as a voted exclusion) so their verified payments stay counted, no fine/vote/delivery/fund-entry/invitation row is orphaned, and their turn stays 'por asignar' until the Organizer picks a replacement or reassigns it — same as an exclusion. D3 lock: someone who already received their turn cannot be removed. Pending invitations for that email are cancelled.", request: z.object({ id: z.number() }), response: okRes, async handler(ctx,args): Promise<Ok>{ const db=ctx.db; const prows = await db.select().from(schema.tandaParticipants).where(eq(schema.tandaParticipants.id,args.id)); const pr = prows[0]; if (!pr) throw new Error("Participante no encontrado"); const acc = await tandaAccess(ctx, pr.tandaId); requireTandaRank(acc, 3);
     // Ya fuera: no hay nada que quitar (la exclusión por voto y la quita
     // del Organizador comparten la marca; un segundo intento es error).

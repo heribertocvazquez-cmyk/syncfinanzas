@@ -1962,6 +1962,7 @@ export function App(){
   const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const addSecond=useMutation({mutationFn:async(v:{tandaId:number;participantId:number})=>await api.addSecondNumber({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const setStartDate=useMutation({mutationFn:async(v:{tandaId:number;startDate:string})=>await api.setTandaStartDate({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
+  const transferNumber=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;toParticipantId:number})=>await api.transferTandaNumber({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const createTandaInv=useMutation({mutationFn:async(v:{tandaId:number})=>await api.createTandaInvitation({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,email:tInvEmail[v.tandaId]||"",invitedName:tInvName[v.tandaId]||undefined}),onSuccess:(r,v)=>{inv();setTInvResult(p=>({...p,[v.tandaId]:{emailSent:r.emailSent,emailConfigured:r.emailConfigured,inviteUrl:r.inviteUrl}}));setTInvEmail(p=>({...p,[v.tandaId]:""}));setTInvName(p=>({...p,[v.tandaId]:""}));}});
   // Al aceptar una invitación de tanda por correo, el invitado va directo
   // al detalle de su tanda (igual que por enlace): su espacio es Personal
@@ -2007,7 +2008,7 @@ export function App(){
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
-    voteExclude, removePart, setCard, addPart, addSecond, setStartDate, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
+    voteExclude, removePart, setCard, addPart, addSecond, setStartDate, transferNumber, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
     confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg,
     openTandaImpEditor, renderTandaImpEditor,
   };

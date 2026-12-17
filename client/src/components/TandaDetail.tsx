@@ -200,6 +200,9 @@ export type TandaDetailDeps = {
   // Cambiar la fecha de inicio (2026-12-16): solo el organizador; el
   // servidor es el candado (rango 3), aquí solo se muestra el editor.
   setStartDate: TandaMutation<{ tandaId: number; startDate: string }>;
+  // Pasar mi número (2026-12-17): solo el organizador pasa su propia
+  // fila a otra persona que ya participa; el servidor es el candado.
+  transferNumber?: TandaMutation<{ tandaId: number; participantId: number; toParticipantId: number }>;
   createTandaInv: TandaMutation<{ tandaId: number }>;
   respondTandaInv: TandaMutation<{ id: number; accept: boolean }>;
   resendInv: TandaMutation<{ kind: "tanda"; invitationId: number; tandaId: number }>;
@@ -770,7 +773,7 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
     copiedLink, copyLink, tandaInviteMessage, setReceiptView,
     pickTandaProof, confirmTandaProof,
     delTanda, drawTanda, setPay, addFine, verifyPay, addFundEntry, payFine, verifyFine, reassignTurn, addReplacement, setRole, setFixed,
-    voteExclude, removePart, setCard, addPart, addSecond, setStartDate, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
+    voteExclude, removePart, setCard, addPart, addSecond, setStartDate, transferNumber, createTandaInv, respondTandaInv, resendInv, cancelTandaInv,
     confirmDelivery, uploadProof, remindPay, createMpOrder, checkMpOrder, rateOrg, openTandaImpEditor, renderTandaImpEditor,
   } = deps;
   // Precarga del lector de comprobantes al abrir el detalle de la tanda:
@@ -799,6 +802,10 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
   // y confirmación en línea antes de guardar, porque mueve calendario,
   // vencimientos y periodo actual para todos.
   const [startDraft, setStartDraft] = useState<string|null>(null);
+  // Pasar mi número (2026-12-17): fila propia que se pasa y persona
+  // destino elegida; confirmación en línea antes de ejecutar.
+  const [transferFromId, setTransferFromId] = useState<number|null>(null);
+  const [transferToId, setTransferToId] = useState<string>("");
   const [confirmStart, setConfirmStart] = useState(false);
   // Tarjeta «Comprobante Verificado» (2026-11-27): se abre al tocar el
   // chip de un pago verificado, en «Pagos por participante» o en la lista
@@ -1192,12 +1199,39 @@ export function TandaDetail({ td, p, deps }: { td: Tanda; p: TandaPerms; deps: T
                     )}
                   </span>
                 )}
+                {p.canManage && pt.excluded !== 1 && p.isOwn(pt.id) && (() => {
+                  const candidates = td.participants.filter((o) => o.id !== pt.id && o.excluded !== 1 && (o.email || "").trim() !== "" && (o.email || "").trim().toLowerCase() !== (pt.email || "").trim().toLowerCase() && td.participants.filter((x) => x.excluded !== 1 && (x.email || "").trim().toLowerCase() === (o.email || "").trim().toLowerCase()).length === 1);
+                  if (candidates.length === 0) return null;
+                  const dest = candidates.find((o) => String(o.id) === transferToId) ?? null;
+                  return (
+                    <span className="block mt-0.5">
+                      {transferFromId === pt.id ? (
+                        <span className="block border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+                          <span className="block text-xs font-bold">Pasar mi número{pt.drawOrder ? ` ${pt.drawOrder}` : ""} a otra persona</span>
+                          <span className="flex gap-1 mt-2 items-center flex-wrap">
+                            <select aria-label={`Persona que recibirá mi número en ${td.name}`} className={inputCls + " w-auto !py-1 !px-2 text-xs"} value={transferToId} onChange={(e) => setTransferToId(e.target.value)}>
+                              <option value="">Pasar mi número a…</option>
+                              {candidates.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
+                            </select>
+                          </span>
+                          {dest && <span className="block text-xs mt-1">Su número{pt.drawOrder ? ` ${pt.drawOrder}` : ""} pasará a ser el segundo número de {dest.name}: pagará {money(Math.round(td.amountPerQuincena * 2 * 100) / 100)} en los periodos ajenos y {money(td.amountPerQuincena)} en cada uno de sus turnos, y recibirá el fondo dos veces. Los pagos y comprobantes ya registrados de este número se conservan. Usted seguirá administrando la tanda y verificando pagos como organizador.</span>}
+                          <span className="flex gap-2 mt-2 flex-wrap">
+                            <button aria-label={`Confirmar pasar mi número a ${dest?.name ?? "otra persona"} en ${td.name}`} className={btnPrimary} disabled={!dest || !transferNumber || transferNumber.isPending} onClick={() => { if (dest && transferNumber) transferNumber.mutate({ tandaId: td.id, participantId: pt.id, toParticipantId: dest.id }, { onSuccess: () => { setTransferFromId(null); setTransferToId(""); } }); }}>Pasar mi número</button>
+                            <button aria-label="Cancelar pasar mi número" className={btnGhost} onClick={() => { setTransferFromId(null); setTransferToId(""); }}>Cancelar</button>
+                          </span>
+                        </span>
+                      ) : (
+                        <button aria-label={`Pasar mi número en ${td.name}`} className="text-xs underline font-bold" onClick={() => { setTransferFromId(pt.id); setTransferToId(""); }}>Pasar mi número</button>
+                      )}
+                    </span>
+                  );
+                })()}
                 {p.canManage && pt.excluded !== 1 && <span className="block mt-0.5">{confirmRemovePartId === pt.id ? <span className="flex gap-1 items-center flex-wrap"><span className="text-xs">¿Quitar a {pt.name} de la tanda? Sale de la tanda y su turno queda por asignar. Sus pagos quedan registrados.</span><button aria-label={`Confirmar quitar a ${pt.name} de ${td.name}`} className="text-xs underline font-bold" onClick={() => { removePart.mutate(pt.id); setConfirmRemovePartId(null); }}>Sí, quitar</button><button aria-label="Cancelar quitar participante" className="text-xs underline" onClick={() => setConfirmRemovePartId(null)}>Cancelar</button></span> : <button aria-label={`Quitar a ${pt.name} de ${td.name}`} className="text-xs underline text-[var(--red)]" onClick={() => setConfirmRemovePartId(pt.id)}>Quitar</button>}</span>}
               </span>
             );
           })}
         </div>
-        {(setRole.error || setFixed.error || voteExclude.error || removePart.error || reassignTurn.error || addReplacement.error || addSecond.error) && <p className="text-sm text-[var(--red)] mt-1">{String(setRole.error || setFixed.error || voteExclude.error || removePart.error || reassignTurn.error || addReplacement.error || addSecond.error)}</p>}
+        {(setRole.error || setFixed.error || voteExclude.error || removePart.error || reassignTurn.error || addReplacement.error || addSecond.error || transferNumber?.error) && <p className="text-sm text-[var(--red)] mt-1">{String(setRole.error || setFixed.error || voteExclude.error || removePart.error || reassignTurn.error || addReplacement.error || addSecond.error || transferNumber?.error)}</p>}
         {setCard.error && <p className="text-sm text-[var(--red)] mt-1">{String(setCard.error)}</p>}
         {td.participants.length < td.participantCount && p.canManage && <div className="flex flex-wrap gap-2 mt-3">
           <input aria-label={`Nombre del nuevo participante en ${td.name}`} placeholder="Nombre del participante" className={inputCls + " flex-1 min-w-[160px]"} value={partName[td.id] || ""} onChange={e => setPartName({ ...partName, [td.id]: e.target.value })} />
