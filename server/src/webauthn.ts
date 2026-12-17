@@ -321,6 +321,13 @@ export async function checkCurrentPassword(db: Db, email: string, password: stri
     const minutes = Math.max(1, Math.ceil((lock.lockedUntil.getTime() - Date.now()) / 60_000));
     throw new Error(`Demasiados intentos fallidos. Su correo está bloqueado por ${minutes} minuto(s). Inténtelo de nuevo después.`);
   }
+  // Bloqueo vencido (2026-12-10): mismo reinicio que en api/auth.ts.
+  // Sin esto, attempts quedaba en 5 y UNA sola contraseña errada en
+  // este paso volvía a bloquear 15 minutos. Al vencer, el usuario
+  // vuelve a tener sus 5 intentos.
+  if (lock?.lockedUntil && lock.lockedUntil.getTime() <= Date.now()) {
+    await db.delete(schema.authLockouts).where(eq(schema.authLockouts.email, email));
+  }
   const { error } = await supabaseAnon().auth.signInWithPassword({ email, password });
   if (error) {
     const lockedUntil = await recordPasswordFailure(db, email);

@@ -127,12 +127,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const db = getDb();
     const lockRows = await db.select().from(schema.authLockouts).where(eq(schema.authLockouts.email, email)).limit(1);
-    const lock = lockRows[0];
+    let lock = lockRows[0];
     if (lock?.lockedUntil && lock.lockedUntil.getTime() > Date.now()) {
       const minutes = Math.max(1, Math.ceil((lock.lockedUntil.getTime() - Date.now()) / 60_000));
       return res.status(423).json({
         error: `Demasiados intentos fallidos. Su correo está bloqueado por ${minutes} minuto(s). Inténtelo de nuevo después.`,
       });
+    }
+    // Bloqueo vencido (2026-12-10): el contador se reinicia al vencer.
+    // Sin esto, attempts quedaba en 5 y UNA sola contraseña errada
+    // volvía a bloquear 15 minutos. Al vencer, el usuario vuelve a
+    // tener sus 5 intentos: se borra la fila vencida antes de contar
+    // el intento nuevo, así recordFailure parte de 0.
+    if (lock?.lockedUntil && lock.lockedUntil.getTime() <= Date.now()) {
+      await db.delete(schema.authLockouts).where(eq(schema.authLockouts.email, email));
+      lock = undefined;
     }
 
     const recordFailure = async () => {
