@@ -1863,6 +1863,24 @@ export function App(){
     markedTandaDetailRef.current=tandaDetailId;
     void markTandaPartNotifRead.mutateAsync({householdId:tandaHouseholdId(tandaDetailId),tandaId:tandaDetailId}).catch(()=>{});
   },[tandaDetailId, data?.household?.id]);
+  // Respuesta rápida de aceptación (2026-12-17): mientras se está en
+  // Tandas («Mis tandas» o el detalle de una tanda) y hay invitaciones
+  // pendientes de aceptar, los datos se refrescan solos cada 10
+  // segundos, para que el organizador vea la aceptación sin recargar.
+  // Sin pendientes o fuera de Tandas no hay sondeo; con la pestaña
+  // oculta tampoco se pide nada (batería/red). Al aceptarse todas, la
+  // clave de pendientes cambia y el intervalo se limpia solo.
+  const pendingTandaInviteKey=allTandas.flatMap(t=>t.invitations.filter(iv=>iv.status==="pending").map(iv=>iv.id)).join(",");
+  useEffect(()=>{
+    if(tab!=="tandas" || pendingTandaInviteKey==="") return;
+    const timer=setInterval(()=>{
+      if(typeof document!=="undefined" && document.hidden) return;
+      qc.invalidateQueries({queryKey:["overview"]});
+      qc.invalidateQueries({queryKey:["myTandas"]});
+      qc.invalidateQueries({queryKey:["notifications"]});
+    },10_000);
+    return ()=>clearInterval(timer);
+  },[tab,pendingTandaInviteKey]);
   const [tInvEmail,setTInvEmail]=useState<Record<number,string>>({}); const [tInvName,setTInvName]=useState<Record<number,string>>({}); const [tJoinName,setTJoinName]=useState<Record<number,string>>({});
   const [rateName,setRateName]=useState<Record<number,string>>({}); const [rateStars,setRateStars]=useState<Record<number,string>>({}); const [rateComment,setRateComment]=useState<Record<number,string>>({});
   const saveTanda=useMutation({mutationFn:async (fv: TandaFormValues)=>await api.saveTanda({householdId:data!.household!.id,name:fv.name,participantCount:Number(fv.count)||10,amountPerQuincena:Number(fv.amount)||0,startDate:fv.start,frequency:fv.freq,drawMode:fv.drawMode,organizerProfileId:me?me.id:null,organizerName:me?fullName(me):undefined,coverageRule:fv.coverage,fineAmount:Number(fv.fine)||0,meetingDay:fv.meeting,treasurerProfileId:fv.treasurer?Number(fv.treasurer):null,substituteProfileId:fv.substitute?Number(fv.substitute):null,kind:fv.kind}),onSuccess:()=>{inv();setTandaName("");setTandaCount("10");setTandaAmount("");setTandaStart(todayISO());setTandaFreq("quincenal");setTandaDrawMode("random");setTandaCoverage("fondo");setTandaFine("");setTandaMeeting("");setTandaTreasurer("");setTandaSubstitute("");setTandaKind("ordinaria");}});
