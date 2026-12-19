@@ -26,13 +26,16 @@ export default function PresupuestosView({ ctx }: { ctx: any }) {
   budStartDatePendingSql,
   budSub,
   budVis,
+  createCat,
   data,
   delBud,
   deleteBudgetPreviewId,
   focusField,
   getCatName,
+  isModuleOff,
   monthNow,
   monthTotalOf,
+  newCatName,
   nextHundredAbove,
   openBudgetEdit,
   openBudgetForm,
@@ -49,6 +52,7 @@ export default function PresupuestosView({ ctx }: { ctx: any }) {
   setBudSub,
   setBudVis,
   setDeleteBudgetPreviewId,
+  setNewCatName,
   setSnoozeRowAmt,
   setSnoozeRowOpen,
   snoozeMap,
@@ -74,15 +78,21 @@ export default function PresupuestosView({ ctx }: { ctx: any }) {
               <h3 className="font-display font-bold text-lg">{budEditId!=null?"Editar presupuesto":"Nuevo presupuesto"}</h3>
               <button type="button" aria-label="Cerrar el formulario de presupuesto" className="text-2xl leading-none font-bold text-[var(--text)] shrink-0 w-11 h-11 flex items-center justify-center [touch-action:manipulation]" onClick={()=>{setBudCreateOpen(false);setBudEditId(null);setBudAmount("");setBudSub("");setBudIncludePrior(false);setBudStartDate(todayISO());setBudBackfillOpen(false);}}>−</button>
             </div>
-            <form className="grid md:grid-cols-5 gap-2 items-end" onSubmit={(e:FormEvent)=>{e.preventDefault();setBudPendingSql(false);if(budBackfill.length>0){setBudBackfillOpen(true);return;}saveBud.mutate({});}}>
-              <div><Label htmlFor="bud-cat">Categoría de gasto</Label><select id="bud-cat" aria-label="Categoría del presupuesto" required className={inputCls} disabled={budEditId!=null} value={budCat} onChange={e=>{setBudCat(e.target.value);setBudSub("");}}><option value="">Seleccione…</option>{data.categories.filter((c: any)=>c.kind==="expense"&&c.isActive===1).map((c: any)=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-              <div><Label htmlFor="bud-sub">Subcategoría</Label><select id="bud-sub" aria-label="Subcategoría del presupuesto" className={inputCls} value={budSub} onChange={e=>setBudSub(e.target.value)} disabled={!budCat||budEditId!=null}><option value="">Toda la categoría</option>{(data.categories.find((c: any)=>c.id===Number(budCat))?.subcategories||[]).map((sb: any)=><option key={sb} value={sb}>{sb}</option>)}</select>{budSub==="" && budEditId==null && <p className="text-xs text-[var(--dim)] mt-1">Si elige una subcategoría, el límite aplica solo a esa parte de la categoría.</p>}</div>
+            <form className="grid md:grid-cols-5 gap-2 items-end" onSubmit={(e:FormEvent)=>{e.preventDefault();if(budCat==="__new__")return;setBudPendingSql(false);if(budBackfill.length>0){setBudBackfillOpen(true);return;}saveBud.mutate({});}}>
+              <div><Label htmlFor="bud-cat">Categoría de gasto</Label><select id="bud-cat" aria-label="Categoría del presupuesto" required className={inputCls} disabled={budEditId!=null} value={budCat} onChange={e=>{setBudCat(e.target.value);setBudSub("");}}><option value="">Seleccione…</option>{data.categories.filter((c: any)=>c.kind==="expense"&&c.isActive===1).map((c: any)=><option key={c.id} value={c.id}>{c.name}</option>)}{budEditId==null && !isModuleOff("categorias") && <option value="__new__">+ Nueva categoría…</option>}</select></div>
+              {budCat==="__new__" && budEditId==null && <div className="md:col-span-5 mt-2 border border-dashed border-[var(--gold)] rounded-xl p-3 bg-[var(--surface2)]">
+              <p className="text-sm">Escriba el nombre de la categoría nueva.</p>
+              <div className="flex gap-2 mt-2"><input aria-label="Nombre de la categoría nueva" placeholder="Ej. Barbería" maxLength={40} className={inputCls} value={newCatName} onChange={e=>setNewCatName(e.target.value)} /><button type="button" aria-label="Crear la categoría y usarla" className={btnPrimary} disabled={!newCatName.trim() || createCat.isPending} onClick={()=>createCat.mutate({target:"bud",name:newCatName.trim(),kind:"expense"})}>{createCat.isPending?"Creando…":"Crear y usar"}</button></div>
+              <button type="button" className="text-xs underline mt-2" onClick={()=>{setBudCat("");setNewCatName("");}}>Cancelar</button>
+              {createCat.error && <p className="text-xs text-[var(--red)] mt-1">{String(createCat.error)}</p>}
+              </div>}
+              <div><Label htmlFor="bud-sub">Subcategoría</Label><select id="bud-sub" aria-label="Subcategoría del presupuesto" className={inputCls} value={budSub} onChange={e=>setBudSub(e.target.value)} disabled={!budCat||budCat==="__new__"||budEditId!=null}><option value="">Toda la categoría</option>{(data.categories.find((c: any)=>c.id===Number(budCat))?.subcategories||[]).map((sb: any)=><option key={sb} value={sb}>{sb}</option>)}</select>{budSub==="" && budEditId==null && <p className="text-xs text-[var(--dim)] mt-1">Si elige una subcategoría, el límite aplica solo a esa parte de la categoría.</p>}</div>
               <div><Label htmlFor="bud-month">Mes</Label><input id="bud-month" aria-label="Mes del presupuesto" type="month" required className={inputCls} disabled={budEditId!=null} value={budMonth} onChange={e=>setBudMonth(e.target.value)} /></div>
               <div><Label htmlFor="bud-amount">Presupuestado ($)</Label><input id="bud-amount" aria-label="Monto presupuestado" type="number" min="0" required className={inputCls} value={budAmount} onChange={e=>setBudAmount(e.target.value)} /></div>
               <div><Label htmlFor="bud-vis">Visibilidad</Label><select id="bud-vis" aria-label="Visibilidad del presupuesto" className={inputCls} value={budVis} onChange={e=>setBudVis(e.target.value as "private"|"shared")}><option value="shared">Compartido</option><option value="private">Privado</option></select></div>
               <div className={budIncludePrior?"md:col-span-4":"md:col-span-2"}><Label htmlFor="bud-prior">Gastos ya capturados este mes</Label><select id="bud-prior" aria-label="Gastos ya capturados este mes" className={inputCls} value={budIncludePrior?"yes":"no"} onChange={e=>setBudIncludePrior(e.target.value==="yes")}><option value="no">No, empezar desde cero</option><option value="yes">Sí, incluirlos en el presupuesto</option></select></div>
               {!budIncludePrior && <div className="md:col-span-2"><Label htmlFor="bud-start">Fecha de inicio</Label><input id="bud-start" aria-label="Fecha de inicio del presupuesto" type="date" className={inputCls} value={budStartDate} onChange={e=>setBudStartDate(e.target.value)} /></div>}
-              <button className={btnPrimary} disabled={saveBud.isPending}>{budEditId!=null?"Guardar cambios":"Crear presupuesto"}</button>{budEditId!=null && <button type="button" className={btnGhost} onClick={()=>{setBudCreateOpen(false);setBudEditId(null);setBudAmount("");setBudSub("");setBudIncludePrior(false);setBudStartDate(todayISO());setBudBackfillOpen(false);}}>Cancelar</button>}
+              <button className={btnPrimary} disabled={saveBud.isPending || budCat==="__new__"}>{budEditId!=null?"Guardar cambios":"Crear presupuesto"}</button>{budEditId!=null && <button type="button" className={btnGhost} onClick={()=>{setBudCreateOpen(false);setBudEditId(null);setBudAmount("");setBudSub("");setBudIncludePrior(false);setBudStartDate(todayISO());setBudBackfillOpen(false);}}>Cancelar</button>}
             </form>
             {budBackfillOpen && budBackfill.length>0 && <div className="mt-3 border border-[var(--gold)] rounded-2xl p-4 bg-[var(--surface2)] space-y-2" aria-label="Revisión de los gastos ya registrados">
               <p className="font-display font-bold text-sm">Gastos ya registrados en este presupuesto</p>

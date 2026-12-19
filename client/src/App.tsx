@@ -2181,7 +2181,7 @@ export function App(){
   };
   const [ocrLabelMv,setOcrLabelMv]=useState(""); const [ocrLabelPers,setOcrLabelPers]=useState("");
   const [ocrNewCatName,setOcrNewCatName]=useState("");
-  const createCat=useMutation({mutationFn:async(v:{target:"mv"|"pers";name:string;kind:"income"|"expense"})=>await api.saveCategory({householdId:data!.household!.id,name:v.name,kind:v.kind,subcategories:[],isActive:1}),onSuccess:(r,v)=>{inv(); if(v.target==="mv"){ if(r.id) setMvCat(String(r.id)); setOcrLabelMv(""); } else { if(r.id) setPersCat(String(r.id)); setOcrLabelPers(""); } setOcrNewCatName(""); setNewCatName(""); }});
+  const createCat=useMutation({mutationFn:async(v:{target:"mv"|"pers"|"bud";name:string;kind:"income"|"expense"})=>await api.saveCategory({householdId:data!.household!.id,name:v.name,kind:v.kind,subcategories:[],isActive:1}),onSuccess:(r,v)=>{inv(); if(v.target==="mv"){ if(r.id) setMvCat(String(r.id)); setOcrLabelMv(""); } else if(v.target==="bud"){ if(r.id) setBudCat(String(r.id)); } else { if(r.id) setPersCat(String(r.id)); setOcrLabelPers(""); } setOcrNewCatName(""); setNewCatName(""); }});
   // Reinicio completo de los formularios de movimiento: tras guardar, el
   // formulario debe quedar como recién abierto (sin foto, sin nota del
   // lector, sin concepto ni importe, fecha de hoy, paso 1). Antes solo se
