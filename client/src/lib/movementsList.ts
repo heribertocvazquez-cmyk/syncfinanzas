@@ -132,6 +132,27 @@ export function requiredGoalAccountNotice(
 }
 
 /**
+ * Aviso cuando el aporte a una meta o fondo pasa del disponible de la
+ * cuenta elegida (I14): apartar no deja la cuenta en negativo. El
+ * saldo y el importe van en la moneda de la cuenta, que es en la que
+ * se teclea el aporte. Devuelve null cuando sí alcanza. El servidor
+ * repite la revisión con el mismo texto; esto solo avisa antes, sin
+ * perder lo capturado.
+ */
+export function contributionBalanceNotice(
+  balance: number,
+  amount: number,
+): string | null {
+  if (!(amount > 0)) return null;
+  const bal = Math.round(balance * 100) / 100;
+  const amt = Math.round(amount * 100) / 100;
+  if (amt <= bal) return null;
+  const fmt = (n: number) =>
+    `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `La cuenta tiene ${fmt(bal)} disponibles; no se puede apartar ${fmt(amt)}.`;
+}
+
+/**
  * Aviso cuando falta la cuenta al retirar de una meta o de un fondo.
  * Devuelve null cuando sí hay una cuenta real elegida.
  */

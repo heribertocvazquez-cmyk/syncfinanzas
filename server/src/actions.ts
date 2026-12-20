@@ -1796,6 +1796,22 @@ async function appBalancesForHousehold(db: Ctx["db"], householdId: number) {
   const salaryInfo = salaryRemainingFor(hhR[0]?.mode ?? "familiar", profsR.filter(p => p.kind === "adult"), monthExpense);
   return { rows, cashApp, ...salaryInfo };
 }
+// I14 (2026-12-20): apartar a una meta o fondo no deja la cuenta en
+// negativo. El disponible es el saldo que muestra el tablero
+// (appBalancesForHousehold: inicial + movimientos − aportes + retiros,
+// moneda del hogar) y el importe a apartar también va en moneda del
+// hogar (ya convertido si la cuenta es extranjera). Si la cuenta ya
+// está en negativo por movimientos anteriores, cualquier aporte se
+// rechaza hasta que el saldo vuelva a cubrirlo: el mensaje dice el
+// disponible real, aunque sea negativo. El candado vive en el
+// servidor; la pantalla solo avisa antes con el mismo texto.
+async function assertContributionFitsAccount(db: Ctx["db"], householdId: number, accountId: number, householdAmount: number): Promise<number> {
+  const bal = await appBalancesForHousehold(db, householdId);
+  const accBal = bal.rows.find((r) => r.accountId === accountId)?.appBalance;
+  if (accBal == null) throw new Error("La cuenta indicada no pertenece a este hogar.");
+  if (round2(householdAmount) > accBal) throw new Error(`La cuenta tiene ${money2s(accBal)} disponibles; no se puede apartar ${money2s(round2(householdAmount))}.`);
+  return accBal;
+}
 // Solo el administrador hace el arqueo en modo Familiar. En modo Personal
 // el único perfil es el dueño (administrador), así que no se restringe.
 async function requireCashCountAdmin(ctx: Ctx, householdId: number) {
@@ -6893,10 +6909,9 @@ export const Actions = {
     if (args.type === "withdrawal" && round2(fundAmount) > fundBalance) throw new Error("No puede retirar más del saldo del fondo.");
     let warning: string | undefined;
     if (args.type === "contribution") {
-      const bal = await appBalancesForHousehold(db, args.householdId);
-      const accBal = bal.rows.find((r) => r.accountId === args.accountId)?.appBalance;
-      if (accBal == null) throw new Error("La cuenta indicada no pertenece a este hogar.");
-      if (round2(fundAmount) > accBal) throw new Error("La cuenta no tiene saldo suficiente para este aporte.");
+      // I14: el rechazo dice cuánto hay disponible y cuánto se quiso
+      // apartar (antes era genérico, sin montos).
+      await assertContributionFitsAccount(db, args.householdId, args.accountId, fundAmount);
       // Aviso, no candado: el aporte que supera lo que falta para la
       // meta se guarda, pero el servidor devuelve el aviso.
       if (fund.targetAmount != null) {
@@ -6952,6 +6967,12 @@ export const Actions = {
       const db = ctx.db;
       const saved = args.savedAmount ?? 0;
       if (saved > 0 && args.initialAccountId == null) throw new Error("Elija la cuenta de donde es ese dinero.");
+      // I14: el saldo inicial también se descuenta de la cuenta, así
+      // que tampoco puede pasar de su disponible. La revisión va en
+      // cada sitio que inserta el saldo inicial (no aquí arriba) para
+      // no romper el reintento idempotente H1: si la meta ya se creó,
+      // el disponible ya trae el descuento y volver a revisar
+      // rechazaría un reintento legítimo.
       if (args.initialAccountId != null) {
         const ar = await db.select().from(schema.accounts).where(eq(schema.accounts.id, args.initialAccountId));
         if (!ar[0] || ar[0].householdId !== args.householdId) throw new Error("La cuenta indicada no pertenece a este hogar.");
@@ -7008,7 +7029,7 @@ export const Actions = {
                 const hasInitial = prior.some((m) => m.type === "contribution" && m.amount === saved && m.note === "Saldo inicial de la meta");
                 if (!hasInitial) {
                   let initialOriginal: number | null = null;
-                  if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved);
+                  if (args.initialAccountId != null) { await assertContributionFitsAccount(db, args.householdId, args.initialAccountId, saved); initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved); }
                   const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId: fundOk, type: "contribution", amount: saved, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
                   if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
                 }
@@ -7048,7 +7069,7 @@ export const Actions = {
             const hasInitial = prior.some((m) => m.type === "contribution" && m.amount === saved && m.note === "Saldo inicial de la meta");
             if (!hasInitial) {
               let initialOriginal: number | null = null;
-              if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved);
+              if (args.initialAccountId != null) { await assertContributionFitsAccount(db, args.householdId, args.initialAccountId, saved); initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved); }
               const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId: reuseFundId, type: "contribution", amount: saved, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
               if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
             }
@@ -7085,7 +7106,7 @@ export const Actions = {
           // la cuenta es extranjera, el original en su moneda es
           // saved / tasa (lo que la cuenta aporta en su moneda).
           let initialOriginal: number | null = null;
-          if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved);
+          if (args.initialAccountId != null) { await assertContributionFitsAccount(db, args.householdId, args.initialAccountId, saved); initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, saved); }
           const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId, type: "contribution", amount: saved, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
           if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
         }
@@ -7178,6 +7199,11 @@ export const Actions = {
       if (args.amount > 0) { goalDelta = toHousehold(args.amount, rr.rate); originalGoal = args.amount; }
       else { goalDelta = args.amount; originalGoal = round2(Math.abs(args.amount) / rr.rate); }
     }
+    // I14: abonar a la meta no deja la cuenta en negativo. Antes esta
+    // acción no revisaba el saldo (el fondo sí, desde el arreglo #100)
+    // y el abono podía pasar del disponible. El retiro no se toca:
+    // devuelve dinero a la cuenta.
+    if (args.amount > 0) await assertContributionFitsAccount(db, g.householdId, args.accountId, goalDelta);
     await db.update(schema.goals).set({savedAmount: Math.max(0, g.savedAmount+goalDelta)}).where(eq(schema.goals.id,args.id));
     // El abono o retiro entra al fondo del plan, para que el avance de la
     // meta y el saldo del fondo sean el mismo.
@@ -7292,7 +7318,7 @@ export const Actions = {
         // su plan). Sin cuenta queda como antes (flujo del sistema).
         if (goal.savedAmount > 0) {
           let initialOriginal: number | null = null;
-          if (args.initialAccountId != null) initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, goal.savedAmount);
+          if (args.initialAccountId != null) { await assertContributionFitsAccount(db, args.householdId, args.initialAccountId, goal.savedAmount); initialOriginal = await convertHouseholdAmountToAccount(db, args.householdId, args.initialAccountId, goal.savedAmount); }
           const [fmInit] = await db.insert(schema.fundMovements).values({ householdId: args.householdId, fundId, type: "contribution", amount: goal.savedAmount, date: today, note: "Saldo inicial de la meta", accountId: args.initialAccountId ?? null } as never).returning({ id: schema.fundMovements.id });
           if (fmInit?.id && initialOriginal != null) await writeFundMovementFx(db, fmInit.id, initialOriginal);
         }
