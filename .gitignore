@@ -1,8 +1,38 @@
 node_modules/
 dist/
 public/tesseract/
-.env
-.env.local
 .vercel/
 *.tsbuildinfo
 .DS_Store
+
+# Variables de entorno: se conserva solo la plantilla
+.env
+.env.*
+!.env.example
+
+# Llaves y credenciales locales
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+id_ed25519*
+credentials*.json
+*service-account*.json
+.npmrc
+.pypirc
+.netrc
+.envrc
+
+# Bases locales y respaldos
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.bak
+*.backup
+*backup*.sql
+*dump*.sql
+*.sql.gz
