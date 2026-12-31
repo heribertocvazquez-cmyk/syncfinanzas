@@ -48,6 +48,7 @@ import type { FeedbackState } from "./lib/feedback";
 import type { TandaDetailDeps, TandaInviteSend as InviteSend, TandaProofReview } from "./components/TandaDetail";
 import { tandaProofReadAmounts } from "./components/TandaDetail";
 import { DrawerMenu, type DrawerMenuSection } from "./components/DrawerMenu";
+import { PullToRefresh } from "./components/PullToRefresh";
 import { QuickBar, QUICK_BAR_BOTTOM_PX, QUICK_BAR_HEIGHT_PX } from "./components/QuickBar";
 import { DRAWER_GROUPS, FINANZAS_ROWS_BUILT, FINANZAS_ROW_LABELS, IMPUESTOS_ROWS_BUILT, IMPUESTOS_ROW_LABELS, orderFinanzasRows, orderImpuestosRows, orderDrawerTabs, type FinanzasRowId } from "./lib/drawerOrder";
 import { declaredMonthFromCreatedAt, declaredMonthOf, finanzasRowForView } from "./lib/ivaReminder";
@@ -734,6 +735,43 @@ export function App(){
     }
   }});
   const inv=()=>{ qc.invalidateQueries({queryKey:["overview"]}); qc.invalidateQueries({queryKey:["notifications"]}); qc.invalidateQueries({queryKey:["myTandas"]}); qc.invalidateQueries({queryKey:["movements"]}); };
+  // Refresco sin recargar (2026-12-30): el gesto de bajar
+  // (PullToRefresh) y el botón «Actualizar datos» de Tandas comparten
+  // esta función y el estado refreshing. Solo se vuelven a pedir los
+  // datos de pantalla: overview (trae tandas e invitaciones del hogar),
+  // myTandas (tandas invitadas e invitaciones), notifications,
+  // movements, analisis y apartados. Se invalida por clave y no con
+  // refetchQueries({type:"active"}) porque en App viven montadas
+  // consultas que no son de pantalla (legalAcceptance, passkeys,
+  // testerFeedback, appUsers, usageAnalytics…): refrescarlas gastaría
+  // red sin cambiar nada de lo que se ve. Invalidar re-pide solo las
+  // que están activas en pantalla y marca el resto para su próxima
+  // apertura. Sin location.reload, sin splash y sin tocar tab ni
+  // tandaDetailId: la pestaña y el detalle abiertos se conservan. No
+  // interfiere con la actualización automática tras el splash
+  // (serviceWorkerUpdate) ni con el sondeo de 10 s de respuesta rápida:
+  // son caminos separados y la guarda refreshingRef evita refrescos
+  // encimados del gesto y el botón.
+  const [refreshing,setRefreshing]=useState(false);
+  const refreshingRef=useRef(false);
+  const refreshData=async()=>{
+    if(refreshingRef.current) return;
+    refreshingRef.current=true;
+    setRefreshing(true);
+    try{
+      await Promise.all([
+        qc.invalidateQueries({queryKey:["overview"]}),
+        qc.invalidateQueries({queryKey:["myTandas"]}),
+        qc.invalidateQueries({queryKey:["notifications"]}),
+        qc.invalidateQueries({queryKey:["movements"]}),
+        qc.invalidateQueries({queryKey:["analisis"]}),
+        qc.invalidateQueries({queryKey:["apartados"]}),
+      ]);
+    } finally {
+      refreshingRef.current=false;
+      setRefreshing(false);
+    }
+  };
   // Tandas invitadas: tandas de otros hogares en las que el usuario
   // participa por correo sin ser miembro de ese hogar. El servidor solo
   // devuelve ESA tanda (sin nada más del hogar del invitador); se muestran
@@ -2821,6 +2859,7 @@ export function App(){
     return (
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
+        <PullToRefresh onRefresh={refreshData} refreshing={refreshing} disabled={menuOpen} />
         <main className="max-w-xl mx-auto px-3 pb-28 pt-4">
           {tab === "tandas" ? (
             <div className="space-y-4">
@@ -2840,6 +2879,8 @@ export function App(){
                 detailDeps={tandaDetailDeps}
                 permsFor={tandaPerms}
                 hideForm
+                onRefresh={refreshData}
+                refreshing={refreshing}
               /></Suspense>
             </div>
           ) : (<>
@@ -4345,6 +4386,7 @@ export function App(){
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <PullToRefresh onRefresh={refreshData} refreshing={refreshing} disabled={menuOpen} />
       {/* Velo oscuro detrás del menú: tapa la app de atrás para que el menú se vea como una capa aparte. */}
       {menuOpen && (
         <div aria-hidden="true" onClick={()=>setMenuOpen(false)} className="fixed inset-0 z-30 bg-black/60" />
@@ -4557,6 +4599,8 @@ export function App(){
             adultProfiles={data.profiles.filter(p=>p.kind==="adult").map(p=>({id:p.id,name:fullName(p)}))}
             detailDeps={tandaDetailDeps}
             permsFor={tandaPerms}
+            onRefresh={refreshData}
+            refreshing={refreshing}
           /></Suspense>
         )} />)}
 

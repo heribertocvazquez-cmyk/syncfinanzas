@@ -130,10 +130,26 @@ html[data-texto-grande="true"] .text-\[11px\] { font-size: 12px; }
 html[data-texto-grande="true"] .text-\[12px\] { font-size: 14px; }
 html[data-texto-grande="true"] .text-\[13px\] { font-size: 15px; }
 html[data-texto-grande="true"] .text-\[15px\] { font-size: 17px; }
-/* Instalada en el celular (pantalla completa, sin barra del navegador):
-   se evita el rebote de desplazamiento propio del navegador. */
-@media (display-mode: standalone) {
-  body { overscroll-behavior-y: none; }
+/* Sin rebote ni recarga nativa al bajar (refresco sin recargar,
+   2026-12-30): antes esto solo aplicaba instalada (standalone) y en el
+   navegador/PWA de Android bajar desde arriba podía recargar la página
+   entera (splash de 5 s y se perdía la pantalla). Ahora aplica siempre:
+   el navegador ya no recarga al bajar y el gesto propio
+   (PullToRefresh) refresca solo los datos sin salir de la pantalla.
+   Los contenedores con desplazamiento propio (cajón, modales) siguen
+   desplazándose; solo se corta el encadenado hacia la página. */
+html, body { overscroll-behavior-y: none; }
+/* Indicador del gesto «bajar para actualizar»: píldora centrada arriba
+   que baja con el dedo y vuelve sola al soltar. El spinner gira
+   mientras se refrescan los datos (también lo usa el icono del botón
+   «Actualizar datos» de Tandas). Con prefers-reduced-motion no hay
+   transición ni giro: el indicador aparece y desaparece sin animar. */
+.sf-pull-refresh { transition: transform .18s ease-out, opacity .18s ease-out; }
+.sf-refresh-spinner { animation: sf-refresh-spin .8s linear infinite; }
+@keyframes sf-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .sf-pull-refresh { transition: none; }
+  .sf-refresh-spinner { animation: none; }
 }
 input,select,textarea { font-size:16px; }
 /* Botón flotante de Mike: estrella turquesa en oscuro (48 px) y negra con
