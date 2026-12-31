@@ -735,9 +735,9 @@ export function App(){
     }
   }});
   const inv=()=>{ qc.invalidateQueries({queryKey:["overview"]}); qc.invalidateQueries({queryKey:["notifications"]}); qc.invalidateQueries({queryKey:["myTandas"]}); qc.invalidateQueries({queryKey:["movements"]}); };
-  // Refresco sin recargar (2026-12-30): el gesto de bajar
-  // (PullToRefresh) y el botón «Actualizar datos» de Tandas comparten
-  // esta función y el estado refreshing. Solo se vuelven a pedir los
+  // Refresco sin recargar (2026-12-30): solo el gesto de bajar
+  // (PullToRefresh) usa esta función y el estado refreshing; el
+  // botón «Actualizar datos» de Tandas se ocultó el mismo día. Solo se vuelven a pedir los
   // datos de pantalla: overview (trae tandas e invitaciones del hogar),
   // myTandas (tandas invitadas e invitaciones), notifications,
   // movements, analisis y apartados. Se invalida por clave y no con
@@ -751,7 +751,7 @@ export function App(){
   // interfiere con la actualización automática tras el splash
   // (serviceWorkerUpdate) ni con el sondeo de 10 s de respuesta rápida:
   // son caminos separados y la guarda refreshingRef evita refrescos
-  // encimados del gesto y el botón.
+  // encimados del gesto.
   const [refreshing,setRefreshing]=useState(false);
   const refreshingRef=useRef(false);
   const refreshData=async()=>{
@@ -1938,21 +1938,31 @@ export function App(){
   const setCard=useMutation({mutationFn:async(v:{id:number;cardLast4:string|null})=>await api.setParticipantCard(v),onSuccess:inv});
   const drawTanda=useMutation({mutationFn:async(v:{id:number;mode:"random"|"weighted"})=>await api.drawTanda({tandaId:v.id,mode:v.mode}),onSuccess:inv});
   const setPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;quincenaIndex:number;status:"paid"|"pending"|"late"})=>await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
-  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;files:File[];paidDate?:string;readAmounts?:(number|null)[];accountId?:number|null})=>{
+  const uploadProof=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;files:File[];proofs?:({dataBase64:string;mimeType:string}|null)[];paidDate?:string;readAmounts?:(number|null)[];accountId?:number|null})=>{
     // La foto que se guarda es la comprimida (máx. 1600 px, JPEG 0,85,
     // con imageFileToJpeg, la misma que usa el lector): una foto de 2–5 MB
     // baja a ~200–400 KB. Si la compresión falla, se guarda la original.
-    const toProof=async(file:File)=>{ try{ const jpeg=await imageFileToJpeg(file); return {dataBase64:jpeg.dataBase64,mimeType:jpeg.mimeType}; }catch{ return await fileToBase64(file); } };
-    if(v.files.length===1){
+    // Desde 2026-12-30 los bytes se capturan al ELEGIR la foto
+    // (pickTandaProof) y llegan en v.proofs: al confirmar ya no se vuelve
+    // a leer el File del selector, que en el teléfono puede dejar de
+    // leerse entre la revisión y la confirmación. El repliegue a leer el
+    // File queda solo para revisiones sin captura.
+    const toProof=async(file:File|undefined,captured?:{dataBase64:string;mimeType:string}|null)=>{
+      if(captured) return captured;
+      if(!file) throw new Error("No se pudo leer el archivo. Vuelva a elegir la foto del comprobante.");
+      try{ const jpeg=await imageFileToJpeg(file); return {dataBase64:jpeg.dataBase64,mimeType:jpeg.mimeType}; }catch{ return await fileToBase64(file); }
+    };
+    const count=Math.max(v.files.length, v.proofs?.length ?? 0);
+    if(count===1){
       // Una sola foto: el formato de antes (proof + readAmount), para que
       // el flujo actual no cambie ni en el cable.
-      const proof=await toProof(v.files[0]!);
+      const proof=await toProof(v.files[0], v.proofs?.[0]);
       return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,alsoParticipantIds:v.alsoParticipantIds,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,readAmount:v.readAmounts?.[0] ?? undefined,accountId:v.accountId,proof});
     }
     // Dos o tres fotos: la lista nueva; el servidor sube cada una, guarda
     // el conjunto y compara la suma con el monto de la tanda.
     const proofs:{dataBase64:string;mimeType:string;readAmount:number|null}[]=[];
-    for(let i=0;i<v.files.length;i++){ const p=await toProof(v.files[i]!); proofs.push({...p,readAmount:v.readAmounts?.[i] ?? null}); }
+    for(let i=0;i<count;i++){ const p=await toProof(v.files[i], v.proofs?.[i]); proofs.push({...p,readAmount:v.readAmounts?.[i] ?? null}); }
     return await api.setTandaPayment({householdId:tandaHouseholdId(v.tandaId),tandaId:v.tandaId,participantId:v.participantId,alsoParticipantIds:v.alsoParticipantIds,quincenaIndex:v.quincenaIndex,status:"paid",paidDate:v.paidDate,accountId:v.accountId,proofs});
   },onSuccess:inv});
   // Revisión del comprobante de pago de tanda antes de guardar: se suben
@@ -1963,7 +1973,19 @@ export function App(){
   // revisar: los comprobantes solo se suben al confirmar.
   const [tandaProofReview,setTandaProofReview]=useState<TandaProofReview|null>(null);
   const pickTandaProof=async(v:{tandaId:number;participantId:number;participantName:string;quincenaIndex:number;files:File[];prevAccountId?:number|null;alsoParticipantIds?:number[];applyBothDefault?:boolean})=>{
-    const items=v.files.map((file)=>({file,preview:URL.createObjectURL(file),detail:null,error:""}));
+    // Captura inmediata de la foto (2026-12-30): los bytes que se van a
+    // guardar se leen AHORA, al elegirla, antes del OCR y de la revisión.
+    // Antes se guardaba solo el File y al confirmar se volvía a leer; en
+    // Android e iPhone ese File puede ya no leerse en ese momento y salía
+    // «Error: No se pudo leer el archivo» con el importe ya leído y
+    // coincidente, sin quedar el pago «En revisión». Si la captura falla
+    // aquí, se avisa en la revisión y no se deja confirmar.
+    const items:{file:File;preview:string;detail:ReceiptRead|null;error:string;proof:{dataBase64:string;mimeType:string}|null}[]=[];
+    for(const file of v.files){
+      try{ const jpeg=await imageFileToJpeg(file); items.push({file,preview:jpeg.preview,detail:null,error:"",proof:{dataBase64:jpeg.dataBase64,mimeType:jpeg.mimeType}}); }
+      catch{ try{ const r=await fileToBase64(file); items.push({file,preview:URL.createObjectURL(file),detail:null,error:"",proof:{dataBase64:r.dataBase64,mimeType:r.mimeType}}); }
+        catch{ items.push({file,preview:URL.createObjectURL(file),detail:null,error:"No se pudo leer el archivo. Cancele y vuelva a elegir la foto del comprobante.",proof:null}); } }
+    }
     // Descuento desde una cuenta elegida (2026-12-02): la cuenta ligada al pago (si la hay) se pre-selecciona para que cambiar el comprobante conserve el descuento.
     setTandaProofReview({tandaId:v.tandaId,participantId:v.participantId,participantName:v.participantName,quincenaIndex:v.quincenaIndex,items,paidDate:todayISO(),busy:true,notice:"",dateCheck:null,accountId:v.prevAccountId ?? null,alsoParticipantIds:v.alsoParticipantIds ?? [],applyBoth:v.applyBothDefault ?? null});
     // OCR foto por foto, en orden: la fecha del pago sale de la primera
@@ -1979,7 +2001,7 @@ export function App(){
         // con la copia de 1600 px. La foto que se guarda sigue siendo
         // la de 1600 px (uploadProof la comprime aparte).
         let src:string;
-        try{ src=await fileToFullResDataUrl(items[i]!.file); }catch{ const jpeg=await imageFileToJpeg(items[i]!.file); src=`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`; }
+        try{ src=await fileToFullResDataUrl(items[i]!.file); }catch{ const captured=items[i]!.proof; if(captured) src=`data:${captured.mimeType};base64,${captured.dataBase64}`; else { const jpeg=await imageFileToJpeg(items[i]!.file); src=`data:${jpeg.mimeType};base64,${jpeg.dataBase64}`; } }
         const text=await readReceiptText(src);
         const parsed=parseReceiptText(text);
         if(parsed.total==null){ setTandaProofReview(r=>r?{...r,items:r.items.map((it,j)=>j===i?{...it,error:"No se pudo leer el total del comprobante. Puede confirmar el pago con la foto; el organizador lo verifica."}:it)}:r); continue; }
@@ -2013,7 +2035,7 @@ export function App(){
     const sum = readAmounts.length > 0 && readAmounts.every((a)=>a!=null) ? readAmounts.reduce((acc,a)=>acc+(a??0),0) : null;
     const autoBoth = td != null && sum != null && Math.abs(sum - td.amountPerQuincena * (1 + alsoIds.length)) <= 0.51;
     const applyBoth = alsoIds.length > 0 && (r.applyBoth ?? autoBoth);
-    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,alsoParticipantIds:applyBoth?alsoIds:undefined,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),paidDate:r.paidDate,readAmounts,accountId:r.accountId},{onSuccess:()=>{ setTandaProofReview(null); }});
+    uploadProof.mutate({tandaId:r.tandaId,participantId:r.participantId,alsoParticipantIds:applyBoth?alsoIds:undefined,quincenaIndex:r.quincenaIndex,files:r.items.map((it)=>it.file).filter((f):f is File=>f!=null),proofs:r.items.map((it)=>it.proof ?? null),paidDate:r.paidDate,readAmounts,accountId:r.accountId},{onSuccess:()=>{ setTandaProofReview(null); }});
   };
   const verifyPay=useMutation({mutationFn:async(v:{tandaId:number;participantId:number;alsoParticipantIds?:number[];quincenaIndex:number;verified:boolean})=>await api.verifyTandaPayment({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
   const addSecond=useMutation({mutationFn:async(v:{tandaId:number;participantId:number})=>await api.addSecondNumber({householdId:tandaHouseholdId(v.tandaId),...v}),onSuccess:inv});
@@ -2879,8 +2901,6 @@ export function App(){
                 detailDeps={tandaDetailDeps}
                 permsFor={tandaPerms}
                 hideForm
-                onRefresh={refreshData}
-                refreshing={refreshing}
               /></Suspense>
             </div>
           ) : (<>
@@ -4599,8 +4619,6 @@ export function App(){
             adultProfiles={data.profiles.filter(p=>p.kind==="adult").map(p=>({id:p.id,name:fullName(p)}))}
             detailDeps={tandaDetailDeps}
             permsFor={tandaPerms}
-            onRefresh={refreshData}
-            refreshing={refreshing}
           /></Suspense>
         )} />)}
 

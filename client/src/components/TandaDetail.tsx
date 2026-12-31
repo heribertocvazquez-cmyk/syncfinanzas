@@ -41,6 +41,13 @@ export type TandaPerms = {
 export type TandaInviteSend = { emailSent: boolean; emailConfigured: boolean; inviteUrl: string };
 export type TandaProofItem = {
   file: File | null; preview: string; detail: ReceiptRead | null; error: string;
+  // Foto ya capturada en memoria al elegirla (2026-12-30): en el teléfono
+  // el File del selector puede dejar de leerse entre la revisión y la
+  // confirmación («No se pudo leer el archivo» en Android e iPhone, con
+  // el importe ya leído). Al confirmar se guardan estos bytes, nunca se
+  // vuelve a leer el archivo original. null = no se pudo capturar al
+  // elegirla; undefined = revisión vieja sin captura (repliegue al File).
+  proof?: { dataBase64: string; mimeType: string } | null;
 };
 export type TandaProofReview = {
   tandaId: number; participantId: number; participantName: string; quincenaIndex: number;
@@ -208,7 +215,7 @@ export type TandaDetailDeps = {
   resendInv: TandaMutation<{ kind: "tanda"; invitationId: number; tandaId: number }>;
   cancelTandaInv: TandaMutation<number>;
   confirmDelivery: TandaMutation<{ tandaId: number; quincenaIndex: number; receiverId: number | null; by: "organizador" | "receptor" }>;
-  uploadProof: TandaMutation<{ tandaId: number; participantId: number; alsoParticipantIds?: number[]; quincenaIndex: number; files: File[]; paidDate: string; readAmounts: (number | null)[]; accountId?: number | null }>;
+  uploadProof: TandaMutation<{ tandaId: number; participantId: number; alsoParticipantIds?: number[]; quincenaIndex: number; files: File[]; proofs?: ({ dataBase64: string; mimeType: string } | null)[]; paidDate: string; readAmounts: (number | null)[]; accountId?: number | null }>;
   remindPay: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   createMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number }>;
   checkMpOrder: TandaMutation<{ tandaId: number; participantId: number; quincenaIndex: number; orderId: string }>;
@@ -471,7 +478,7 @@ function TandaProofReviewPanel({ td, review, setReview, uploadProof, confirm, ac
       </select>
       {review.accountId != null && <p className="text-xs text-[var(--dim)]">Se descontará {money(applyBoth ? expected : (sum ?? td.amountPerQuincena))} de {accounts.find(a=>a.id===review.accountId)?.name ?? "la cuenta elegida"} al confirmar el pago.</p>}</div>
       <div className="flex gap-2">
-        <button type="button" className={btnPrimary+" flex-1"} disabled={uploadProof.isPending || review.busy || !!review.dateCheck} onClick={confirm}>{uploadProof.isPending?"Guardando…":"Confirmar pago"}</button>
+        <button type="button" className={btnPrimary+" flex-1"} disabled={uploadProof.isPending || review.busy || !!review.dateCheck || items.some((it) => it.proof === null)} onClick={confirm}>{uploadProof.isPending?"Guardando…":"Confirmar pago"}</button>
         <button type="button" className={btnGhost} onClick={()=>setReview(null)}>Cancelar</button>
       </div>
       {uploadProof.error && <p className="text-xs text-[var(--red)]">{String(uploadProof.error)}</p>}
